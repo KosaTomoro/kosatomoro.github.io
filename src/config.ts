@@ -9,8 +9,8 @@ export const site = {
   birth: '2002.12',
   birthDate: '2002-12',
   experience: [
-    { period: '2024.10 — 2025.2', company: 'ByteDance', role: 'AI4SE-Agent' },
-    { period: '2025.6 — 2026.12', company: 'ByteDance', role: 'AI4SE-Agent' },
+    { period: '2024.10 — 2025.2', company: 'ByteDance', role: 'AI4SE' },
+    { period: '2025.6 — 2026.12', company: 'ByteDance', role: 'AI4SE' },
   ],
   language: 'zh-CN',
   timezone: 'Asia/Shanghai',

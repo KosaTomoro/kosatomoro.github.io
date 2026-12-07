@@ -75,11 +75,11 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.match(html, /datetime="2002-12">2002\.12/);
   assert.match(html, /2024\.10 — 2025\.2/);
   assert.match(html, /2025\.6 — 2026\.12/);
-  assert.equal((html.match(/AI4SE-Agent/g) ?? []).length, 2);
-  assert.doesNotMatch(html, /profile-role|AI4SE · Agent/);
+  assert.equal((html.match(/\(AI4SE\)/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
   const profile = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
   assert.doesNotMatch(profile, /github\.com/i);
-  assert.match(profile, /<span class="experience-job"><strong>ByteDance<\/strong> <span>\(AI4SE-Agent\)<\/span><\/span>/);
+  assert.match(profile, /<span class="experience-job"><strong>ByteDance<\/strong> <span>\(AI4SE\)<\/span><\/span>/);
   assert.match(html, /<p class="intro-line">内寻思考，放肆表达。<\/p>/);
   assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
   assert.doesNotMatch(html, /class="about-links"/);
