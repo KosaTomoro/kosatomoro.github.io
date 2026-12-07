@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import Icon from './Icon.astro';
 import ListProgress from './ListProgress.astro';
 import PostList from './PostList.astro';
 import { site } from '../config';
@@ -10,13 +11,21 @@ const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const recent = (await getPosts(locale)).slice(0, 3);
 const completed = lifeList.filter(({ status }) => status === 'done').length;
+const [firstName, ...lastName] = site.name.split(' ');
 ---
 <Base title={t.about}>
   <div class="shell about-page">
+    <div class="home-kicker">
+      <p class="eyebrow">{t.aboutEyebrow}</p>
+      <p class="home-motto">{site.motto}</p>
+    </div>
     <article class="about-hero" aria-labelledby="about-title">
-      <header class="about-heading"><p class="eyebrow">{t.aboutEyebrow}</p><h1 id="about-title">{site.name}</h1><p class="intro-line">{t.personalLine}</p></header>
+      <header class="about-heading">
+        <h1 id="about-title"><span>{firstName}</span>{' '}<span class="name-last">{lastName.join(' ')}</span></h1>
+        <p class="intro-line">{t.personalLine}</p>
+      </header>
       <aside class="about-profile" aria-label={t.profile}>
-        <div class="profile-portrait"><img src={site.avatar} width="352" height="352" alt={t.avatar} /></div>
+        <div class="profile-portrait"><img src={site.avatar} width="352" height="352" alt={t.avatar} fetchpriority="high" /></div>
         <div class="profile-details">
           <p class="birth"><span>{t.born}</span><time datetime={site.birthDate}>{site.birth}</time></p>
           <section class="experience" aria-labelledby="experience-title">
@@ -25,16 +34,19 @@ const completed = lifeList.filter(({ status }) => status === 'done').length;
           </section>
         </div>
       </aside>
-      <div class="about-body"><p>{t.hello}</p><p>{t.introOne}</p><p>{t.introTwo}</p></div>
+      <div class="about-body"><p class="about-welcome">{t.hello}</p><p>{t.introOne}</p><p>{t.introTwo}</p></div>
     </article>
-    {recent.length > 0 && <section class="home-section" aria-labelledby="recent-title">
-      <div class="section-heading"><h2 id="recent-title">{t.recent}</h2><a class="text-link" href={localPath('/blog/', locale)}>{t.allPosts} →</a></div>
-      <PostList posts={recent} headingLevel="h3" />
-    </section>}
-    <a class="home-progress" href={localPath('/list-100/', locale)}>
-      <span class="home-progress-title">List100</span>
-      <ListProgress />
-      <span class="home-progress-value">{completed} / 100 <span aria-hidden="true">→</span></span>
-    </a>
+    <div class="home-journal">
+      {recent.length > 0 && <section class="home-section" aria-labelledby="recent-title">
+        <div class="section-heading"><h2 id="recent-title">{t.recent}</h2><a class="text-link" href={localPath('/blog/', locale)}>{t.allPosts} <span aria-hidden="true">↗</span></a></div>
+        <PostList posts={recent} headingLevel="h3" />
+      </section>}
+      <a class="home-progress" href={localPath('/list-100/', locale)}>
+        <div class="home-progress-heading"><span class="home-progress-title">List100</span><Icon name="sunrise" size={25} /></div>
+        <p class="home-progress-intro">{t.listIntro}</p>
+        <ListProgress />
+        <div class="home-progress-bottom"><span class="home-progress-value"><strong>{String(completed).padStart(2, '0')}</strong><span> / 100 · {t.done}</span></span><span class="home-progress-arrow" aria-hidden="true">↗</span></div>
+      </a>
+    </div>
   </div>
 </Base>
