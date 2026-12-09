@@ -23,13 +23,19 @@ const t = ideasCopy(locale);
       <div class="ideas-workspace">
         <form class="ideas-compose">
           <div class="ideas-heading">
-            <label for="ideas-body">{t.write}</label>
+            <label for="ideas-body" data-compose-label>{t.write}</label>
             <button class="ideas-edit" type="button" data-new hidden>{t.newIdea}</button>
           </div>
+          <label class="ideas-field" for="ideas-body">{t.chinese}</label>
           <textarea id="ideas-body" rows="4" maxlength="500" required placeholder={t.placeholder}></textarea>
+          <div data-english-field hidden>
+            <label class="ideas-field" for="ideas-body-en">{t.english} <span class="ideas-optional">{t.optional}</span></label>
+            <textarea id="ideas-body-en" rows="4" maxlength="500" lang="en" placeholder={t.placeholderEn}></textarea>
+          </div>
           <div class="ideas-actions">
             <button class="ideas-button" type="submit" data-save>{t.save}</button>
             <button class="ideas-button ideas-primary" type="submit" data-publish>{t.publish}</button>
+            <button class="ideas-button ideas-primary" type="submit" data-save-translation hidden>{t.saveEnglish}</button>
           </div>
           <p class="ideas-status" data-feedback role="status"></p>
         </form>

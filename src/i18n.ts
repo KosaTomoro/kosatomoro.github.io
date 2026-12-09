@@ -6,12 +6,15 @@ export const localPath = (path: string, locale: Locale = 'zh') => locale === 'en
 export const otherPath = (path: string) => localPath(withoutLocale(path), getLocale(path) === 'en' ? 'zh' : 'en');
 export const readingTime = (minutes: number, locale: Locale, short = false) => locale === 'zh' ? `${short ? '' : '约 '}${minutes} 分钟` : `${minutes} min${short ? '' : ' read'}`;
 export const articleCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 篇文章` : `${count} ${count === 1 ? 'essay' : 'essays'}`;
-export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : ({ '技术': 'Technology', '生活': 'Life' }[category] ?? category);
+const categoryTranslations: Record<string, string> = { '技术': 'Technology', '生活': 'Life', '书评': 'Book notes' };
+export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categoryTranslations[category] ?? category;
 const tagTranslations: Record<string, string> = { '职业思考': 'Career', '个人成长': 'Personal growth', '分库分表': 'Sharding', '短链接系统': 'URL shortener', '短链系统': 'URL shortener' };
 export const tagName = (tag: string, locale: Locale) => locale === 'zh' ? tag : tagTranslations[tag] ?? tag;
 
 const zh = {
   about: '关于', blog: '文章', archive: '归档', tags: '标签', search: '搜索',
+  curiosities: '没用的小玩意', curiositiesEyebrow: '无用之用', curiositiesIntro: '一些没什么用、但知道了会开心一下的小知识。想到了，就收在这里。',
+  curiositiesEmpty: '还没有收藏。第一条小知识，正在路上。',
   description: '记录技术实践、阅读与生活。在这里，让想法慢慢长成文字。',
   nav: '主导航', skip: '跳到正文', newWindow: '（新窗口）',
   switchLight: '切换到浅色主题', switchDark: '切换到深色主题',
@@ -53,6 +56,8 @@ const zh = {
 };
 const en: Record<keyof typeof zh, string> = {
   about: 'About', blog: 'Blog', archive: 'Archive', tags: 'Tags', search: 'Search',
+  curiosities: 'Useless Trivia', curiositiesEyebrow: 'A CABINET OF CURIOSITIES', curiositiesIntro: 'Small facts with no practical use, kept because they are a little bit delightful.',
+  curiositiesEmpty: 'Nothing collected yet. The first small fact is on its way.',
   description: 'Notes on software, reading, and everyday life. A place to turn thoughts into words.',
   nav: 'Main navigation', skip: 'Skip to content', newWindow: ' (opens in a new tab)',
   switchLight: 'Switch to light theme', switchDark: 'Switch to dark theme',
@@ -134,6 +139,17 @@ const ideasZh = {
   logoutError: '退出登录未完成，请重试。',
   retry: '重试',
   noScript: '查看和编辑灵感需要启用 JavaScript。',
+  chinese: '中文',
+  english: 'English',
+  optional: '可选',
+  placeholderEn: '写下这条灵感的英文版本…',
+  original: '中文原文',
+  translationHint: '已发布的中文正文保持不变；保存后，英文版本会立即出现在英文页面。',
+  addEnglish: '添加英文',
+  editEnglish: '编辑英文',
+  saveEnglish: '保存英文',
+  translationSaved: '英文版本已保存。',
+  noEnglish: '还没有英文版本',
 };
 const ideasEn: Record<keyof typeof ideasZh, string> = {
   title: 'Ideas',
@@ -175,6 +191,17 @@ const ideasEn: Record<keyof typeof ideasZh, string> = {
   logoutError: 'Could not sign out. Please try again.',
   retry: 'Try again',
   noScript: 'Enable JavaScript to view and edit ideas.',
+  chinese: 'Chinese',
+  english: 'English',
+  optional: 'optional',
+  placeholderEn: 'Write the English version of this idea…',
+  original: 'Chinese original',
+  translationHint: 'The published Chinese text stays as it is. The English version appears on the English page as soon as you save.',
+  addEnglish: 'Add English',
+  editEnglish: 'Edit English',
+  saveEnglish: 'Save English',
+  translationSaved: 'English version saved.',
+  noEnglish: 'No English version yet',
 };
 export const ideasCopy = (locale: Locale) => locale === 'zh' ? ideasZh : ideasEn;
 

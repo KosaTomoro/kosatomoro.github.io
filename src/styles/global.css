@@ -235,6 +235,20 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 .life-item p { margin-top: var(--s-1); font-size: var(--fs-md); line-height: 1.7; color: var(--muted); }
 .life-item time { display: inline-block; margin: var(--s-1) var(--s-3) 0 0; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* ---------- Curiosities ---------- */
+.curiosities-heading { padding-bottom: var(--s-6); }
+.curiosities-count { margin-top: var(--s-4); font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+.curiosity-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-strong); }
+.curiosity-item { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-6) 0; border-bottom: 1px solid var(--line); }
+.curiosity-number { padding-top: 5px; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; transition: color var(--ease); }
+.curiosity-item:hover .curiosity-number { color: var(--accent); }
+.curiosity-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-2); font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.curiosity-topic { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); }
+.curiosity-topic::before { content: ''; width: 5px; height: 5px; background: currentColor; }
+.curiosity-meta time { font: var(--meta); letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.curiosity-body h2 { font: 500 26px/1.45 var(--serif); letter-spacing: -.012em; text-wrap: balance; }
+.curiosity-body > p:not(.curiosity-meta) { max-width: 44em; margin-top: var(--s-2); font-size: var(--fs-md); line-height: 1.9; color: var(--secondary); }
+
 /* ---------- Tags ---------- */
 .tag-cloud { display: flex; flex-wrap: wrap; gap: var(--s-3); }
 .tag-cloud a { display: inline-flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2) 14px; border: 1px solid var(--line-strong); font-size: var(--fs-md); line-height: 1.6; }
@@ -274,12 +288,15 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 940px) {
-  :root { --gutter: 32px; }
+/* With six destinations the links need their own row a little earlier than before. */
+@media (max-width: 1000px) {
   .site-header { flex-wrap: wrap; height: auto; gap: 0 var(--s-4); padding-top: var(--s-3); }
   .header-tools { margin-left: auto; }
   .primary-nav { order: 3; width: 100%; height: 46px; margin-left: 0; overflow-x: auto; scrollbar-width: none; }
   .primary-nav::-webkit-scrollbar { display: none; }
+}
+@media (max-width: 940px) {
+  :root { --gutter: 32px; }
   .about-hero { grid-template-columns: minmax(0, 1fr) 240px; column-gap: var(--s-7); }
   .about-heading h1 { font-size: 100px; }
   .home-journal { grid-template-columns: minmax(0, 1fr) 240px; gap: var(--s-6); }
@@ -334,6 +351,9 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
   .list-progress { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; }
   .life-list { margin-top: var(--s-6); }
   .life-item { gap: var(--s-3); padding: 14px 0; }
+  .curiosity-item { grid-template-columns: 32px minmax(0, 1fr); gap: var(--s-3); padding: var(--s-5) 0; }
+  .curiosity-number { padding-top: 4px; font-size: var(--fs-xs); }
+  .curiosity-body h2 { font-size: 22px; }
   .search-field { height: 52px; padding-left: var(--s-3); gap: var(--s-2); }
   .search-field button span { display: none; }
 }

@@ -1,0 +1,37 @@
+---
+import Base from '../layouts/Base.astro';
+import { orderedCuriosities } from '../data/curiosities';
+import { dateLabel } from '../lib/posts';
+import { copy, getLocale, localPath } from '../i18n';
+
+const locale = getLocale(Astro.url.pathname);
+const t = copy(locale);
+const entries = orderedCuriosities;
+const count = locale === 'zh'
+  ? `${entries.length} 条收藏`
+  : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`;
+---
+<Base title={t.curiosities} description={t.curiositiesIntro}>
+  <section class="shell page-content curiosities-page">
+    <header class="page-heading curiosities-heading">
+      <p class="eyebrow">{t.curiositiesEyebrow}</p>
+      <h1>{t.curiosities}</h1>
+      <p>{t.curiositiesIntro}</p>
+      <p class="curiosities-count">{count}</p>
+    </header>
+    {entries.length
+      ? <ol class="curiosity-list">{entries.map((entry, index) => {
+        const text = entry[locale];
+        return <li class="curiosity-item">
+          <span class="curiosity-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+          <div class="curiosity-body">
+            <p class="curiosity-meta"><span class="curiosity-topic">{text.topic}</span><time datetime={entry.date}>{dateLabel(entry.date)}</time></p>
+            <h2>{text.title}</h2>
+            {text.body.split(/\n{2,}/).map((paragraph) => <p>{paragraph}</p>)}
+          </div>
+        </li>;
+      })}</ol>
+      : <div class="empty-state"><p>{t.curiositiesEmpty}</p></div>}
+    <div class="browse-note"><a href={localPath('/blog/', locale)}>{t.blog} →</a></div>
+  </section>
+</Base>

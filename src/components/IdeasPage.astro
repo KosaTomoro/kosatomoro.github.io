@@ -24,7 +24,9 @@ const t = ideasCopy(locale);
 
 <script>
   import { getLocale, ideasCopy, localPath } from '../i18n';
-  import { connectIdeas, ideaRow, publishedIdeas, signInToIdeas, type Idea } from '../lib/ideas-client';
+  import {
+    connectIdeas, fetchPublishedIdeas, ideaRow, ideasHaveEnglish, signInToIdeas, type Idea,
+  } from '../lib/ideas-client';
 
   const root = document.querySelector<HTMLElement>('[data-ideas-timeline]')!;
   const locale = getLocale(location.pathname);
@@ -37,26 +39,23 @@ const t = ideasCopy(locale);
   const loginStatus = root.querySelector<HTMLElement>('[data-login-status]')!;
   const pageSize = 30;
   let last: Idea | undefined;
+  let withEnglish: boolean | undefined;
 
   async function load() {
     if (!client) return;
     more.disabled = true;
     status.textContent = t.loading;
     try {
-      let query = publishedIdeas(client).limit(pageSize + 1);
-      if (last) {
-        query = query.or(
-          `published_at.lt.${last.published_at},and(published_at.eq.${last.published_at},id.lt.${last.id})`,
-        );
-      }
-      const { data, error } = await query;
-      if (error) throw error;
-      const page = data.slice(0, pageSize);
-      feed.append(...page.map(idea => ideaRow(idea, locale)));
+      withEnglish ??= await ideasHaveEnglish(client);
+      const rows = await fetchPublishedIdeas(client, {
+        limit: pageSize + 1, before: last, withEnglish,
+      });
+      const page = rows.slice(0, pageSize);
+      feed.append(...page.map(idea => ideaRow(idea, locale, t.original)));
       last = page.at(-1) ?? last;
-      status.textContent = last ? '' : t.empty;
+      status.textContent = feed.childElementCount === 0 ? t.empty : '';
       more.textContent = t.more;
-      more.hidden = data.length <= pageSize;
+      more.hidden = rows.length <= pageSize;
     } catch {
       status.textContent = t.loadError;
       more.textContent = t.retry;

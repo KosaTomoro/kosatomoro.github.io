@@ -20,7 +20,7 @@ const blog = defineCollection({
     description: z.string().min(1),
     date: calendarDate,
     updated: calendarDate.optional(),
-    category: z.enum(['技术', '生活']),
+    category: z.enum(['技术', '生活', '书评']),
     tags: z.array(z.string().trim().min(1)).default([]),
     draft: z.boolean().default(true),
   }),

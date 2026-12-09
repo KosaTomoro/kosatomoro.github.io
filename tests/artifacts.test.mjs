@@ -47,7 +47,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
     assert.ok(nav, `${file}: missing primary navigation`);
     const prefix = file.startsWith(join(dist, 'en') + '/') ? '/en' : '';
     const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
-    const paths = ['/', ...(ideasEnabled ? ['/ideas/'] : []), '/blog/', '/archive/', '/list-100/'];
+    const paths = ['/', ...(ideasEnabled ? ['/ideas/'] : []), '/blog/', '/archive/', '/list-100/', '/curiosities/'];
     assert.deepEqual(hrefs.slice(0, -1), paths.map(path => prefix + path), file);
   }
 });
@@ -89,7 +89,7 @@ test('home is an about page with the requested minimal navigation', () => {
 });
 
 test('empty categories have a helpful state and search has an index', () => {
-  for (const category of ['tech', 'life']) {
+  for (const category of ['tech', 'life', 'book-notes']) {
     const html = read(`blog/category/${category}/index.html`);
     if (html.includes('class="post-row"')) assert.doesNotMatch(html, /这里的故事，还在路上/);
     else assert.match(html, /这里的故事，还在路上/);
@@ -98,6 +98,22 @@ test('empty categories have a helpful state and search has an index', () => {
   assert.ok(existsSync(join(dist, 'pagefind/pagefind-entry.json')));
   assert.match(read('search/index.html'), /role="search"/);
   assert.match(read('404.html'), /页面未找到/);
+});
+
+test('trivia collection and book-review category publish in both languages', () => {
+  for (const prefix of ['', 'en/']) {
+    const html = read(`${prefix}curiosities/index.html`);
+    assert.match(html, /class="[^"]*curiosities-page/);
+    assert.match(html, prefix ? /Useless Trivia/ : /没用的小玩意/);
+    assert.match(html, prefix ? /hreflang="zh-CN"/ : /hreflang="en"/);
+    assert.match(html, new RegExp(`href="/${prefix}curiosities/"`));
+    const items = [...html.matchAll(/<li class="curiosity-item">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h2>([^<]+)<\/h2>/g)];
+    assert.ok(items.length > 0, 'At least one entry should render');
+    assert.deepEqual(items.map(([, number]) => number), items.map((_, index) => String(index + 1).padStart(2, '0')));
+    assert.match(read(`${prefix}blog/index.html`), new RegExp(`href="/${prefix}blog/category/book-notes/"`));
+  }
+  assert.ok(existsSync(join(dist, 'blog/category/book-notes/index.html')));
+  assert.ok(existsSync(join(dist, 'en/blog/category/book-notes/index.html')));
 });
 
 test('bilingual pages, alternates, RSS and search indexes are complete', () => {

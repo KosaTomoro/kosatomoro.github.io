@@ -2,7 +2,11 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 import { site } from '../config';
 import { localPath, type Locale } from '../i18n';
 
-export const categories = [{ name: '技术', slug: 'tech' }, { name: '生活', slug: 'life' }] as const;
+export const categories = [
+  { name: '技术', slug: 'tech' },
+  { name: '生活', slug: 'life' },
+  { name: '书评', slug: 'book-notes' },
+] as const;
 
 export type Post = CollectionEntry<'blog'> & {
   locale: Locale;

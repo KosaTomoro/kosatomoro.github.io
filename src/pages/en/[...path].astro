@@ -8,9 +8,10 @@ import SearchPage from '../../components/SearchPage.astro';
 import List100Page from '../../components/List100Page.astro';
 import IdeasPage from '../../components/IdeasPage.astro';
 import IdeasEditorPage from '../../components/IdeasEditorPage.astro';
+import CuriositiesPage from '../../components/CuriositiesPage.astro';
 import NotFoundPage from '../../components/NotFoundPage.astro';
 import { getPosts, categories, type Post } from '../../lib/posts';
-type Kind = 'about' | 'blog' | 'archive' | 'article' | 'tags' | 'search' | 'list' | 'ideas' | 'ideas-admin' | '404';
+type Kind = 'about' | 'blog' | 'archive' | 'article' | 'tags' | 'search' | 'list' | 'curiosities' | 'ideas' | 'ideas-admin' | '404';
 interface Props { kind: Kind; posts?: Post[]; category?: string; tag?: string; post?: Post }
 export async function getStaticPaths() {
   const posts = await getPosts('en');
@@ -21,6 +22,7 @@ export async function getStaticPaths() {
     {params:{path:'tags'},props:{kind:'tags'}},
     {params:{path:'search'},props:{kind:'search'}},
     {params:{path:'list-100'},props:{kind:'list'}},
+    {params:{path:'curiosities'},props:{kind:'curiosities'}},
     {params:{path:'ideas'},props:{kind:'ideas'}},
     {params:{path:'ideas/admin'},props:{kind:'ideas-admin'}},
     {params:{path:'not-found'},props:{kind:'404'}},
@@ -39,6 +41,7 @@ const {kind,posts=[],category,tag,post}=Astro.props;
 {kind==='tags' && <TagsPage tag={tag} />}
 {kind==='search' && <SearchPage />}
 {kind==='list' && <List100Page />}
+{kind==='curiosities' && <CuriositiesPage />}
 {kind==='ideas' && <IdeasPage />}
 {kind==='ideas-admin' && <IdeasEditorPage />}
 {kind==='404' && <NotFoundPage />}
