@@ -4,7 +4,7 @@ Kosa Tomoro 的中英文个人博客，记录技术实践、阅读与生活。�
 
 - 正式地址：<https://kosatomoro.github.io/>
 - 源码仓库：<https://github.com/KosaTomoro/kosatomoro.github.io>
-- 中文位于根路径，英文位于 `/en/`
+- 根路径 `/` 会跳转到英文首页 `/en/`；中文首页位于 `/zh/`，其余中文页面保持无前缀路径
 - 默认使用夜间模式，可在顶部切换主题与语言
 
 ## 本地启动

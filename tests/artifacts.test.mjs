@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]);
-const pages = walk(dist).filter((file) => file.endsWith('.html'));
+// The site root is a redirect stub to /en/, so it is not a page in its own right.
+const pages = walk(dist).filter((file) => file.endsWith('.html') && file !== join(dist, 'index.html'));
 
 test('all internal navigation and local assets resolve to built files', () => {
   for (const file of pages) {
@@ -39,16 +40,17 @@ test('reflection essay is published with its source link and closing line', () =
 
 test('primary navigation keeps the same order across pages and languages', () => {
   const ideasEnabled = /class="primary-nav"[^>]*>[^]*?href="\/ideas\/"/.test(
-    read('index.html').match(/<nav class="primary-nav"[^>]*>[^]*?<\/nav>/)?.[0] ?? '',
+    read('zh/index.html').match(/<nav class="primary-nav"[^>]*>[^]*?<\/nav>/)?.[0] ?? '',
   );
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     const nav = html.match(/<nav class="primary-nav"[^>]*>([^]*?)<\/nav>/)?.[1];
     assert.ok(nav, `${file}: missing primary navigation`);
-    const prefix = file.startsWith(join(dist, 'en') + '/') ? '/en' : '';
+    const english = file.startsWith(join(dist, 'en') + '/');
+    const prefix = english ? '/en' : '';
     const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
-    const paths = ['/', ...(ideasEnabled ? ['/ideas/'] : []), '/blog/', '/archive/', '/list-100/', '/curiosities/'];
-    assert.deepEqual(hrefs.slice(0, -1), paths.map(path => prefix + path), file);
+    const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`];
+    assert.deepEqual(hrefs.slice(0, -1), paths, file);
   }
 });
 
@@ -63,12 +65,14 @@ test('site metadata and feeds use the production origin', () => {
   }
   assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
   assert.match(read('rss.xml'), /Wed, 09 Sep 2026 16:00:00 GMT/);
+  assert.match(read('rss.xml'), /<link>https:\/\/kosatomoro\.github\.io\/zh\/<\/link>/);
+  assert.match(read('en/rss.xml'), /<link>https:\/\/kosatomoro\.github\.io\/en\/<\/link>/);
   assert.doesNotMatch(read('sitemap-0.xml'), /short-link-sharding/);
   assert.match(read('robots.txt'), /https:\/\/kosatomoro\.github\.io\/sitemap-index.xml/);
 });
 
 test('home is an about page with the requested minimal navigation', () => {
-  const html = read('index.html');
+  const html = read('zh/index.html');
   for (const label of ['关于', '文章', '归档', 'List100', 'GitHub']) assert.match(html, new RegExp(`>${label}(?: |<)`));
   assert.match(html, /你好，欢迎来到我的个人博客/);
   assert.match(html, /src="\/images\/avatar\.jpg"[^>]+alt="Kosa Tomoro 的头像"/);
@@ -83,9 +87,21 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.match(html, /<p class="intro-line">内寻思考，放肆表达。<\/p>/);
   assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
   assert.doesNotMatch(html, /class="about-links"/);
-  assert.match(html, /theme : 'dark'/);
+  assert.match(html, /theme : 'light'/);
   assert.doesNotMatch(html, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
   assert.ok(!existsSync(join(dist, 'projects/index.html')));
+});
+
+test('the site root redirects to English and the Chinese home lives at /zh/', () => {
+  const root = read('index.html');
+  assert.match(root, /<meta http-equiv="refresh" content="0;url=\/en\/">/);
+  assert.match(root, /<link rel="canonical" href="https:\/\/kosatomoro\.github\.io\/en\/">/);
+  assert.match(root, /<meta name="robots" content="noindex">/);
+  assert.match(read('zh/index.html'), /<html lang="zh-CN">/);
+  assert.match(read('en/index.html'), /<html lang="en">/);
+  assert.match(read('zh/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.github\.io\/en\/"/);
+  assert.match(read('en/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.github\.io\/en\/"/);
+  assert.match(read('en/index.html'), /rel="alternate" hreflang="zh-CN" href="https:\/\/kosatomoro\.github\.io\/zh\/"/);
 });
 
 test('empty categories have a helpful state and search has an index', () => {
@@ -141,8 +157,11 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   const index = JSON.parse(read('pagefind/pagefind-entry.json'));
   assert.equal(index.languages['zh-cn'].page_count, 1);
   assert.equal(index.languages.en.page_count, 1);
-  assert.match(read('sitemap-0.xml'), /hreflang="en"/);
-  assert.match(read('sitemap-0.xml'), /hreflang="zh-CN"/);
+  const sitemap = read('sitemap-0.xml');
+  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/zh\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/en\/<\/loc>/);
+  assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/<\/loc>/, 'The redirect stub should stay out of the sitemap');
+  assert.doesNotMatch(sitemap, /hreflang=/, 'Locale prefixes are mixed, so the sitemap carries no hreflang pairs');
   for (const file of pages) {
     const html = readFileSync(file,'utf8');
     for (const [,href] of html.matchAll(/<link rel="alternate" hreflang="[^"]+" href="([^"]+)"/g)) {
@@ -171,7 +190,7 @@ test('List100 publishes all confirmed entries in both languages', () => {
     assert.doesNotMatch(html,/life-toolbar|data-life-filter|class="status-text"|从这里开始，留下思考与生活的记录|A place to leave a record of thoughts and everyday life/);
     assert.doesNotMatch(html,/Chip Huyen|灵感来自|Inspired by/);
     assert.doesNotMatch(html,/class="page-heading"|class="list-closing"|给未来留一点期待|THINGS TO LOOK FORWARD TO|剩下的空白|The blank lines/);
-    assert.match(read(`${prefix}index.html`),new RegExp(`href="/${prefix}list-100/"`));
+    assert.match(read(prefix ? 'en/index.html' : 'zh/index.html'),new RegExp(`href="/${prefix}list-100/"`));
   }
 });
 

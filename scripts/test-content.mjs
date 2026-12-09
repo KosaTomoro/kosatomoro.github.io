@@ -45,7 +45,7 @@ try {
   assert.equal(rowCount(read('blog/category/life/index.html')), 1);
   assert.equal(existsSync(join(work, 'dist/blog/draft-never-publish')), false);
   assert.equal(existsSync(join(work, 'dist/tags/draft-only-tag')), false);
-  for (const path of ['index.html', 'blog/index.html', 'archive/index.html', 'tags/index.html', 'rss.xml', 'sitemap-0.xml']) assert.doesNotMatch(read(path), /draft-never-publish|draft-only-tag/);
+  for (const path of ['zh/index.html', 'blog/index.html', 'archive/index.html', 'tags/index.html', 'rss.xml', 'sitemap-0.xml']) assert.doesNotMatch(read(path), /draft-never-publish|draft-only-tag/);
   const article = read('blog/fixture-tech-11/index.html');
   assert.doesNotMatch(article, /fixture-life|fixture-tech-10|class="post-navigation"/);
   assert.equal((article.match(/← 返回文章列表/g) ?? []).length, 1);

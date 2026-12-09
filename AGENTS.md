@@ -14,7 +14,7 @@ This repository is Kosa Tomoro's bilingual public blog at `https://kosatomoro.gi
 
 ## Content and localization
 
-- Chinese is the default locale at root paths. English uses the `/en/` prefix. Every public page needs appropriate `lang`, canonical, hreflang, Open Graph locale, and locale-specific RSS metadata.
+- English is the default locale: `/` redirects to `/en/`, and the Chinese home lives at `/zh/`. Other Chinese pages keep unprefixed URLs, while English uses the `/en/` prefix. Every public page needs appropriate `lang`, canonical, hreflang (x-default points at the English page), Open Graph locale, and locale-specific RSS metadata.
 - Keep Chinese UI copy idiomatic and English UI copy natural. Do not mix languages merely to mirror sentence structure. Established proper names and design labels such as List100 may remain unchanged.
 - Create Chinese posts with `npm run new -- lowercase-slug`. Store them as top-level `src/content/blog/<slug>.md` files.
 - Create translations with `npm run new -- lowercase-slug --en`. Store them as `src/content/en/<slug>.md`; the matching Chinese source must exist.
@@ -42,7 +42,7 @@ This repository is Kosa Tomoro's bilingual public blog at `https://kosatomoro.gi
 - Production metadata must use `https://kosatomoro.github.io`. This user-site repository deploys at the domain root; do not add an Astro `base` path.
 - Pagefind runs after Astro. It must index only published article detail pages and keep Chinese and English indexes separate through correct HTML `lang` attributes.
 - Desktop articles use a left sticky rail (table of contents, reading progress, copy-link) beside the heading and reading column. Code blocks get a header strip with the language and a text copy button, and take their syntax colours from CSS variables. Mobile articles use a compact collapsible table of contents above the body and a progress hairline pinned to the top edge.
-- The site defaults to dark mode; explicit theme choice persists locally. The locale switch uses the equivalent localized route and preserves search queries.
+- The site defaults to light mode; explicit theme choice persists locally. The locale switch uses the equivalent localized route and preserves search queries.
 - External links opened in new tabs need `rel="noopener noreferrer"` and accessible new-window context where useful.
 - Do not commit `dist/`, `.astro/`, `node_modules/`, `.qa/`, local environment files, credentials, tokens, browser artifacts, or unrequested local drafts.
 

@@ -5,9 +5,11 @@ export default defineConfig({
   site: 'https://kosatomoro.github.io',
   output: 'static',
   trailingSlash: 'always',
+  // The site opens in English. /zh/ is the Chinese home, while every other Chinese
+  // page keeps its unprefixed URL, so the sitemap cannot use one i18n prefix.
+  redirects: { '/': '/en/' },
   integrations: [sitemap({
-    filter: (page) => !/\/(404|not-found|search|ideas\/admin)\/?$/.test(page),
-    i18n: { defaultLocale: 'zh', locales: { zh: 'zh-CN', en: 'en' } },
+    filter: (page) => page !== 'https://kosatomoro.github.io/' && !/\/(404|not-found|search|ideas\/admin)\/?$/.test(page),
   })],
   markdown: {
     // Syntax colours come from the --astro-code-* tokens in src/styles/global.css,
