@@ -15,7 +15,7 @@ test('all internal navigation and local assets resolve to built files', () => {
     for (const match of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
       const value = match[1].replaceAll('&amp;', '&');
       if (!value.startsWith('/') || value.startsWith('//')) continue;
-      const path = decodeURIComponent(new URL(value, 'https://kosatomoro.github.io').pathname);
+      const path = decodeURIComponent(new URL(value, 'https://kosatomoro.space').pathname);
       const target = join(dist, path);
       assert.ok(existsSync(target), `${file}: missing ${value}`);
       if (statSync(target).isDirectory()) assert.ok(existsSync(join(target, 'index.html')), `${value} is not a page`);
@@ -35,7 +35,7 @@ test('reflection essay is published with its source link and closing line', () =
   assert.doesNotMatch(html, /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
   assert.equal((html.match(/← 返回文章列表/g) ?? []).length, 1);
   assert.match(read('blog/index.html'), /href="\/blog\/what-i-learned-under-pressure\/"/);
-  assert.match(read('rss.xml'), /https:\/\/kosatomoro\.github\.io\/blog\/what-i-learned-under-pressure\//);
+  assert.match(read('rss.xml'), /https:\/\/kosatomoro\.space\/blog\/what-i-learned-under-pressure\//);
 });
 
 test('primary navigation keeps the same order across pages and languages', () => {
@@ -58,17 +58,17 @@ test('site metadata and feeds use the production origin', () => {
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     assert.match(html, file.includes(`${dist}/en/`) ? /lang="en"/ : /lang="zh-CN"/);
-    assert.match(html, /rel="canonical" href="https:\/\/kosatomoro\.github\.io\//);
+    assert.match(html, /rel="canonical" href="https:\/\/kosatomoro\.space\//);
     assert.match(html, /property="og:title"/);
     assert.match(html, /name="description"/);
     assert.doesNotMatch(html, /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/);
   }
   assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
   assert.match(read('rss.xml'), /Wed, 09 Sep 2026 16:00:00 GMT/);
-  assert.match(read('rss.xml'), /<link>https:\/\/kosatomoro\.github\.io\/zh\/<\/link>/);
-  assert.match(read('en/rss.xml'), /<link>https:\/\/kosatomoro\.github\.io\/en\/<\/link>/);
+  assert.match(read('rss.xml'), /<link>https:\/\/kosatomoro\.space\/zh\/<\/link>/);
+  assert.match(read('en/rss.xml'), /<link>https:\/\/kosatomoro\.space\/en\/<\/link>/);
   assert.doesNotMatch(read('sitemap-0.xml'), /short-link-sharding/);
-  assert.match(read('robots.txt'), /https:\/\/kosatomoro\.github\.io\/sitemap-index.xml/);
+  assert.match(read('robots.txt'), /https:\/\/kosatomoro\.space\/sitemap-index.xml/);
 });
 
 test('home is an about page with the requested minimal navigation', () => {
@@ -95,13 +95,13 @@ test('home is an about page with the requested minimal navigation', () => {
 test('the site root redirects to English and the Chinese home lives at /zh/', () => {
   const root = read('index.html');
   assert.match(root, /<meta http-equiv="refresh" content="0;url=\/en\/">/);
-  assert.match(root, /<link rel="canonical" href="https:\/\/kosatomoro\.github\.io\/en\/">/);
+  assert.match(root, /<link rel="canonical" href="https:\/\/kosatomoro\.space\/en\/">/);
   assert.match(root, /<meta name="robots" content="noindex">/);
   assert.match(read('zh/index.html'), /<html lang="zh-CN">/);
   assert.match(read('en/index.html'), /<html lang="en">/);
-  assert.match(read('zh/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.github\.io\/en\/"/);
-  assert.match(read('en/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.github\.io\/en\/"/);
-  assert.match(read('en/index.html'), /rel="alternate" hreflang="zh-CN" href="https:\/\/kosatomoro\.github\.io\/zh\/"/);
+  assert.match(read('zh/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.space\/en\/"/);
+  assert.match(read('en/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.space\/en\/"/);
+  assert.match(read('en/index.html'), /rel="alternate" hreflang="zh-CN" href="https:\/\/kosatomoro\.space\/zh\/"/);
 });
 
 test('empty categories have a helpful state and search has an index', () => {
@@ -136,11 +136,11 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   for (const slug of ['what-i-learned-under-pressure']) {
     const zh = read(`blog/${slug}/index.html`);
     const en = read(`en/blog/${slug}/index.html`);
-    assert.match(zh, new RegExp(`hreflang="en" href="https://kosatomoro.github.io/en/blog/${slug}/"`));
-    assert.match(en, new RegExp(`hreflang="zh-CN" href="https://kosatomoro.github.io/blog/${slug}/"`));
+    assert.match(zh, new RegExp(`hreflang="en" href="https://kosatomoro.space/en/blog/${slug}/"`));
+    assert.match(en, new RegExp(`hreflang="zh-CN" href="https://kosatomoro.space/blog/${slug}/"`));
     assert.match(en, /data-pagefind-body/);
     assert.equal((en.match(/<h[23]\b/g) ?? []).length, (zh.match(/<h[23]\b/g) ?? []).length);
-    assert.match(read('en/rss.xml'), new RegExp(`https://kosatomoro.github.io/en/blog/${slug}/`));
+    assert.match(read('en/rss.xml'), new RegExp(`https://kosatomoro.space/en/blog/${slug}/`));
   }
   const english = read('en/blog/what-i-learned-under-pressure/index.html');
   assert.match(english, /Build a public body of work/);
@@ -158,9 +158,9 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   assert.equal(index.languages['zh-cn'].page_count, 1);
   assert.equal(index.languages.en.page_count, 1);
   const sitemap = read('sitemap-0.xml');
-  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/zh\/<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/en\/<\/loc>/);
-  assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.github\.io\/<\/loc>/, 'The redirect stub should stay out of the sitemap');
+  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/zh\/<\/loc>/);
+  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/en\/<\/loc>/);
+  assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.space\/<\/loc>/, 'The redirect stub should stay out of the sitemap');
   assert.doesNotMatch(sitemap, /hreflang=/, 'Locale prefixes are mixed, so the sitemap carries no hreflang pairs');
   for (const file of pages) {
     const html = readFileSync(file,'utf8');
