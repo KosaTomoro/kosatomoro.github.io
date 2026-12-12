@@ -11,7 +11,9 @@ const { title, article = false, published, updated, noindex = false, locale = ge
 const t = copy(locale);
 const description = Astro.props.description ?? t.description;
 const pageTitle = title ? `${title} · ${site.name}` : `${site.name} · ${t.about}`;
-const canonical = new URL(Astro.url.pathname === '/404/' ? '/404.html' : Astro.url.pathname, site.url).href;
+// The root serves the English home without a redirect, so it shares the canonical address /en/.
+const canonicalPath = Astro.url.pathname === '/404/' ? '/404.html' : Astro.url.pathname === '/' ? localPath('/', 'en') : Astro.url.pathname;
+const canonical = new URL(canonicalPath, site.url).href;
 const otherLocale = locale === 'zh' ? 'en' : 'zh';
 // English is the site default, so x-default follows the English page when one exists.
 const defaultUrl = locale === 'en' ? canonical : alternate ? new URL(alternate, site.url).href : canonical;

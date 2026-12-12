@@ -6,8 +6,9 @@ import { join, resolve } from 'node:path';
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]);
-// The site root is a redirect stub to /en/, so it is not a page in its own right.
-const pages = walk(dist).filter((file) => file.endsWith('.html') && file !== join(dist, 'index.html'));
+const pages = walk(dist).filter((file) => file.endsWith('.html'));
+// The site root serves the English home, so it is checked as an English page.
+const isEnglish = (file) => file === join(dist, 'index.html') || file.startsWith(join(dist, 'en') + '/');
 
 test('all internal navigation and local assets resolve to built files', () => {
   for (const file of pages) {
@@ -46,7 +47,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
     const html = readFileSync(file, 'utf8');
     const nav = html.match(/<nav class="primary-nav"[^>]*>([^]*?)<\/nav>/)?.[1];
     assert.ok(nav, `${file}: missing primary navigation`);
-    const english = file.startsWith(join(dist, 'en') + '/');
+    const english = isEnglish(file);
     const prefix = english ? '/en' : '';
     const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
     const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`];
@@ -57,7 +58,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
 test('site metadata and feeds use the production origin', () => {
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
-    assert.match(html, file.includes(`${dist}/en/`) ? /lang="en"/ : /lang="zh-CN"/);
+    assert.match(html, isEnglish(file) ? /lang="en"/ : /lang="zh-CN"/);
     assert.match(html, /rel="canonical" href="https:\/\/kosatomoro\.space\//);
     assert.match(html, /property="og:title"/);
     assert.match(html, /name="description"/);
@@ -92,11 +93,18 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.ok(!existsSync(join(dist, 'projects/index.html')));
 });
 
-test('the site root redirects to English and the Chinese home lives at /zh/', () => {
+test('the site root serves the English home directly and the Chinese home lives at /zh/', () => {
   const root = read('index.html');
-  assert.match(root, /<meta http-equiv="refresh" content="0;url=\/en\/">/);
+  // A redirect stub paints a blank page before the home appears, so the root must be the home itself.
+  // Match the stub's markup rather than a word, so a post about redirects cannot trip this.
+  assert.doesNotMatch(root, /<meta http-equiv="refresh"|<title>Redirecting to:/i);
+  assert.doesNotMatch(root, /name="robots"/);
   assert.match(root, /<link rel="canonical" href="https:\/\/kosatomoro\.space\/en\/">/);
-  assert.match(root, /<meta name="robots" content="noindex">/);
+  assert.match(root, /<html lang="en">/);
+  // The two routes bundle different stylesheets; everything else, head metadata included
+  // (og:url, hreflang, x-default), must be identical. The ideas style contains '<', hence [^]*?.
+  const withoutStyles = (html) => html.replace(/<link rel="stylesheet"[^>]*>/g, '').replace(/<style>[^]*?<\/style>/g, '');
+  assert.equal(withoutStyles(root), withoutStyles(read('en/index.html')), 'The root should be the same page as /en/');
   assert.match(read('zh/index.html'), /<html lang="zh-CN">/);
   assert.match(read('en/index.html'), /<html lang="en">/);
   assert.match(read('zh/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.space\/en\/"/);
@@ -160,7 +168,7 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   const sitemap = read('sitemap-0.xml');
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/zh\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/en\/<\/loc>/);
-  assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.space\/<\/loc>/, 'The redirect stub should stay out of the sitemap');
+  assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.space\/<\/loc>/, 'The root repeats /en/, so it should stay out of the sitemap');
   assert.doesNotMatch(sitemap, /hreflang=/, 'Locale prefixes are mixed, so the sitemap carries no hreflang pairs');
   for (const file of pages) {
     const html = readFileSync(file,'utf8');

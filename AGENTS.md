@@ -14,7 +14,7 @@ This repository is Kosa Tomoro's bilingual public blog at `https://kosatomoro.sp
 
 ## Content and localization
 
-- English is the default locale: `/` redirects to `/en/`, and the Chinese home lives at `/zh/`. Other Chinese pages keep unprefixed URLs, while English uses the `/en/` prefix. Every public page needs appropriate `lang`, canonical, hreflang (x-default points at the English page), Open Graph locale, and locale-specific RSS metadata.
+- English is the default locale: `/` serves the English home itself, with `/en/` as its canonical address, and the Chinese home lives at `/zh/`. Never make `/` a redirect: GitHub Pages has no server redirects, so a redirect stub shows a blank page before the home. Other Chinese pages keep unprefixed URLs, while English uses the `/en/` prefix. Every public page needs appropriate `lang`, canonical, hreflang (x-default points at the English page), Open Graph locale, and locale-specific RSS metadata.
 - Keep Chinese UI copy idiomatic and English UI copy natural. Do not mix languages merely to mirror sentence structure. Established proper names and design labels such as List100 may remain unchanged.
 - Create Chinese posts with `npm run new -- lowercase-slug`. Store them as top-level `src/content/blog/<slug>.md` files.
 - Create translations with `npm run new -- lowercase-slug --en`. Store them as `src/content/en/<slug>.md`; the matching Chinese source must exist.

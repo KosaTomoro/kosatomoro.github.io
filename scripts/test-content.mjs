@@ -52,9 +52,12 @@ try {
   assert.equal(rowCount(read('en/blog/index.html')), 2);
   assert.equal(rowCount(read('en/blog/category/tech/index.html')), 1);
   assert.equal(rowCount(read('en/blog/category/life/index.html')), 1);
+  // The root serves the English home, so it lists the published English posts like /en/.
+  assert.equal(rowCount(read('index.html')), 2);
+  assert.equal(rowCount(read('en/index.html')), 2);
   for (const id of ['draft-never-publish','orphan-translation','fixture-tech-11']) {
     assert.equal(existsSync(join(work,'dist/en/blog',id)),false);
-    for (const path of ['en/blog/index.html','en/archive/index.html','en/tags/index.html','en/rss.xml','sitemap-0.xml']) {
+    for (const path of ['index.html','en/index.html','en/blog/index.html','en/archive/index.html','en/tags/index.html','en/rss.xml','sitemap-0.xml']) {
       if (path === 'sitemap-0.xml' && id === 'fixture-tech-11') continue;
       assert.ok(!read(path).includes(id), path + ' leaked ' + id);
     }

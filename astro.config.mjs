@@ -5,9 +5,11 @@ export default defineConfig({
   site: 'https://kosatomoro.space',
   output: 'static',
   trailingSlash: 'always',
-  // The site opens in English. /zh/ is the Chinese home, while every other Chinese
-  // page keeps its unprefixed URL, so the sitemap cannot use one i18n prefix.
-  redirects: { '/': '/en/' },
+  // The site opens in English: src/pages/index.astro renders the English home at the root, and
+  // /en/ stays its canonical address, so the root is left out of the sitemap. Do not turn the root
+  // into a redirect: on GitHub Pages that is a blank meta-refresh page shown before the home.
+  // /zh/ is the Chinese home, while every other Chinese page keeps its unprefixed URL, so the
+  // sitemap cannot use one i18n prefix.
   integrations: [sitemap({
     filter: (page) => page !== 'https://kosatomoro.space/' && !/\/(404|not-found|search|ideas\/admin)\/?$/.test(page),
   })],
