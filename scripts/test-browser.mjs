@@ -367,14 +367,16 @@ try {
     return question;
   }
 
-  // 1. Signed out in the English editor: the button signs in and comes back to the English editor.
-  await open('/en/ideas/admin/');
-  await until(`${shown('[data-login]')} && ${text('[data-auth-status]')} === 'Sign in with the author account.'`, 'the English sign-in prompt');
+  // 1. Signed out in the editor: the button signs in and comes back to the editor, which has one
+  //    address for both languages and both text fields.
+  await open('/ideas/admin/');
+  await until(`${shown('[data-login]')} && ${text('[data-auth-status]')} === '请用作者账号登录。'`, 'the sign-in prompt');
   await click('[data-login]');
-  await until(`location.pathname === '/en/ideas/admin/' && ${shown('[data-owner-panel]')}`, 'the owner panel after signing in');
+  await until(`location.pathname === '/ideas/admin/' && ${shown('[data-owner-panel]')}`, 'the owner panel after signing in');
   const signIn = last('/auth/v1/authorize');
   assert.equal(signIn.query.provider, 'github');
-  assert.equal(signIn.query.redirect_to, `${site}/en/ideas/admin/`, 'sign-in must return to the editor in the same language');
+  assert.equal(signIn.query.redirect_to, `${site}/ideas/admin/`, 'sign-in must return to the editor');
+  assert.equal(await evaluate(`${shown('#ideas-body')} && ${shown('#ideas-body-en')}`), true, 'one form holds both languages');
   assert.equal(signIn.query.code_challenge_method, 's256');
   assert.equal(last('/auth/v1/token').query.grant_type, 'pkce');
   assert.equal(await evaluate('location.search'), '', 'the one-time code should leave the address bar');
@@ -382,10 +384,12 @@ try {
   assert.equal(await evaluate(shown('[data-logout]')), true);
   assert.equal(await evaluate(shown('[data-login]')), false);
 
-  // 2. Already signed in: the editor in the other language opens without signing in again.
+  // 2. Already signed in: the retired English editor address (an old bookmark) is forwarded by 404.html
+  //    to the one editor, with its query, and opens without signing in again.
   const signIns = count('/auth/v1/authorize');
-  await open('/ideas/admin/');
-  await until(`${shown('[data-owner-panel]')} && ${text('[data-auth-status]')} === ''`, 'the Chinese editor for a signed-in author');
+  await open('/en/ideas/admin/?from=bookmark');
+  await until(`location.pathname === '/ideas/admin/' && ${shown('[data-owner-panel]')} && ${text('[data-auth-status]')} === ''`, 'the editor for a signed-in author');
+  assert.equal(await evaluate('location.search'), '?from=bookmark', 'the forward keeps the query, which a sign-in callback needs');
   assert.equal(count('/auth/v1/authorize'), signIns, 'a signed-in author should not be sent to GitHub again');
   assert.equal(await evaluate(shown('[data-login]')), false);
 
@@ -608,7 +612,7 @@ try {
   write = await saveDraft(['较早的草稿，改过']);
   assert.equal(write.p_revision, 2, 'a listed draft should carry the revision it was saved with');
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in in both languages with the PKCE code exchange, reopening while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, and saving, switching and deleting drafts.');
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, and saving, switching and deleting drafts.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

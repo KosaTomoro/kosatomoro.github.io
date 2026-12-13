@@ -56,7 +56,8 @@ test('Ideas navigation, page configuration and indexing agree', () => {
   for (const prefix of ['', 'en/']) {
     const home = prefix ? 'en/index.html' : 'zh/index.html';
     const enabled = primaryNav(read(home))?.includes(`href="/${prefix}ideas/"`) ?? false;
-    for (const page of [`${prefix}ideas/index.html`, `${prefix}ideas/admin/index.html`]) {
+    // One editor, at /ideas/admin/, writes both languages.
+    for (const page of [`${prefix}ideas/index.html`, ...(prefix ? [] : ['ideas/admin/index.html'])]) {
       const html = read(page);
       // The key prefix keeps the header's single-letter data-key shortcuts from matching.
       const configured = /\sdata-url="https?:\/\/[^"]+"/.test(html) && /\sdata-key="sb_publishable_[^"]+"/.test(html);
@@ -66,8 +67,11 @@ test('Ideas navigation, page configuration and indexing agree', () => {
     if (enabled) assert.doesNotMatch(timeline, /name="robots"/, `${prefix}ideas/ must be indexable when Ideas is configured`);
     else assert.match(timeline, noindex, `${prefix}ideas/ must not be indexed without Ideas`);
     // The sitemap leaves out every noindex page, which the structured data test below checks.
-    assert.match(read(`${prefix}ideas/admin/index.html`), noindex, `${prefix}ideas/admin/ must never be indexed`);
   }
+  assert.match(read('ideas/admin/index.html'), noindex, 'ideas/admin/ must never be indexed');
+  // The editor has no English twin, so it offers no language switch and no alternate address.
+  assert.equal(existsSync(join(dist, 'en/ideas/admin')), false, 'the editor has one address, /ideas/admin/');
+  assert.doesNotMatch(read('ideas/admin/index.html'), /hreflang="en"|class="language-switch" href=/);
 });
 
 // CI hands the Supabase variables to every step of `npm run verify`, and the deploy workflow sets
@@ -84,7 +88,7 @@ test('Ideas is built whenever it is configured or deployed', {
       `${home}: no Ideas link. Set the PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_PUBLISHABLE_KEY repository variables to values that src/lib/ideas-config.ts accepts.`);
   }
   if (process.env.IDEAS_EXPECTED !== 'true') return;
-  for (const page of ['ideas/index.html', 'ideas/admin/index.html', 'en/ideas/index.html', 'en/ideas/admin/index.html']) {
+  for (const page of ['ideas/index.html', 'ideas/admin/index.html', 'en/ideas/index.html']) {
     const url = new URL(read(page).match(/\sdata-url="([^"]+)"/)?.[1] ?? 'about:blank');
     assert.ok(url.protocol === 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname),
       `${page}: a deployed site must reach Supabase over https at a public host. Check the PUBLIC_SUPABASE_URL repository variable.`);
@@ -320,7 +324,7 @@ test('structured data, sitemap and feeds describe the content', () => {
   assert.match(read('en/index.html'), /<title>Kosa Tomoro · Notes and reflections<\/title>/);
   assert.match(read('zh/index.html'), /<title>Kosa Tomoro · 记录与思考<\/title>/);
   const sitemap = read('sitemap-0.xml');
-  for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/', 'en/ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
+  for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     if (!/<meta name="robots" content="noindex/.test(html)) continue;
@@ -342,6 +346,8 @@ test('a missing English address keeps its URL and never shows the Chinese page f
   const notFound = read('404.html');
   const head = notFound.slice(0, notFound.indexOf('</head>'));
   assert.match(head, /location\.replace\('\/en\/not-found\/\?from='/, 'The redirect runs from the head, before the body is painted');
+  // The retired English editor address goes to the one editor, keeping a sign-in callback's query.
+  assert.match(head, /p==='\/en\/ideas\/admin\/'[^}]*location\.replace\('\/ideas\/admin\/'\+location\.search\+location\.hash\)/);
   assert.doesNotMatch(notFound.slice(notFound.indexOf('</head>')), /location\.replace/);
   // The restored address is normalised first, so /en/../blog/… cannot make a real page's address show the 404.
   assert.match(read('en/not-found/index.html'), /u\.origin===location\.origin&&u\.pathname\.startsWith\('\/en\/'\)[^<]*history\.replaceState\(null,'',u\.pathname\+u\.search\+u\.hash\)/);

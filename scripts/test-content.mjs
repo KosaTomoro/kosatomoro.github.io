@@ -151,7 +151,7 @@ try {
   const sitemap = read('sitemap-0.xml');
   const listed = (path) => sitemap.includes(`<loc>https://kosatomoro.space${path}</loc>`);
   for (const path of ['/tags/search/', '/en/tags/search/', '/tags/not-found/', '/en/tags/not-found/']) assert.ok(listed(path), `the sitemap should list ${path}`);
-  for (const path of ['/', '/search/', '/en/search/', '/not-found/', '/en/not-found/', '/ideas/admin/', '/en/ideas/admin/']) assert.ok(!listed(path), `the sitemap should leave out ${path}`);
+  for (const path of ['/', '/search/', '/en/search/', '/not-found/', '/en/not-found/', '/ideas/admin/']) assert.ok(!listed(path), `the sitemap should leave out ${path}`);
   // List100 links an article in each locale only where that locale publishes it.
   const list = read('list-100/index.html');
   assert.match(list, /href="\/blog\/fixture-life\/"/);

@@ -21,7 +21,8 @@ if (!supabaseUrl) {
   process.exit(0);
 }
 
-const editors = ['/ideas/admin/', '/en/ideas/admin/'].map((path) => new URL(path, site.url).href);
+// One editor writes both languages; the retired English address only forwards to it.
+const editors = ['/ideas/admin/'].map((path) => new URL(path, site.url).href);
 const withoutParams = (address) => {
   const url = new URL(address);
   return url.origin + url.pathname;
@@ -69,7 +70,7 @@ if (fallback !== expectedSite) {
 } else console.log(`ok   Site URL ${fallback}`);
 
 if (problems.length) {
-  console.error(`\n${problems.join('\n')}\n\nFix it in Supabase: Authentication → URL Configuration. Set Site URL to ${site.url} and add each editor address above to Redirect URLs.`);
+  console.error(`\n${problems.join('\n')}\n\nFix it in Supabase: Authentication → URL Configuration. Set Site URL to ${site.url} and add the editor address above to Redirect URLs.`);
   process.exit(1);
 }
-console.log('Ideas sign-in returns to both editor pages.');
+console.log('Ideas sign-in returns to the editor.');

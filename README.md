@@ -122,7 +122,7 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
 
 ## 启用灵感
 
-公开时间线是 `/ideas/`（英文 `/en/ideas/`），只供阅读，页面上没有登录按钮。作者编辑页是 `/ideas/admin/`（英文 `/en/ideas/admin/`），不在导航里，请自行收藏，GitHub 登录也在这一页完成。
+公开时间线是 `/ideas/`（英文 `/en/ideas/`），只供阅读，页面上没有登录按钮。作者编辑页只有一个地址：`/ideas/admin/`。同一个表单里同时有中文和英文（可选）两个输入框，点一次「发布」两种语言都会保存，不需要再去英文页面写一遍。编辑页不在导航里，请自行收藏，GitHub 登录也在这一页完成。以前的英文编辑页地址 `/en/ideas/admin/` 会自动转到这里。
 
 每条灵感以中文原文为准，可以另写英文版本。中文页面始终显示中文原文；英文页面有英文版本时显示英文，没有时显示中文原文并标注 “Chinese original”。英文版本可以和草稿一起暂存、随发布一起公开，也可以在发布后单独添加或修改；中文原文发布后不再改动。发布后访客刷新页面即可看到。
 
@@ -135,7 +135,7 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
    4. [删除草稿，并禁止修改已删除的灵感](supabase/migrations/20261213000000_delete_draft_ideas.sql)
 
    缺少第 3 个迁移时，英文时间线只显示中文原文，作者页提示加载失败、无法编辑；缺少第 4 个迁移时，删除草稿会报错。
-2. 按 [Supabase 的 GitHub 登录文档](https://supabase.com/docs/guides/auth/social-sign-in/auth-github) 创建 OAuth App。GitHub 的回调使用 Supabase 提供的 URL，OAuth Client Secret 保存到 Supabase 的 GitHub provider 配置中。再到 Supabase 的 Authentication → URL Configuration，把 Site URL 设为 `https://kosatomoro.space`，并在 Redirect URLs 加入 `https://kosatomoro.space/ideas/admin/` 和 `https://kosatomoro.space/en/ideas/admin/`。不在列表中的地址会被悄悄换成 Site URL，表现为 GitHub 登录后回到首页、仍未登录。本地开发可单独加入实际使用的回环地址。
+2. 按 [Supabase 的 GitHub 登录文档](https://supabase.com/docs/guides/auth/social-sign-in/auth-github) 创建 OAuth App。GitHub 的回调使用 Supabase 提供的 URL，OAuth Client Secret 保存到 Supabase 的 GitHub provider 配置中。再到 Supabase 的 Authentication → URL Configuration，把 Site URL 设为 `https://kosatomoro.space`，并在 Redirect URLs 加入 `https://kosatomoro.space/ideas/admin/`。不在列表中的地址会被悄悄换成 Site URL，表现为 GitHub 登录后回到首页、仍未登录。本地开发可单独加入实际使用的回环地址。
 3. 将 `.env.example` 复制为本地 `.env`，填写项目 URL 和 `sb_publishable_…` 密钥，启动本地站点，打开作者页 `/ideas/admin/`，使用自己的 GitHub 账号登录。登录后暂时显示没有编辑权限，此时在 Supabase 的 Authentication → Users 核对自己的 GitHub 身份并复制 User UID。
 4. 在 SQL Editor 执行下方语句，用复制的 User UID 替换占位值。重新打开作者页即可编辑。绑定后可关闭新用户注册。
 
@@ -148,7 +148,7 @@ values ('替换为自己的 Supabase User UID');
 
 在作者页写一条测试灵感并暂存，用无痕窗口检查公开时间线，再发布并刷新访客页。
 
-`npm run check:ideas-auth` 会向线上 Supabase 确认中英文两个作者页都在重定向允许列表中、Site URL 指向正式地址。它从环境变量或 `.env` 读取 `PUBLIC_SUPABASE_URL`，不会打印这个地址；每次部署后，工作流的 `sign-in-check` 任务也会自动执行这项检查。
+`npm run check:ideas-auth` 会向线上 Supabase 确认作者页在重定向允许列表中、Site URL 指向正式地址。它从环境变量或 `.env` 读取 `PUBLIC_SUPABASE_URL`，不会打印这个地址；每次部署后，工作流的 `sign-in-check` 任务也会自动执行这项检查。
 
 权限回归脚本 [check-ideas-permissions.sql](scripts/check-ideas-permissions.sql) 可在按顺序执行过全部迁移的独立测试库中运行，测试写入会在事务结束时回滚。以后修改数据库时，新增一个带时间戳的迁移文件，不要改动已执行过的迁移，把它加进上面的迁移列表，并记得在 SQL Editor 中执行它。
 
@@ -182,7 +182,7 @@ git push origin main
 1. 修改 `src/config.ts` 的 `url`。`astro.config.mjs` 的 `site` 和站点地图都从这里读取，不需要另改。
 2. 用 `git grep -nE 'kosatomoro\\?\.space'`（以当前域名为例）列出其余写死域名的位置，主要在 `tests/artifacts.test.mjs`，也包括 README 和 AGENTS.md，逐一替换。仓库名 `kosatomoro.github.io` 不随域名改变，不要替换。
 3. 在仓库 Settings → Pages → Custom domain 填写新域名并配置 DNS。本站通过 GitHub Actions 部署，不需要 `public/CNAME`。当前个人主页仓库部署在域名根路径，不需要 Astro `base`。
-4. 启用了灵感时，在 Supabase 的 Authentication → URL Configuration 把 Site URL 改为新域名，并在 Redirect URLs 加入新域名下的 `/ideas/admin/` 和 `/en/ideas/admin/`。漏掉这一步，GitHub 登录后会被送回 Site URL 的首页，而不是作者页。部署后的 `sign-in-check` 任务（本地可运行 `npm run check:ideas-auth`）会核对这两项设置。
+4. 启用了灵感时，在 Supabase 的 Authentication → URL Configuration 把 Site URL 改为新域名，并在 Redirect URLs 加入新域名下的 `/ideas/admin/`。漏掉这一步，GitHub 登录后会被送回 Site URL 的首页，而不是作者页。部署后的 `sign-in-check` 任务（本地可运行 `npm run check:ideas-auth`）会核对这两项设置。
 
 ## 检查命令
 
@@ -190,7 +190,7 @@ git push origin main
 - `npm run build`：生成 `dist`，给文章图片补上宽高和懒加载，生成 Pagefind 多语言索引，并删掉用不到的搜索界面文件。
 - `npm test`：检查内部链接与页内锚点、`html` 的语言标注、指向页面自身的 canonical、双语路由（包括根路径直接显示英文首页）、hreflang、迁移内容、全文 RSS、站点地图、结构化数据、英文标签地址、英文 404 的处理、页面体积预算和图片宽高、List100、搜索文件，以及灵感页面的配置与收录设置。设置了 Supabase 变量或 `IDEAS_EXPECTED=true`（部署工作流在 `main` 上会设置）时，还会确认灵感确实出现在导航里；设置了 `IDEAS_EXPECTED=true` 时，也会确认灵感页面连接的是经 https 访问的线上 Supabase，而不是本地地址。
 - `npm run test:content`：在临时副本添加测试文章，运行完整的 `npm run build`，验证排序、相邻文章、全部分类、翻译回退、只有中文的标签、英文标签地址、链接与页内锚点、搜索语言隔离、原文/译文草稿与孤立译文的排除、六种格式的文章图片尺寸、阅读时间不计代码、站点地图只排除标为 `noindex` 的页面（同名的标签页照常收录），以及 List100 只链接当前语言已发布的文章；还会确认含保留字符的标签、子文件夹里的文章、不存在的日期、指向不存在文章的 List100 条目、生成英文片段会丢字符的标签（`C++`）和两个得到同一英文地址的标签都会让构建失败，并给出说明。
-- `npm run test:browser`：在临时副本中用无头 Chrome 检查浏览器脚本：从往返缓存恢复的页面跟随已保存的主题和快捷键设置、搜索失败后点「重试」焦点不丢失、复制按钮的提示与读屏播报完整显示；再用本地模拟的 Supabase 检查灵感：时间线只凭可公开的密钥读取、时间线加载失败与重试、缺少英文字段时显示中文原文、在中英文作者页用 GitHub 登录、已登录时重新打开作者页、退出、取消或失败的登录、无编辑权限的账号、作者页加载失败时不显示编辑区、暂存、切换与删除草稿、有未保存文字时退出或切换前先询问，以及从浏览器往返缓存恢复的作者页。
+- `npm run test:browser`：在临时副本中用无头 Chrome 检查浏览器脚本：从往返缓存恢复的页面跟随已保存的主题和快捷键设置、搜索失败后点「重试」焦点不丢失、复制按钮的提示与读屏播报完整显示；再用本地模拟的 Supabase 检查灵感：时间线只凭可公开的密钥读取、时间线加载失败与重试、缺少英文字段时显示中文原文、在作者页用 GitHub 登录、已登录时旧的英文作者页地址自动转到作者页、退出、取消或失败的登录、无编辑权限的账号、作者页加载失败时不显示编辑区、暂存、切换与删除草稿、有未保存文字时退出或切换前先询问，以及从浏览器往返缓存恢复的作者页。
 - `npm run check:ideas-auth`：向线上 Supabase 核对登录跳转设置；未设置 `PUBLIC_SUPABASE_URL` 时跳过。它会访问线上服务，所以不在 `verify` 中，由部署后的工作流执行。
 - `npm run verify`：执行全部发布前检查（前五项）。
 

@@ -7,7 +7,9 @@ import '../styles/ideas.css';
 const locale = getLocale(Astro.url.pathname);
 const t = ideasCopy(locale);
 ---
-<Base title={t.editor} noindex>
+{/* One editor for both languages: the same form writes the Chinese text and its English version, so
+    there is no English twin to switch to. The old English address is forwarded here by 404.html. */}
+<Base title={t.editor} noindex alternate={null}>
   <section class="shell page-content ideas-page" data-ideas-editor
     data-url={ideasConfig?.url} data-key={ideasConfig?.key}>
     <div class="ideas-heading">

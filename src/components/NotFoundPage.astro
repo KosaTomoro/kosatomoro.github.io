@@ -7,8 +7,10 @@ const t = copy(locale);
 // GitHub Pages answers every missing URL with the Chinese 404.html. For a missing English URL that page
 // moves to /en/not-found/ from the head, before anything is painted, and passes the address along;
 // the English page then puts the mistyped address back in the address bar so it can be corrected.
+// The Ideas editor has one address for both languages; the retired English one is forwarded to it with
+// its query and hash, so an old bookmark or a sign-in returning there still reaches the editor.
 const headScript = locale === 'zh'
-  ? `{const p=location.pathname;if(p.startsWith('/en/')&&!p.startsWith('/en/not-found/'))location.replace('/en/not-found/?from='+encodeURIComponent(p+location.search+location.hash));}`
+  ? `{const p=location.pathname;if(p==='/en/ideas/admin/'||p==='/en/ideas/admin')location.replace('/ideas/admin/'+location.search+location.hash);else if(p.startsWith('/en/')&&!p.startsWith('/en/not-found/'))location.replace('/en/not-found/?from='+encodeURIComponent(p+location.search+location.hash));}`
   : `{const f=new URLSearchParams(location.search).get('from');if(f){const u=new URL(f,location.origin);if(u.origin===location.origin&&u.pathname.startsWith('/en/')&&!u.pathname.startsWith('/en/not-found/'))history.replaceState(null,'',u.pathname+u.search+u.hash);}}`;
 ---
 <Base title={t.notFound} noindex alternate={locale === 'zh' ? '/en/not-found/' : '/404.html'}>
