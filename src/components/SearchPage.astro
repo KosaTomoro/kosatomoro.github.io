@@ -79,7 +79,11 @@ const t = copy(locale);
       if (request !== sequence) return;
       status.textContent = (import.meta.env.DEV ? t.dev : t.failure)!;
       const retry = document.createElement('button');
-      retry.type = 'button'; retry.className = 'text-link'; retry.textContent = t.retry!; retry.addEventListener('click', search); results.append(retry);
+      retry.type = 'button'; retry.className = 'text-link'; retry.textContent = t.retry!;
+      // search() removes this button at once, so move focus first. The submit button rather than the
+      // field, so that tapping Retry on a touch screen does not open the keyboard over the results.
+      retry.addEventListener('click', () => { form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus(); void search(); });
+      results.append(retry);
     }
   };
   form.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(timer); void search(); });

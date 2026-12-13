@@ -3,18 +3,17 @@ import { render } from 'astro:content';
 import Base from '../layouts/Base.astro';
 import Icon from './Icon.astro';
 import { site } from '../config';
-import { postUrl, tagUrl, dateLabel, readingMinutes, type Post } from '../lib/posts';
-import { copy, categoryName, tagName, localPath, readingTime as readingLabel } from '../i18n';
+import { contentEntry, postUrl, tagUrl, dateLabel, readingMinutes, type Post } from '../lib/posts';
+import { copy, categoryName, tagName, localPath, otherLocaleOf, readingTime as readingLabel } from '../i18n';
 import '../styles/article.css';
 interface Props { post: Post }
 const { post } = Astro.props;
 const locale = post.locale;
 const t = copy(locale);
-const entry = locale === 'en' && post.translation ? post.translation : post;
-const { Content, headings } = await render(entry);
+const { Content, headings } = await render(contentEntry(post));
 // The footnotes heading is generated and visually hidden, so it stays out of the contents.
 const toc = headings.filter(({ depth, slug }) => (depth === 2 || depth === 3) && slug !== 'footnote-label');
-const alternate = post.translation ? postUrl(post, locale === 'zh' ? 'en' : 'zh') : null;
+const alternate = post.translation ? postUrl(post, otherLocaleOf(locale)) : null;
 const readingTime = readingLabel(readingMinutes(post), locale);
 ---
 <Base title={post.data.title} description={post.data.description} article published={post.data.date} updated={post.data.updated} alternate={alternate} keywords={post.data.tags.map((tag) => tagName(tag, locale))}>
@@ -70,10 +69,13 @@ const readingTime = readingLabel(readingMinutes(post), locale);
   // Copying needs a script, so the button only appears once this one is running.
   share?.parentElement?.removeAttribute('hidden');
   const shareStatus = share?.nextElementSibling;
+  // One pending reset per button, so a repeated click keeps its label for the full time.
+  let shareTimer: number | undefined;
   share?.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(location.origin + location.pathname); share.textContent = share.dataset.done!; } catch { return; }
     if (shareStatus) shareStatus.textContent = share.dataset.done!;
-    window.setTimeout(() => { share.textContent = share.dataset.label!; if (shareStatus) shareStatus.textContent = ''; }, 2400);
+    clearTimeout(shareTimer);
+    shareTimer = window.setTimeout(() => { share.textContent = share.dataset.label!; if (shareStatus) shareStatus.textContent = ''; }, 2400);
   });
   const narrow = matchMedia('(max-width: 620px)');
   const syncToc = () => { if (toc) toc.open = !narrow.matches; };
@@ -154,6 +156,7 @@ const readingTime = readingLabel(readingMinutes(post), locale);
     const status = document.createElement('span');
     status.className = 'sr-only'; status.setAttribute('role','status'); container.append(status);
     pre.tabIndex = 0; pre.setAttribute('aria-label',t.codeScroll!);
+    let timer: number | undefined;
     button.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(pre.querySelector('code')?.textContent ?? '');
@@ -163,7 +166,8 @@ const readingTime = readingLabel(readingMinutes(post), locale);
         const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
         button.textContent = t.manualCopy!; status.textContent = t.manualCopyStatus!;
       }
-      window.setTimeout(() => { button.textContent = t.copy!; status.textContent = ''; },2400);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => { button.textContent = t.copy!; status.textContent = ''; }, 2400);
     });
   });
 </script>

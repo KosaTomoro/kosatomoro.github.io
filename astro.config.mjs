@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
+// Also loaded at config time, so src/config.ts must stay plain data (no astro:* imports, no import.meta.env).
+import { site } from './src/config.ts';
 
 const dist = new URL('./dist/', import.meta.url);
 // The sitemap is written after the pages, so it can read each built page: anything marked noindex
@@ -11,7 +13,7 @@ const builtPage = (page) => {
 };
 
 export default defineConfig({
-  site: 'https://kosatomoro.space',
+  site: site.url,
   output: 'static',
   trailingSlash: 'always',
   // The site opens in English: src/pages/index.astro renders the English home at the root, and

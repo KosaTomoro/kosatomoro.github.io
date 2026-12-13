@@ -1,16 +1,16 @@
 ---
 import Base from '../layouts/Base.astro';
 import PostList from './PostList.astro';
-import { getPosts, tagUrl } from '../lib/posts';
-import { copy, getLocale, localPath, tagName, articleCount } from '../i18n';
+import { getPosts, postTags, tagUrl } from '../lib/posts';
+import { copy, getLocale, localPath, otherLocaleOf, tagName, articleCount } from '../i18n';
 interface Props { tag?: string }
 const { tag } = Astro.props;
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const posts = await getPosts(locale);
-const tags = [...new Set(posts.flatMap(({data}) => data.tags))].sort((a,b) => tagName(a,locale).localeCompare(tagName(b,locale),locale));
+const tags = postTags(posts).sort((a,b) => tagName(a,locale).localeCompare(tagName(b,locale),locale));
 const selected = tag ? posts.filter(({data}) => data.tags.includes(tag)) : [];
-const otherLocale = locale === 'zh' ? 'en' : 'zh';
+const otherLocale = otherLocaleOf(locale);
 const otherPosts = tag ? await getPosts(otherLocale) : [];
 const alternate = tag ? (otherPosts.some(({data}) => data.tags.includes(tag)) ? tagUrl(tag,otherLocale) : null) : localPath('/tags/',otherLocale);
 ---

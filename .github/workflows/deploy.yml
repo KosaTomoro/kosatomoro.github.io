@@ -10,7 +10,8 @@ on:
 permissions:
   contents: read
 
-# A newer pull-request run replaces an older one, but a production deployment is never cut off halfway.
+# A newer pull-request run replaces an older one. A run on main that has started always finishes, so a
+# deploy is never cut off; of the pushes queued behind it, only the newest runs and deploys.
 concurrency:
   group: pages-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,7 +31,7 @@ jobs:
         env:
           PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}
           PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
-          # The production build must ship Ideas; the artifact tests fail if the variables are missing.
+          # The production build must ship Ideas; the artifact tests fail if the variables are missing or rejected, or the URL is local.
           IDEAS_EXPECTED: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -52,3 +53,20 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  sign-in-check:
+    # Supabase only sends the author back to allowlisted addresses and silently falls back to
+    # its Site URL otherwise. That lives in the dashboard, so check the live settings after each deploy.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PUBLIC_SUPABASE_URL != ''
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      # Built-in modules only, so the check needs no npm ci.
+      - run: npm run check:ideas-auth
+        env:
+          PUBLIC_SUPABASE_URL: ${{ vars.PUBLIC_SUPABASE_URL }}

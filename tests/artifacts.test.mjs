@@ -1,32 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import { builtPages, checkLinks } from './links.mjs';
 
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
-const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]);
-const pages = walk(dist).filter((file) => file.endsWith('.html'));
+const pages = builtPages(dist);
+const root = join(dist, 'index.html');
 // The site root serves the English home, so it is checked as an English page.
-const isEnglish = (file) => file === join(dist, 'index.html') || file.startsWith(join(dist, 'en') + '/');
+const isEnglish = (file) => file === root || file.startsWith(join(dist, 'en') + sep);
+// The address a built file is canonical for: dist/blog/x/index.html is /blog/x/, dist/404.html stays
+// /404.html, and the root repeats the English home, whose address is /en/.
+const canonicalPath = (file) => file === root ? '/en/' : '/' + relative(dist, file).split(sep).join('/').replace(/(^|\/)index\.html$/, '$1');
+const primaryNav = (html) => html.match(/<nav class="primary-nav"[^>]*>([^]*?)<\/nav>/)?.[1];
 // Published articles, counted from the build so new posts never need a test edit.
 const articles = (prefix) => readdirSync(join(dist, prefix, 'blog'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name !== 'category').map((entry) => entry.name);
 
-test('all internal navigation and local assets resolve to built files', () => {
-  for (const file of pages) {
-    const html = readFileSync(file, 'utf8');
-    for (const match of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
-      const value = match[1].replaceAll('&amp;', '&');
-      if (!value.startsWith('/') || value.startsWith('//')) continue;
-      const path = decodeURIComponent(new URL(value, 'https://kosatomoro.space').pathname);
-      const target = join(dist, path);
-      assert.ok(existsSync(target), `${file}: missing ${value}`);
-      if (statSync(target).isDirectory()) assert.ok(existsSync(join(target, 'index.html')), `${value} is not a page`);
-    }
-  }
-});
+test('all internal links, in-page anchors, local assets and alternates resolve', () => checkLinks(dist));
 
 test('reflection essay is published with its source link and closing line', () => {
   const html = read('blog/what-i-learned-under-pressure/index.html');
@@ -44,12 +37,9 @@ test('reflection essay is published with its source link and closing line', () =
 });
 
 test('primary navigation keeps the same order across pages and languages', () => {
-  const ideasEnabled = /class="primary-nav"[^>]*>[^]*?href="\/ideas\/"/.test(
-    read('zh/index.html').match(/<nav class="primary-nav"[^>]*>[^]*?<\/nav>/)?.[0] ?? '',
-  );
+  const ideasEnabled = primaryNav(read('zh/index.html'))?.includes('href="/ideas/"');
   for (const file of pages) {
-    const html = readFileSync(file, 'utf8');
-    const nav = html.match(/<nav class="primary-nav"[^>]*>([^]*?)<\/nav>/)?.[1];
+    const nav = primaryNav(readFileSync(file, 'utf8'));
     assert.ok(nav, `${file}: missing primary navigation`);
     const english = isEnglish(file);
     const prefix = english ? '/en' : '';
@@ -59,14 +49,62 @@ test('primary navigation keeps the same order across pages and languages', () =>
   }
 });
 
+// The navigation link, the configuration rendered into both Ideas pages and their indexing all follow
+// src/lib/ideas-config.ts. A page that lost its configuration would offer a sign-in that cannot work.
+test('Ideas navigation, page configuration and indexing agree', () => {
+  const noindex = /<meta name="robots" content="noindex/;
+  for (const prefix of ['', 'en/']) {
+    const home = prefix ? 'en/index.html' : 'zh/index.html';
+    const enabled = primaryNav(read(home))?.includes(`href="/${prefix}ideas/"`) ?? false;
+    for (const page of [`${prefix}ideas/index.html`, `${prefix}ideas/admin/index.html`]) {
+      const html = read(page);
+      // The key prefix keeps the header's single-letter data-key shortcuts from matching.
+      const configured = /\sdata-url="https?:\/\/[^"]+"/.test(html) && /\sdata-key="sb_publishable_[^"]+"/.test(html);
+      assert.equal(configured, enabled, `${page}: the Supabase configuration must be rendered exactly when ${home} links to Ideas`);
+    }
+    const timeline = read(`${prefix}ideas/index.html`);
+    if (enabled) assert.doesNotMatch(timeline, /name="robots"/, `${prefix}ideas/ must be indexable when Ideas is configured`);
+    else assert.match(timeline, noindex, `${prefix}ideas/ must not be indexed without Ideas`);
+    // The sitemap leaves out every noindex page, which the structured data test below checks.
+    assert.match(read(`${prefix}ideas/admin/index.html`), noindex, `${prefix}ideas/admin/ must never be indexed`);
+  }
+});
+
+// CI hands the Supabase variables to every step of `npm run verify`, and the deploy workflow sets
+// IDEAS_EXPECTED on main. A missing repository variable, or a value that ideas-config.ts rejects (a legacy
+// anon key, a URL with a path), would otherwise drop Ideas without failing a check. ideas-config.ts also
+// accepts a local origin for tests, which a deployed site must never point at. The messages never print
+// the values.
+test('Ideas is built whenever it is configured or deployed', {
+  skip: process.env.IDEAS_EXPECTED !== 'true' && !process.env.PUBLIC_SUPABASE_URL && !process.env.PUBLIC_SUPABASE_PUBLISHABLE_KEY
+    && 'Supabase variables are not set and this is not a production build',
+}, () => {
+  for (const [home, prefix] of [['zh/index.html', ''], ['en/index.html', '/en']]) {
+    assert.ok(primaryNav(read(home))?.includes(`href="${prefix}/ideas/"`),
+      `${home}: no Ideas link. Set the PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_PUBLISHABLE_KEY repository variables to values that src/lib/ideas-config.ts accepts.`);
+  }
+  if (process.env.IDEAS_EXPECTED !== 'true') return;
+  for (const page of ['ideas/index.html', 'ideas/admin/index.html', 'en/ideas/index.html', 'en/ideas/admin/index.html']) {
+    const url = new URL(read(page).match(/\sdata-url="([^"]+)"/)?.[1] ?? 'about:blank');
+    assert.ok(url.protocol === 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname),
+      `${page}: a deployed site must reach Supabase over https at a public host. Check the PUBLIC_SUPABASE_URL repository variable.`);
+  }
+});
+
 test('site metadata and feeds use the production origin', () => {
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
-    assert.match(html, isEnglish(file) ? /<html lang="en">/ : /<html lang="zh-CN">/, file);
-    assert.match(html, /rel="canonical" href="https:\/\/kosatomoro\.space\//);
+    assert.match(html, isEnglish(file) ? /<html lang="en">/ : /<html lang="zh-CN">/, `${file}: html lang`);
+    const canonical = html.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
+    assert.ok(canonical, `${file}: missing canonical`);
+    const url = new URL(canonical);
+    assert.equal(url.origin, 'https://kosatomoro.space', `${file}: canonical origin`);
+    assert.equal(decodeURIComponent(url.pathname), canonicalPath(file), `${file}: canonical must point at the page itself`);
     assert.match(html, /property="og:title"/);
     assert.match(html, /name="description"/);
-    assert.doesNotMatch(html, /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/);
+    // The Ideas pages carry the Supabase origin from the environment, and ideas-config.ts accepts a local one
+    // for tests; the deployed build's origin is checked above.
+    assert.doesNotMatch(html.replace(/\sdata-url="[^"]*"/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
   }
   assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
   assert.match(read('rss.xml'), /Wed, 09 Sep 2026 16:00:00 GMT/);
@@ -178,14 +216,6 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/en\/<\/loc>/);
   assert.doesNotMatch(sitemap, /<loc>https:\/\/kosatomoro\.space\/<\/loc>/, 'The root repeats /en/, so it should stay out of the sitemap');
   assert.doesNotMatch(sitemap, /hreflang=/, 'Locale prefixes are mixed, so the sitemap carries no hreflang pairs');
-  for (const file of pages) {
-    const html = readFileSync(file,'utf8');
-    for (const [,href] of html.matchAll(/<link rel="alternate" hreflang="[^"]+" href="([^"]+)"/g)) {
-      const path = decodeURIComponent(new URL(href).pathname);
-      const target = join(dist,path);
-      assert.ok(existsSync(target), `Missing alternate ${href}`);
-    }
-  }
 });
 
 test('List100 publishes all confirmed entries in both languages', () => {
@@ -241,16 +271,6 @@ test('primary listing pages open directly on their controls or content', () => {
   }
 });
 
-test('production builds ship Ideas', { skip: process.env.IDEAS_EXPECTED !== 'true' && 'only when deploying' }, () => {
-  // Set by the deploy workflow on main: a missing or mistyped repository variable must not quietly remove Ideas.
-  assert.match(read('zh/index.html'), /<nav class="primary-nav"[^>]*>[^]*?href="\/ideas\/"/);
-  assert.match(read('en/index.html'), /<nav class="primary-nav"[^>]*>[^]*?href="\/en\/ideas\/"/);
-  for (const prefix of ['', 'en/']) {
-    assert.doesNotMatch(read(`${prefix}ideas/index.html`), /name="robots"/);
-    assert.match(read(`${prefix}ideas/admin/index.html`), /<meta name="robots" content="noindex/);
-  }
-});
-
 test('pages stay light: byte budgets, scripts only where needed, sized images', () => {
   const gzip = (path) => gzipSync(readFileSync(join(dist, path))).length;
   const weight = (page) => {
@@ -300,7 +320,7 @@ test('structured data, sitemap and feeds describe the content', () => {
   assert.match(read('en/index.html'), /<title>Kosa Tomoro · Notes and reflections<\/title>/);
   assert.match(read('zh/index.html'), /<title>Kosa Tomoro · 记录与思考<\/title>/);
   const sitemap = read('sitemap-0.xml');
-  for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
+  for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/', 'en/ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     if (!/<meta name="robots" content="noindex/.test(html)) continue;
@@ -326,4 +346,3 @@ test('a missing English address keeps its URL and never shows the Chinese page f
   // The restored address is normalised first, so /en/../blog/… cannot make a real page's address show the 404.
   assert.match(read('en/not-found/index.html'), /u\.origin===location\.origin&&u\.pathname\.startsWith\('\/en\/'\)[^<]*history\.replaceState\(null,'',u\.pathname\+u\.search\+u\.hash\)/);
 });
-

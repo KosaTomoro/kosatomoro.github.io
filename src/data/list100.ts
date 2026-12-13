@@ -1,4 +1,5 @@
 import type { Locale } from '../i18n';
+import { isCalendarDate } from '../lib/dates';
 export type LifeStatus = 'todo' | 'doing' | 'done';
 export interface LifeItem {
   id: number;
@@ -79,6 +80,8 @@ if (lifeList.length > 100 || new Set(lifeList.map(item => item.id)).size !== lif
   lifeList.some(item => !Number.isInteger(item.id) || item.id < 1 || item.id > 100)) {
   throw new Error('List100 IDs must be unique integers from 1 to 100.');
 }
+const badCompletion = lifeList.find(item => item.completed !== undefined && !isCalendarDate(item.completed));
+if (badCompletion) throw new Error(`List100 #${badCompletion.id} needs a real YYYY-MM-DD completed date, got "${badCompletion.completed}".`);
 // Display order: finished first, then in progress, then not started, each group in ID order.
 // The page and the cell grid number entries by their position here, so the numbering always
 // runs 1, 2, 3… and changing a status moves an entry without touching any ID.

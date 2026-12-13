@@ -1,11 +1,12 @@
 ---
 import Icon from './Icon.astro';
 import { site } from '../config';
-import { copy, ideasCopy, localPath, withoutLocale, type Locale } from '../i18n';
+import { copy, htmlLanguage, ideasCopy, localPath, otherLocaleOf, withoutLocale, type Locale } from '../i18n';
 import { ideasConfig } from '../lib/ideas-config';
 interface Props { locale: Locale; alternate: string | null }
 const { locale, alternate } = Astro.props;
 const t = copy(locale);
+const otherLocale = otherLocaleOf(locale);
 const current = withoutLocale(Astro.url.pathname);
 const navigation = [
   { href: '/', label: t.about, key: 'a' },
@@ -25,7 +26,7 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   </nav>
   <div class="header-tools">
     <a class="search-link" href={localPath('/search/', locale)} aria-label={t.search} aria-current={isActive('/search/') ? 'page' : undefined} data-key="/" aria-keyshortcuts="/"><Icon name="search" size={15} /><span class="w">{t.search}</span><kbd class="k" aria-hidden="true">/</kbd></a>
-    {alternate ? <a class="language-switch" href={alternate} data-locale={locale === 'zh' ? 'en' : 'zh'} aria-label={locale === 'zh' ? 'Switch to English' : '切换到中文'} title={locale === 'zh' ? 'Switch to English' : '切换到中文'} hreflang={locale === 'zh' ? 'en' : 'zh-CN'}>
+    {alternate ? <a class="language-switch" href={alternate} data-locale={otherLocale} aria-label={locale === 'zh' ? 'Switch to English' : '切换到中文'} title={locale === 'zh' ? 'Switch to English' : '切换到中文'} hreflang={htmlLanguage(otherLocale)}>
       <span class:list={{ selected: locale === 'zh' }}>中</span><span class="separator" aria-hidden="true">/</span><span class:list={{ selected: locale === 'en' }}>EN</span>
     </a> : <span class="language-switch unavailable" title={t.noTranslation} aria-label={t.noTranslation}><span class="selected">中</span><span class="separator" aria-hidden="true">/</span><span>EN</span></span>}
     <button class="icon-button theme-toggle" type="button" aria-label={t.switchLight} data-light={t.switchLight} data-dark={t.switchDark} hidden>
@@ -76,6 +77,18 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     const input = document.querySelector<HTMLInputElement>('#search-input');
     if (link.dataset.key === '/') { if (input) input.focus(); else location.href = `${link.href}#search-input`; }
     else link.click();
+  });
+  // A page restored from the back/forward cache keeps the theme and shortcut setting it was left with;
+  // follow the saved choices instead, which another page may have changed meanwhile.
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('theme'); shortcutsOn = localStorage.getItem('shortcuts') !== 'off'; } catch {}
+    shortcutToggle?.setAttribute('aria-pressed', String(shortcutsOn));
+    if ((saved !== 'light' && saved !== 'dark') || saved === theme) return;
+    theme = saved;
+    document.documentElement.dataset.theme = saved;
+    updateLabel();
   });
   const language = document.querySelector<HTMLAnchorElement>('a.language-switch');
   // On the search page the switch carries the query, including one typed after the page loaded.

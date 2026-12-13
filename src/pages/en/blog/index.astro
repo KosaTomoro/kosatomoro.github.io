@@ -3,4 +3,4 @@ import BlogIndex from '../../../components/BlogIndex.astro';
 import { getPosts } from '../../../lib/posts';
 const posts = await getPosts('en');
 ---
-<BlogIndex posts={posts} count={posts.length} />
+<BlogIndex posts={posts} />

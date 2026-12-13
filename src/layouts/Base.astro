@@ -1,7 +1,8 @@
 ---
 import Header from '../components/Header.astro';
 import { site } from '../config';
-import { copy, getLocale, htmlLanguage, localPath, otherPath, type Locale } from '../i18n';
+import { copy, getLocale, htmlLanguage, localPath, otherLocaleOf, otherPath, type Locale } from '../i18n';
+import { isoDateTime } from '../lib/dates';
 import '../styles/global.css';
 interface Props {
   title?: string; description?: string; article?: boolean; published?: string;
@@ -19,7 +20,7 @@ const pageTitle = title ? `${title} · ${site.name}` : `${site.name} · ${site.t
 // The root serves the English home without a redirect, so it shares the canonical address /en/.
 const canonicalPath = Astro.url.pathname === '/404/' ? '/404.html' : Astro.url.pathname === '/' ? localPath('/', 'en') : Astro.url.pathname;
 const canonical = new URL(canonicalPath, site.url).href;
-const otherLocale = locale === 'zh' ? 'en' : 'zh';
+const otherLocale = otherLocaleOf(locale);
 // English is the site default, so x-default follows the English page when one exists.
 const defaultUrl = locale === 'en' ? canonical : alternate ? new URL(alternate, site.url).href : canonical;
 const year = new Intl.DateTimeFormat('en', { timeZone: site.timezone, year: 'numeric' }).format(new Date());
@@ -31,7 +32,7 @@ const structured = home
   : article && published
     ? {
       '@context': 'https://schema.org', '@type': 'BlogPosting', headline: title, description, url: canonical, mainEntityOfPage: canonical,
-      inLanguage: htmlLanguage(locale), datePublished: `${published}T00:00:00+08:00`, ...(updated ? { dateModified: `${updated}T00:00:00+08:00` } : {}),
+      inLanguage: htmlLanguage(locale), datePublished: isoDateTime(published), ...(updated ? { dateModified: isoDateTime(updated) } : {}),
       author, image: avatar, ...(keywords.length ? { keywords: keywords.join(', ') } : {}),
     }
     : null;
@@ -66,8 +67,8 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     <meta property="og:image:height" content={String(site.avatarSize)} />
     <meta property="og:image:alt" content={t.avatar} />
     <meta name="twitter:card" content="summary" />
-    {published && <meta property="article:published_time" content={`${published}T00:00:00+08:00`} />}
-    {updated && <meta property="article:modified_time" content={`${updated}T00:00:00+08:00`} />}
+    {published && <meta property="article:published_time" content={isoDateTime(published)} />}
+    {updated && <meta property="article:modified_time" content={isoDateTime(updated)} />}
     {noindex && <meta name="robots" content="noindex, follow" />}
     {structuredJson && <script type="application/ld+json" set:html={structuredJson} />}
     {/* Pages cross-fade into each other. The opt-in is inlined here on purpose: read from the external

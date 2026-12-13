@@ -1,6 +1,6 @@
 import rss from '@astrojs/rss';
 import { site } from '../config';
-import { getPosts, postUrl, rssDate } from './posts';
+import { contentEntry, getPosts, postUrl, rssDate } from './posts';
 import { copy, htmlLanguage, localPath, tagName, type Locale } from '../i18n';
 
 // Root-relative links and images only work on the site itself, and an in-page link (#footnote) only within
@@ -18,8 +18,7 @@ export async function makeFeed(locale: Locale) {
     title: `${site.name} · ${t.blog}`, description: t.description, site: new URL(localPath('/', locale), site.url).href,
     xmlns: { atom: 'http://www.w3.org/2005/Atom' },
     items: posts.map((post) => {
-      const entry = locale === 'en' && post.translation ? post.translation : post;
-      const html = entry.rendered?.html;
+      const html = contentEntry(post).rendered?.html;
       return {
         title: post.data.title, description: post.data.description,
         pubDate: rssDate(post.data.date), link: postUrl(post),

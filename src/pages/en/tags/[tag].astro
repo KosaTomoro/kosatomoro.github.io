@@ -1,11 +1,11 @@
 ---
 import Page from '../../../components/TagsPage.astro';
-import { getPosts } from '../../../lib/posts';
+import { getPosts, postTags } from '../../../lib/posts';
 import { tagSlug } from '../../../i18n';
 // English tag pages live at their English slug (/en/tags/career/); the page itself works with the tag.
 export async function getStaticPaths() {
   const posts = await getPosts('en');
-  const tags = [...new Set(posts.flatMap(({ data }) => data.tags))];
+  const tags = postTags(posts);
   // Two tags on one address would silently drop a page, so the build stops instead.
   const owners = new Map<string, string>();
   for (const tag of tags) {

@@ -2,13 +2,14 @@ import { categories } from './lib/categories';
 
 export type Locale = 'zh' | 'en';
 export const htmlLanguage = (locale: Locale) => locale === 'zh' ? 'zh-CN' : 'en';
+export const otherLocaleOf = (locale: Locale): Locale => locale === 'zh' ? 'en' : 'zh';
 // The root serves the English home, so it counts as English like everything under /en.
 export const getLocale = (path: string): Locale => path === '/' || path === '/en' || path.startsWith('/en/') ? 'en' : 'zh';
 export const withoutLocale = (path: string) => path.replace(/^\/(en|zh)(?=\/|$)/, '') || '/';
 // English is the default landing page and its links point at /en; the Chinese home moved to /zh
 // while its other pages keep their unprefixed URLs.
 export const localPath = (path: string, locale: Locale = 'zh') => locale === 'en' ? `/en${path}` : path === '/' ? '/zh/' : path;
-export const otherPath = (path: string) => localPath(withoutLocale(path), getLocale(path) === 'en' ? 'zh' : 'en');
+export const otherPath = (path: string) => localPath(withoutLocale(path), otherLocaleOf(getLocale(path)));
 export const readingTime = (minutes: number, locale: Locale, short = false) => locale === 'zh' ? `${short ? '' : '约 '}${minutes} 分钟` : `${minutes} min${short ? '' : ' read'}`;
 export const articleCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 篇文章` : `${count} ${count === 1 ? 'post' : 'posts'}`;
 export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categories.find(({ name }) => name === category)?.en ?? category;
@@ -243,5 +244,3 @@ const ideasEn: Record<keyof typeof ideasZh, string> = {
   keepText: 'Keep my text',
 };
 export const ideasCopy = (locale: Locale) => locale === 'zh' ? ideasZh : ideasEn;
-
-

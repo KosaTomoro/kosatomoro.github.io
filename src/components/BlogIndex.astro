@@ -2,15 +2,16 @@
 import Base from '../layouts/Base.astro';
 import PostList from './PostList.astro';
 import { categories, type Post } from '../lib/posts';
+import type { CategoryName } from '../lib/categories';
 import { copy, getLocale, localPath, categoryName, articleCount } from '../i18n';
-interface Props { posts: Post[]; count: number; category?: string }
-const { posts, count, category } = Astro.props;
+interface Props { posts: Post[]; category?: CategoryName }
+const { posts, category } = Astro.props;
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 ---
 {/* An empty category is a placeholder page: readers can open it, search engines skip it. */}
 <Base title={category ? `${categoryName(category, locale)} · ${t.blog}` : t.blog}
-  description={category ? `${categoryName(category, locale)} · ${articleCount(count, locale)}` : t.blogIntro}
+  description={category ? `${categoryName(category, locale)} · ${articleCount(posts.length, locale)}` : t.blogIntro}
   noindex={Boolean(category) && posts.length === 0}>
   <div class="shell page-content">
     <h1 class="sr-only">{category ? categoryName(category, locale) : t.blog}</h1>
@@ -19,7 +20,7 @@ const t = copy(locale);
         <a href={localPath('/blog/', locale)} aria-current={!category ? 'page' : undefined}>{t.all}</a>
         {categories.map((item) => <a href={localPath(`/blog/category/${item.slug}/`, locale)} aria-current={category === item.name ? 'page' : undefined}>{categoryName(item.name, locale)}</a>)}
       </nav>
-      <span class="item-count">{articleCount(count, locale)}</span>
+      <span class="item-count">{articleCount(posts.length, locale)}</span>
     </div>
     {posts.length ? <PostList posts={posts} /> : <div class="empty-state"><h2>{t.emptyTitle}</h2><p>{t.emptyIntro}</p><a class="text-link" href={localPath('/blog/', locale)}>{t.otherWriting} →</a></div>}
     <div class="browse-note"><a href={localPath('/archive/', locale)}>{t.byYear} →</a><a href={localPath('/tags/', locale)}>{t.browseTags} →</a><a href={localPath('/search/', locale)}>{t.fullSearch} →</a></div>

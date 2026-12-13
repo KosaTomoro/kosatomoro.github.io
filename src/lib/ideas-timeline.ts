@@ -14,6 +14,20 @@ export type Idea = {
 };
 
 export const ideaColumns = 'id,body,body_en,revision,updated_at,published_at';
+const originalColumns = 'id,body,revision,updated_at,published_at';
+
+// body_en arrives with the English migration. Until it has run, PostgREST
+// rejects the column as undefined (42703), and the timeline asks again without
+// it, so every idea shows its original. Only that error means the column is
+// missing: anything else may be transient and is thrown for the caller's load
+// error and Retry rather than taken as "no English".
+let withEnglish = true;
+
+async function isUndefinedColumn(response: Response) {
+  if (response.ok) return false;
+  const body: unknown = await response.json().catch(() => null);
+  return (body as { code?: unknown } | null)?.code === '42703';
+}
 
 export type IdeasEndpoint = { url: string; key: string };
 
@@ -39,13 +53,22 @@ export async function fetchPublishedIdeas({ url, key }: IdeasEndpoint, options: 
     const at = before.published_at;
     query.set('or', `(published_at.lt.${at},and(published_at.eq.${at},id.lt.${before.id}))`);
   }
-  const response = await fetch(`${url}/rest/v1/ideas?${query}`, {
-    headers: { apikey: key, accept: 'application/json' },
-  });
+  const request = (select: string) => {
+    query.set('select', select);
+    return fetch(`${url}/rest/v1/ideas?${query}`, {
+      headers: { apikey: key, accept: 'application/json' },
+    });
+  };
+  let response = await request(withEnglish ? ideaColumns : originalColumns);
+  if (withEnglish && await isUndefinedColumn(response)) {
+    withEnglish = false;
+    response = await request(originalColumns);
+  }
   if (!response.ok) throw new Error(`Ideas request failed with status ${response.status}`);
   const rows: unknown = await response.json();
   if (!Array.isArray(rows)) throw new Error('Ideas response was not a list');
-  return rows as Idea[];
+  type IdeaRow = Omit<Idea, 'body_en'> & { body_en?: string | null };
+  return (rows as IdeaRow[]).map((row): Idea => ({ ...row, body_en: row.body_en ?? null }));
 }
 
 export function ideaRow(idea: Idea, locale: Locale, originalLabel?: string) {

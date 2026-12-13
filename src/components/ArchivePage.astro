@@ -5,14 +5,14 @@ import { copy, getLocale, localPath, articleCount } from '../i18n';
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const posts = await getPosts(locale);
-const years = [...new Set(posts.map(({ data }) => data.date.slice(0, 4)))];
+const years = Map.groupBy(posts, ({ data }) => data.date.slice(0, 4));
 ---
 <Base title={t.archive} description={t.archiveIntro}>
   <div class="shell page-content">
     <h1 class="sr-only">{t.archive}</h1>
-    <div class="archive-list">{years.map(year => <section class="archive-year" aria-labelledby={`year-${year}`}>
-      <div class="archive-year-label"><h2 id={`year-${year}`}>{year}</h2><span>{articleCount(posts.filter(({data}) => data.date.startsWith(year)).length, locale)}</span></div>
-      <ul>{posts.filter(({ data }) => data.date.startsWith(year)).map(post => <li><a href={postUrl(post)}><time datetime={post.data.date}>{dateLabel(post.data.date).slice(5)}</time><span>{post.data.title}</span></a></li>)}</ul>
+    <div class="archive-list">{[...years].map(([year, yearPosts]) => <section class="archive-year" aria-labelledby={`year-${year}`}>
+      <div class="archive-year-label"><h2 id={`year-${year}`}>{year}</h2><span>{articleCount(yearPosts.length, locale)}</span></div>
+      <ul>{yearPosts.map(post => <li><a href={postUrl(post)}><time datetime={post.data.date}>{dateLabel(post.data.date).slice(5)}</time><span>{post.data.title}</span></a></li>)}</ul>
     </section>)}</div>
     {!posts.length && <p class="empty-state">{t.noPosts}</p>}
     <div class="browse-note"><a href={localPath('/blog/', locale)}>{t.viewSummaries} →</a></div>

@@ -234,11 +234,14 @@ export function initializeIdeasEditor(root: HTMLElement) {
 
   async function load() {
     try {
+      // initialize() returns the result of the start-up the client has already run,
+      // including a failed sign-in callback: ?error= from GitHub or a failed code exchange.
+      const init = await client.auth.initialize();
       const { data, error } = await client.auth.getSession();
       if (error) throw error;
       if (!data.session) {
         login.hidden = false;
-        authStatus.textContent = location.search.includes('error=') ? t.loginError : t.loginPrompt;
+        authStatus.textContent = init.error ? t.loginError : t.loginPrompt;
         return;
       }
 
@@ -275,6 +278,11 @@ export function initializeIdeasEditor(root: HTMLElement) {
       login.disabled = false;
       authStatus.textContent = t.loginError;
     }
+  });
+  // A successful click leaves for GitHub with the button disabled, and a page
+  // restored from the back/forward cache keeps that state.
+  addEventListener('pageshow', event => {
+    if (event.persisted) login.disabled = false;
   });
 
   logout.addEventListener('click', async () => {
@@ -378,6 +386,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
         feedback.textContent = t.sent;
       } else {
         // The saved draft stays listed, first, and marked as the one being edited.
+        // It carries the new revision, so saving it again does not report a conflict.
         drafts = [saved, ...others];
         editing = saved;
         fill(saved.body, saved.body_en ?? '');

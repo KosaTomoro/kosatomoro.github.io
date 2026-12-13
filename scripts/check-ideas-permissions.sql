@@ -1,4 +1,4 @@
--- Run against a disposable database after applying every migration in supabase/migrations/.
+-- Run against a disposable database after applying every migration in supabase/migrations/, in filename order.
 begin;
 
 insert into auth.users (id, email) values
@@ -94,7 +94,14 @@ declare
   saved jsonb;
   statement text;
 begin
-  perform public.write_idea(draft_id, 'Draft with English', false, null, 'English draft');
+  begin
+    perform public.write_idea(draft_id, 'Draft with English', false, null, '  ');
+    raise exception 'Blank English was accepted';
+  exception when invalid_parameter_value then
+    null;
+  end;
+  saved := public.write_idea(draft_id, 'Draft with English', false, null, 'English draft');
+  assert saved->>'body_en' = 'English draft', 'The English version of a draft was not saved';
   saved := public.write_idea(draft_id, 'Edited draft with English', false, 1, 'English draft');
   assert saved->>'body_en' = 'English draft', 'Editing a draft lost its English text';
 
@@ -195,6 +202,7 @@ begin
   perform public.delete_published_idea(public_id);
   assert (select count(*) from public.ideas where id = public_id) = 0, 'Owner still sees the deleted idea';
   perform public.delete_draft_idea(public_id);
+  -- The text it already has takes the retry path, which must not find the deleted idea either.
   begin
     perform public.translate_idea(public_id, 'Revised English');
     raise exception 'A deleted idea was reported as translated';

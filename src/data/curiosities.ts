@@ -6,6 +6,8 @@
 //
 // 下面三条是示例，可以直接改成你自己的收藏，或者删掉。
 
+import { isCalendarDate } from '../lib/dates';
+
 export type Curiosity = {
   id: number;
   date: string;
@@ -57,5 +59,8 @@ export const curiosities: Curiosity[] = [
     },
   },
 ];
+
+const badCuriosity = curiosities.find(entry => !isCalendarDate(entry.date));
+if (badCuriosity) throw new Error(`Curiosity ${badCuriosity.id} needs a real YYYY-MM-DD date, got "${badCuriosity.date}".`);
 
 export const orderedCuriosities = [...curiosities].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
