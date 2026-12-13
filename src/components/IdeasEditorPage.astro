@@ -28,7 +28,7 @@ const t = ideasCopy(locale);
           </div>
           <label class="ideas-field" for="ideas-body">{t.chinese}</label>
           <textarea id="ideas-body" rows="4" maxlength="500" required placeholder={t.placeholder}></textarea>
-          <div data-english-field hidden>
+          <div>
             <label class="ideas-field" for="ideas-body-en">{t.english} <span class="ideas-optional">{t.optional}</span></label>
             <textarea id="ideas-body-en" rows="4" maxlength="500" lang="en" placeholder={t.placeholderEn}></textarea>
           </div>
@@ -40,7 +40,8 @@ const t = ideasCopy(locale);
           <p class="ideas-status" data-feedback role="status"></p>
         </form>
         <section aria-labelledby="ideas-drafts">
-          <div class="ideas-heading"><h2 id="ideas-drafts">{t.drafts}</h2><span class="ideas-meta">{t.private}</span></div>
+          <div class="ideas-heading"><h2 id="ideas-drafts" tabindex="-1">{t.drafts}</h2><span class="ideas-meta">{t.private}</span></div>
+          <p class="ideas-status" data-draft-status role="status"></p>
           <p class="ideas-status" data-empty-drafts>{t.emptyDrafts}</p>
           <ul class="ideas-list" data-drafts></ul>
         </section>
@@ -50,14 +51,14 @@ const t = ideasCopy(locale);
         <p class="ideas-status" data-delete-status role="status"></p>
         <p class="ideas-status" data-empty-feed>{t.empty}</p>
         <ul class="ideas-list" data-feed></ul>
-        <dialog class="ideas-delete-dialog" aria-labelledby="ideas-delete-question" data-delete-dialog>
-          <p id="ideas-delete-question">{t.confirmDelete}</p>
-          <form method="dialog" class="ideas-actions">
-            <button class="ideas-button" value="cancel" autofocus>{t.cancelDelete}</button>
-            <button class="ideas-button" value="delete">{t.confirmDeleteAction}</button>
-          </form>
-        </dialog>
       </section>
+      <dialog class="ideas-dialog" aria-labelledby="ideas-confirm-question" data-confirm-dialog>
+        <p id="ideas-confirm-question" data-confirm-question></p>
+        <form method="dialog" class="ideas-actions">
+          <button class="ideas-button" value="cancel" autofocus data-confirm-cancel>{t.cancelDelete}</button>
+          <button class="ideas-button" value="confirm" data-confirm-action>{t.confirmDeleteAction}</button>
+        </form>
+      </dialog>
     </div>
     <noscript><p class="ideas-status">{t.noScript}</p></noscript>
   </section>

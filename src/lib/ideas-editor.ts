@@ -1,20 +1,19 @@
 import { getLocale, ideasCopy } from '../i18n';
-import {
-  connectIdeas, fetchPublishedIdeas, ideaColumns, ideaRow, ideasHaveEnglish, signInToIdeas, toIdeas,
-  type Idea,
-} from './ideas-client';
+import { connectIdeas, signInToIdeas } from './ideas-client';
+import { fetchPublishedIdeas, ideaColumns, ideaRow, ideasEndpoint, type Idea } from './ideas-timeline';
 
 export function initializeIdeasEditor(root: HTMLElement) {
-  const connection = connectIdeas(root, true);
-  if (!connection) return;
+  const connection = connectIdeas(root);
+  const publicEndpoint = ideasEndpoint(root);
+  if (!connection || !publicEndpoint) return;
   const client = connection;
+  const endpoint = publicEndpoint;
 
   const locale = getLocale(location.pathname);
   const t = ideasCopy(locale);
   const form = root.querySelector<HTMLFormElement>('form')!;
   const input = root.querySelector<HTMLTextAreaElement>('#ideas-body')!;
   const englishInput = root.querySelector<HTMLTextAreaElement>('#ideas-body-en')!;
-  const englishField = root.querySelector<HTMLElement>('[data-english-field]')!;
   const composeLabel = root.querySelector<HTMLElement>('[data-compose-label]')!;
   const authStatus = root.querySelector<HTMLElement>('[data-auth-status]')!;
   const feedback = root.querySelector<HTMLElement>('[data-feedback]')!;
@@ -27,8 +26,13 @@ export function initializeIdeasEditor(root: HTMLElement) {
   const newIdea = root.querySelector<HTMLButtonElement>('[data-new]')!;
   const draftsList = root.querySelector<HTMLUListElement>('[data-drafts]')!;
   const feed = root.querySelector<HTMLUListElement>('[data-feed]')!;
+  const draftStatus = root.querySelector<HTMLElement>('[data-draft-status]')!;
   const deleteStatus = root.querySelector<HTMLElement>('[data-delete-status]')!;
-  const deleteDialog = root.querySelector<HTMLDialogElement>('[data-delete-dialog]')!;
+  const confirmDialog = root.querySelector<HTMLDialogElement>('[data-confirm-dialog]')!;
+  const confirmQuestion = root.querySelector<HTMLElement>('[data-confirm-question]')!;
+  const confirmCancel = root.querySelector<HTMLButtonElement>('[data-confirm-cancel]')!;
+  const confirmAction = root.querySelector<HTMLButtonElement>('[data-confirm-action]')!;
+  const draftsHeading = root.querySelector<HTMLElement>('#ideas-drafts')!;
   const recentHeading = root.querySelector<HTMLElement>('#ideas-recent')!;
   const emptyDrafts = root.querySelector<HTMLElement>('[data-empty-drafts]')!;
   const emptyFeed = root.querySelector<HTMLElement>('[data-empty-feed]')!;
@@ -36,13 +40,14 @@ export function initializeIdeasEditor(root: HTMLElement) {
   let drafts: Idea[] = [];
   let recent: Idea[] = [];
   const deleting = new Set<string>();
-  let pendingDelete: { idea: Idea; button: HTMLButtonElement } | undefined;
+  let answer: ((confirmed: boolean) => void) | undefined;
   let editing: Idea | undefined;
   let translating: Idea | undefined;
   let newId: string | undefined;
+  // The text as last loaded or saved, to tell whether the fields hold unsaved work.
+  let loaded = { body: '', english: '' };
   let saving = false;
   let signedOut = false;
-  let withEnglish = false;
 
   function syncControls() {
     const hasBody = !!input.value.trim();
@@ -57,39 +62,65 @@ export function initializeIdeasEditor(root: HTMLElement) {
     saveTranslation.hidden = !translating;
   }
 
+  function fill(body: string, english: string) {
+    input.value = body;
+    englishInput.value = english;
+    loaded = { body, english };
+  }
+
+  const unsaved = () =>
+    input.value.trim() !== loaded.body.trim() || englishInput.value.trim() !== loaded.english.trim();
+
+  function confirm(question: string, action: string, cancel: string) {
+    confirmQuestion.textContent = question;
+    confirmAction.textContent = action;
+    confirmCancel.textContent = cancel;
+    confirmDialog.returnValue = 'cancel';
+    confirmDialog.showModal();
+    return new Promise<boolean>(resolve => { answer = resolve; });
+  }
+
+  confirmDialog.addEventListener('close', () => {
+    const resolve = answer;
+    answer = undefined;
+    resolve?.(confirmDialog.returnValue === 'confirm' && !signedOut);
+  });
+
+  // Loading another idea replaces both fields, so unsaved text needs a yes first.
+  async function mayReplaceText() {
+    return !unsaved() || await confirm(t.confirmDiscard, t.discard, t.keepText);
+  }
+
   function resetCompose() {
     editing = undefined;
     translating = undefined;
     newId = undefined;
-    input.value = '';
-    englishInput.value = '';
+    fill('', '');
     composeLabel.textContent = t.write;
     syncControls();
   }
 
-  function edit(idea?: Idea) {
-    if (saving) return;
+  async function edit(idea?: Idea) {
+    if (saving || !(await mayReplaceText()) || saving || signedOut) return;
     translating = undefined;
     editing = idea;
     newId = undefined;
-    input.value = idea?.body ?? '';
-    englishInput.value = idea?.body_en ?? '';
+    fill(idea?.body ?? '', idea?.body_en ?? '');
     composeLabel.textContent = t.write;
     feedback.textContent = idea ? t.editing : '';
-    syncControls();
+    render();
     input.focus();
   }
 
-  function translate(idea: Idea) {
-    if (saving) return;
+  async function translate(idea: Idea) {
+    if (saving || !(await mayReplaceText()) || saving || signedOut) return;
     translating = idea;
     editing = undefined;
     newId = undefined;
-    input.value = idea.body;
-    englishInput.value = idea.body_en ?? '';
+    fill(idea.body, idea.body_en ?? '');
     composeLabel.textContent = t.editEnglish;
     feedback.textContent = t.translationHint;
-    syncControls();
+    render();
     englishInput.focus();
   }
 
@@ -106,6 +137,34 @@ export function initializeIdeasEditor(root: HTMLElement) {
     return paragraph;
   }
 
+  function actionButton(label: string, onClick: () => void) {
+    const button = document.createElement('button');
+    button.className = 'ideas-edit';
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  // The row whose text is in the fields loses its edit button and says so instead.
+  function markCurrent(row: HTMLLIElement) {
+    row.setAttribute('aria-current', 'true');
+    const label = document.createElement('span');
+    label.className = 'ideas-current';
+    label.textContent = t.current;
+    row.append(label);
+  }
+
+  function deleteButton(idea: Idea) {
+    const draft = idea.published_at === null;
+    const button = actionButton(t.delete, async () => {
+      const question = draft ? t.confirmDeleteDraft : t.confirmDelete;
+      if (await confirm(question, t.confirmDeleteAction, t.cancelDelete)) void deleteIdea(idea, button);
+    });
+    button.disabled = deleting.has(idea.id);
+    return button;
+  }
+
   function render() {
     emptyDrafts.hidden = drafts.length > 0;
     emptyFeed.hidden = recent.length > 0;
@@ -114,37 +173,18 @@ export function initializeIdeasEditor(root: HTMLElement) {
     const source = (idea: Idea) => ideaRow({ ...idea, body_en: null }, locale);
     draftsList.replaceChildren(...drafts.map(idea => {
       const row = source(idea);
-      const button = document.createElement('button');
-      button.className = 'ideas-edit';
-      button.type = 'button';
-      button.textContent = t.edit;
-      button.addEventListener('click', () => edit(idea));
-      if (withEnglish) row.append(englishPreview(idea));
-      row.append(button);
+      row.append(englishPreview(idea));
+      if (editing?.id === idea.id) markCurrent(row);
+      else row.append(actionButton(t.edit, () => void edit(idea)));
+      row.append(deleteButton(idea));
       return row;
     }));
     feed.replaceChildren(...recent.map(idea => {
       const row = source(idea);
-      if (withEnglish) {
-        row.append(englishPreview(idea));
-        const translation = document.createElement('button');
-        translation.className = 'ideas-edit';
-        translation.type = 'button';
-        translation.textContent = idea.body_en ? t.editEnglish : t.addEnglish;
-        translation.addEventListener('click', () => translate(idea));
-        row.append(translation);
-      }
-      const button = document.createElement('button');
-      button.className = 'ideas-edit';
-      button.type = 'button';
-      button.textContent = t.delete;
-      button.disabled = deleting.has(idea.id);
-      button.addEventListener('click', () => {
-        pendingDelete = { idea, button };
-        deleteDialog.returnValue = 'cancel';
-        deleteDialog.showModal();
-      });
-      row.append(button);
+      row.append(englishPreview(idea));
+      if (translating?.id === idea.id) markCurrent(row);
+      else row.append(actionButton(idea.body_en ? t.editEnglish : t.addEnglish, () => void translate(idea)));
+      row.append(deleteButton(idea));
       return row;
     }));
     syncControls();
@@ -152,35 +192,38 @@ export function initializeIdeasEditor(root: HTMLElement) {
 
   async function deleteIdea(idea: Idea, button: HTMLButtonElement) {
     if (deleting.has(idea.id)) return;
+    const draft = idea.published_at === null;
+    const status = draft ? draftStatus : deleteStatus;
+    const heading = draft ? draftsHeading : recentHeading;
     deleting.add(idea.id);
     button.disabled = true;
-    deleteStatus.textContent = t.loading;
+    status.textContent = t.loading;
     try {
-      const { error } = await client.rpc('delete_published_idea', { p_id: idea.id });
+      // A draft was never public and is removed for good. A published idea is
+      // hidden from everyone but stays in the table.
+      const { error } = draft
+        ? await client.rpc('delete_draft_idea', { p_id: idea.id })
+        : await client.rpc('delete_published_idea', { p_id: idea.id });
       if (error) throw error;
       if (signedOut) return;
-      recent = recent.filter(item => item.id !== idea.id);
-      if (translating?.id === idea.id) resetCompose();
-      deleteStatus.textContent = t.deleted;
+      if (draft) drafts = drafts.filter(item => item.id !== idea.id);
+      else recent = recent.filter(item => item.id !== idea.id);
+      if (editing?.id === idea.id || translating?.id === idea.id) {
+        resetCompose();
+        feedback.textContent = '';
+      }
+      status.textContent = draft ? t.draftDeleted : t.deleted;
     } catch {
-      if (!signedOut) deleteStatus.textContent = t.deleteError;
+      if (!signedOut) status.textContent = t.deleteError;
     } finally {
       deleting.delete(idea.id);
       if (!signedOut) {
         const restoreFocus = document.activeElement === button || document.activeElement === document.body;
         render();
-        if (restoreFocus) recentHeading.focus();
+        if (restoreFocus) heading.focus();
       }
     }
   }
-
-  deleteDialog.addEventListener('close', () => {
-    const pending = pendingDelete;
-    pendingDelete = undefined;
-    if (pending && deleteDialog.returnValue === 'delete' && !signedOut) {
-      void deleteIdea(pending.idea, pending.button);
-    }
-  });
 
   async function load() {
     try {
@@ -200,17 +243,15 @@ export function initializeIdeasEditor(root: HTMLElement) {
         return;
       }
 
-      withEnglish = await ideasHaveEnglish(client);
-      englishField.hidden = !withEnglish;
-      const [privateResult, publicResult] = await Promise.all([
-        client.from('ideas').select(ideaColumns(withEnglish)).is('published_at', null)
+      const [privateResult, published] = await Promise.all([
+        client.from('ideas').select(ideaColumns).is('published_at', null)
           .order('updated_at', { ascending: false }),
-        fetchPublishedIdeas(client, { limit: recentLimit, withEnglish }),
+        fetchPublishedIdeas(endpoint, { limit: recentLimit }),
       ]);
       if (privateResult.error) throw privateResult.error;
       if (signedOut) return;
-      drafts = toIdeas(privateResult.data);
-      recent = publicResult;
+      drafts = privateResult.data;
+      recent = published;
       render();
       authStatus.textContent = '';
       panel.hidden = false;
@@ -243,11 +284,12 @@ export function initializeIdeasEditor(root: HTMLElement) {
   client.auth.onAuthStateChange(event => {
     if (event !== 'SIGNED_OUT') return;
     signedOut = true;
-    deleteDialog.close('cancel');
+    confirmDialog.close('cancel');
     panel.hidden = true;
     resetCompose();
     drafts = [];
     recent = [];
+    draftStatus.textContent = '';
     deleteStatus.textContent = '';
     render();
     logout.hidden = true;
@@ -264,7 +306,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
     feedback.textContent = '';
     syncControls();
   });
-  newIdea.addEventListener('click', () => edit());
+  newIdea.addEventListener('click', () => void edit());
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -283,7 +325,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
           feedback.textContent = t.writeError;
           return;
         }
-        recent = recent.map(item => item.id === data.id ? { ...item, body_en: data.body_en ?? null } : item);
+        recent = recent.map(item => item.id === data.id ? { ...item, body_en: data.body_en } : item);
         resetCompose();
         feedback.textContent = t.translationSaved;
         render();
@@ -305,30 +347,31 @@ export function initializeIdeasEditor(root: HTMLElement) {
     feedback.textContent = t.loading;
     try {
       const id = editing?.id ?? (newId ??= crypto.randomUUID());
-      const { data, error } = await client.rpc('write_idea', {
+      const { data: saved, error } = await client.rpc('write_idea', {
         p_id: id,
         p_body: body,
         p_publish: makePublic,
         p_revision: editing?.revision ?? null,
-        ...(withEnglish ? { p_body_en: english || null } : {}),
+        p_body_en: english || null,
       });
       if (signedOut) return;
-      if (error || !data) {
+      if (error || !saved) {
         feedback.textContent = error?.code === '40001' ? t.conflict : t.writeError;
         return;
       }
 
-      const saved = { ...data, body_en: data.body_en ?? null } as Idea;
-      drafts = drafts.filter(idea => idea.id !== id);
+      const others = drafts.filter(idea => idea.id !== id);
       newId = undefined;
       if (makePublic) {
+        drafts = others;
         recent = [saved, ...recent.filter(idea => idea.id !== id)].slice(0, recentLimit);
         resetCompose();
         feedback.textContent = t.sent;
       } else {
+        // The saved draft stays listed, first, and marked as the one being edited.
+        drafts = [saved, ...others];
         editing = saved;
-        input.value = saved.body;
-        englishInput.value = saved.body_en ?? '';
+        fill(saved.body, saved.body_en ?? '');
         feedback.textContent = t.saved;
       }
       render();

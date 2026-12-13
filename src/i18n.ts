@@ -173,6 +173,12 @@ const ideasZh = {
   saveEnglish: '保存英文',
   translationSaved: '英文版本已保存。',
   noEnglish: '还没有英文版本',
+  current: '正在编辑',
+  confirmDeleteDraft: '删除这条草稿？删除后无法恢复。',
+  draftDeleted: '草稿已删除。',
+  confirmDiscard: '当前文字还没有保存，要放弃吗？',
+  discard: '放弃',
+  keepText: '保留文字',
 };
 const ideasEn: Record<keyof typeof ideasZh, string> = {
   title: 'Ideas',
@@ -225,6 +231,12 @@ const ideasEn: Record<keyof typeof ideasZh, string> = {
   saveEnglish: 'Save English',
   translationSaved: 'English version saved.',
   noEnglish: 'No English version yet',
+  current: 'Editing',
+  confirmDeleteDraft: 'Delete this draft? It cannot be recovered.',
+  draftDeleted: 'Draft deleted.',
+  confirmDiscard: 'Your text has not been saved. Discard it?',
+  discard: 'Discard',
+  keepText: 'Keep my text',
 };
 export const ideasCopy = (locale: Locale) => locale === 'zh' ? ideasZh : ideasEn;
 

@@ -120,11 +120,19 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
 
 ## 启用灵感
 
-公开时间线是 `/ideas/`（英文 `/en/ideas/`），作者编辑入口是 `/ideas/admin/`。中英文界面共用同一份灵感，按原文展示。发布后访客刷新页面即可看到。
+公开时间线是 `/ideas/`（英文 `/en/ideas/`），只供阅读，页面上没有登录按钮。作者编辑页是 `/ideas/admin/`（英文 `/en/ideas/admin/`），不在导航里，请自行收藏，GitHub 登录也在这一页完成。
 
-1. 创建 Supabase 项目，在 SQL Editor 依次执行 [灵感数据库迁移](supabase/migrations/20261113000000_ideas.sql) 和 [删除已发布灵感的迁移](supabase/migrations/20261113000100_delete_published_ideas.sql)。
+每条灵感以中文原文为准，可以另写英文版本。中文页面始终显示中文原文；英文页面有英文版本时显示英文，没有时显示中文原文并标注 “Chinese original”。英文版本可以和草稿一起暂存、随发布一起公开，也可以在发布后单独添加或修改；中文原文发布后不再改动。发布后访客刷新页面即可看到。
+
+草稿可以直接删除，删除后无法恢复。已发布的灵感删除后对所有人（包括作者）隐藏，记录仍留在数据库里，并且不能再修改。
+
+1. 创建 Supabase 项目，在 SQL Editor 按顺序执行全部迁移。之前已经执行过前几个的项目，只需补上后面的：
+   1. [灵感数据库](supabase/migrations/20261113000000_ideas.sql)
+   2. [删除已发布的灵感](supabase/migrations/20261113000100_delete_published_ideas.sql)
+   3. [英文版本](supabase/migrations/20261209000000_ideas_english.sql)
+   4. [删除草稿，并禁止修改已删除的灵感](supabase/migrations/20261213000000_delete_draft_ideas.sql)
 2. 按 [Supabase 的 GitHub 登录文档](https://supabase.com/docs/guides/auth/social-sign-in/auth-github) 创建 OAuth App。GitHub 的回调使用 Supabase 提供的 URL，OAuth Client Secret 保存到 Supabase 的 GitHub provider 配置中。Supabase 的重定向允许列表加入 `https://kosatomoro.space/ideas/admin/` 和 `https://kosatomoro.space/en/ideas/admin/`。本地开发可单独加入实际使用的回环地址。
-3. 将 `.env.example` 复制为本地 `.env`，填写项目 URL 和 `sb_publishable_…` 密钥，启动本地站点，从作者页使用自己的 GitHub 账号登录。登录后暂时显示没有编辑权限，此时在 Supabase 的 Authentication → Users 核对自己的 GitHub 身份并复制 User UID。
+3. 将 `.env.example` 复制为本地 `.env`，填写项目 URL 和 `sb_publishable_…` 密钥，启动本地站点，打开作者页 `/ideas/admin/`，使用自己的 GitHub 账号登录。登录后暂时显示没有编辑权限，此时在 Supabase 的 Authentication → Users 核对自己的 GitHub 身份并复制 User UID。
 4. 在 SQL Editor 执行下方语句，用复制的 User UID 替换占位值。重新打开作者页即可编辑。绑定后可关闭新用户注册。
 
 ```sql
@@ -134,7 +142,7 @@ values ('替换为自己的 Supabase User UID');
 
 5. 在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 添加 `PUBLIC_SUPABASE_URL` 和 `PUBLIC_SUPABASE_PUBLISHABLE_KEY`，再触发 **Check and deploy blog**。这两项可公开给浏览器，切勿填写 `sb_secret_…`、`service_role` 或 OAuth Client Secret。两项配置齐备时导航显示「灵感」。
 
-在作者页写一条测试灵感并暂存，用无痕窗口检查公开时间线，再发布并刷新访客页。权限回归脚本 [check-ideas-permissions.sql](scripts/check-ideas-permissions.sql) 可在已迁移的独立测试库中执行，测试写入会在事务结束时回滚。
+在作者页写一条测试灵感并暂存，用无痕窗口检查公开时间线，再发布并刷新访客页。权限回归脚本 [check-ideas-permissions.sql](scripts/check-ideas-permissions.sql) 可在执行过全部迁移的独立测试库中运行，测试写入会在事务结束时回滚。
 
 ## 发布到 GitHub Pages
 
