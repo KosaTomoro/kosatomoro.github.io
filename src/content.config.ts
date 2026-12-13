@@ -1,6 +1,7 @@
 import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
+import { categoryNames } from './lib/categories';
 
 // Date-only strings stay in the author's calendar rather than the build host's timezone.
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日期格式为 YYYY-MM-DD')
@@ -20,8 +21,9 @@ const blog = defineCollection({
     description: z.string().min(1),
     date: calendarDate,
     updated: calendarDate.optional(),
-    category: z.enum(['技术', '生活', '书评']),
-    tags: z.array(z.string().trim().min(1)).default([]),
+    category: z.enum(categoryNames),
+    // A tag becomes a URL segment, so characters that would break the address are refused here.
+    tags: z.array(z.string().trim().min(1).regex(/^[^/\\#?%]+$/, '标签不能包含 / \\ # ? %')).default([]),
     draft: z.boolean().default(true),
   }),
 });

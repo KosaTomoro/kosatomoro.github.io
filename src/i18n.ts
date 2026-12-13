@@ -1,3 +1,5 @@
+import { categories } from './lib/categories';
+
 export type Locale = 'zh' | 'en';
 export const htmlLanguage = (locale: Locale) => locale === 'zh' ? 'zh-CN' : 'en';
 // The root serves the English home, so it counts as English like everything under /en.
@@ -8,11 +10,27 @@ export const withoutLocale = (path: string) => path.replace(/^\/(en|zh)(?=\/|$)/
 export const localPath = (path: string, locale: Locale = 'zh') => locale === 'en' ? `/en${path}` : path === '/' ? '/zh/' : path;
 export const otherPath = (path: string) => localPath(withoutLocale(path), getLocale(path) === 'en' ? 'zh' : 'en');
 export const readingTime = (minutes: number, locale: Locale, short = false) => locale === 'zh' ? `${short ? '' : '约 '}${minutes} 分钟` : `${minutes} min${short ? '' : ' read'}`;
-export const articleCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 篇文章` : `${count} ${count === 1 ? 'essay' : 'essays'}`;
-const categoryTranslations: Record<string, string> = { '技术': 'Technology', '生活': 'Life', '书评': 'Book notes' };
-export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categoryTranslations[category] ?? category;
-const tagTranslations: Record<string, string> = { '职业思考': 'Career', '个人成长': 'Personal growth', '分库分表': 'Sharding', '短链接系统': 'URL shortener', '短链系统': 'URL shortener' };
-export const tagName = (tag: string, locale: Locale) => locale === 'zh' ? tag : tagTranslations[tag] ?? tag;
+export const articleCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 篇文章` : `${count} ${count === 1 ? 'post' : 'posts'}`;
+export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categories.find(({ name }) => name === category)?.en ?? category;
+// Every tag that a translated post uses needs an English name and an English URL slug. A tag written in
+// Latin letters (AI, CSS) is its own English name, with a lower-case slug. A Chinese tag missing from
+// this list stops the build instead of showing Chinese on English pages.
+const tagTranslations: Record<string, { name: string; slug: string }> = {
+  '职业思考': { name: 'Career', slug: 'career' },
+  '个人成长': { name: 'Personal growth', slug: 'personal-growth' },
+};
+function englishTag(tag: string) {
+  const known = tagTranslations[tag];
+  if (known) return known;
+  const slug = tag.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  if (/\p{Script=Han}/u.test(tag) || !/^[a-z0-9-]+$/.test(slug)) {
+    throw new Error(`The tag "${tag}" has no English name. Add it to tagTranslations in src/i18n.ts.`);
+  }
+  return { name: tag, slug };
+}
+export const tagName = (tag: string, locale: Locale) => locale === 'zh' ? tag : englishTag(tag).name;
+/** The tag's segment in a URL: Chinese pages keep the tag itself, English pages use the English slug. */
+export const tagSlug = (tag: string, locale: Locale) => locale === 'zh' ? tag : englishTag(tag).slug;
 
 const zh = {
   about: '关于', blog: '文章', archive: '归档', tags: '标签', search: '搜索',
@@ -21,7 +39,7 @@ const zh = {
   description: '记录技术实践、阅读与生活。在这里，让想法慢慢长成文字。',
   nav: '主导航', skip: '跳到正文', newWindow: '（新窗口）',
   switchLight: '切换到浅色主题', switchDark: '切换到深色主题',
-  noTranslation: '这篇内容暂时没有英文版本', footer: '保持好奇，持续记录。',
+  noTranslation: '这篇内容暂时没有英文版本', footer: '保持好奇，持续记录。', shortcuts: '键盘快捷键',
   aboutEyebrow: '关于我', recent: '最近文章',
   hello: '你好，欢迎来到我的个人博客。',
   introOne: '我会在这里记录技术实践中的发现，整理对工程问题的思考，也写下一些关于阅读和生活的片段。',
@@ -42,7 +60,7 @@ const zh = {
   copied: '已复制 ✓', copiedStatus: '代码已复制到剪贴板',
   manualCopy: '请按 Ctrl / ⌘ + C', manualCopyStatus: '已选中代码，请使用系统复制快捷键',
   searchEyebrow: '寻找一个想法', searchIntro: '输入关键词，搜索文章标题与正文。',
-  searchLabel: '搜索文章', searchPlaceholder: '例如：分库分表、ShardingSphere…',
+  searchLabel: '搜索文章', searchPlaceholder: '例如：AI、阅读、压力…',
   searchStart: '从一个关键词开始。', searching: '正在寻找相关文字…',
   searchFailure: '搜索暂时无法加载，请稍后重试，也可以先浏览归档。',
   searchDev: '本地开发模式未生成索引，请使用生产预览验证搜索。',
@@ -50,55 +68,57 @@ const zh = {
   noScript: '全文搜索需要 JavaScript。你也可以通过归档或标签查找文章。',
   listIntro: '想做的事，慢慢去做。',
   listIntroTwo: '不急着填满 100 个，也不急着给人生交卷。',
-  todo: '想做', doing: '进行中', done: '已完成', filter: '筛选清单',
+  todo: '想做', doing: '进行中', done: '已完成',
   future: '其余留给未来', possibilities: '100 个可能',
-  noListMatch: '这个状态下暂时没有条目，想到了再慢慢补上。',
-  listArticle: '相关记录', notFound: '页面未找到', detour: '一个小小的岔路',
+  listArticle: '相关记录', notFound: '页面未找到', detour: '一条小小的岔路',
   lost: '这页文字，好像走丢了。', lostIntro: '链接可能已经改变，或这段故事还没有写下。',
   home: '回到首页', viewBlog: '浏览文章',
+  blogIntro: '所有文章，按发布时间排列。', archiveIntro: '按年份浏览全部文章。',
+  searchNone: '没有找到与「{query}」相关的文章，试试其他关键词。', searchOne: '找到 1 篇文章', searchMany: '找到 {count} 篇文章', searchCapped: '找到 {count} 篇文章，显示前 30 篇',
 };
 const en: Record<keyof typeof zh, string> = {
   about: 'About', blog: 'Blog', archive: 'Archive', tags: 'Tags', search: 'Search',
-  curiosities: 'Useless Trivia', curiositiesEyebrow: 'A CABINET OF CURIOSITIES', curiositiesIntro: 'Small facts with no practical use, kept because they are a little bit delightful.',
+  curiosities: 'Curiosities', curiositiesEyebrow: 'A cabinet of curiosities', curiositiesIntro: 'Small facts with no practical use, kept because they are a little bit delightful.',
   curiositiesEmpty: 'Nothing collected yet. The first small fact is on its way.',
   description: 'Notes on software, reading, and everyday life. A place to turn thoughts into words.',
   nav: 'Main navigation', skip: 'Skip to content', newWindow: ' (opens in a new tab)',
   switchLight: 'Switch to light theme', switchDark: 'Switch to dark theme',
-  noTranslation: 'This article is not available in English yet', footer: 'Stay curious. Keep writing.',
-  aboutEyebrow: 'A LITTLE ABOUT ME', recent: 'Recent writing',
+  noTranslation: 'This post is not available in English yet', footer: 'Stay curious. Keep writing.', shortcuts: 'Keyboard shortcuts',
+  aboutEyebrow: 'A little about me', recent: 'Recent writing',
   hello: 'Hello, and welcome to my little corner of the web.',
   introOne: 'I write about things I discover while building software, the engineering problems I think through, and the small moments that reading and everyday life leave behind.',
   introTwo: 'Writing helps me turn scattered thoughts into something clearer. I hope these pages leave a trace of where I have been—and, occasionally, offer someone else a useful thought.',
   personalLine: 'Think inward. Express freely.', profile: 'Profile', avatar: 'Kosa Tomoro’s avatar',
   born: 'Born', experience: 'Work experience',
-  all: 'All', categories: 'Article categories', emptyTitle: 'More stories are on their way.',
-  emptyIntro: 'New discoveries will find a home here.', otherWriting: 'Read other essays',
-  byYear: 'Browse by year', browseTags: 'Browse tags', fullSearch: 'Search articles',
-  viewSummaries: 'View essays and summaries', noPosts: 'No essays have been published yet.',
-  tagsEyebrow: 'FOLLOW YOUR CURIOSITY', tagsIntro: 'Follow a topic to find related writing.',
-  noTags: 'Tags will appear when essays are published.', allTags: 'All tags', topic: 'TOPIC',
-  allPosts: 'All essays', updated: 'Updated', contents: 'On this page', articleNav: 'Table of contents',
+  all: 'All', categories: 'Post categories', emptyTitle: 'Nothing here yet.',
+  emptyIntro: 'New posts will appear here.', otherWriting: 'Read other posts',
+  byYear: 'Browse by year', browseTags: 'Browse tags', fullSearch: 'Search the blog',
+  viewSummaries: 'See posts with summaries', noPosts: 'No posts have been published yet.',
+  tagsEyebrow: 'Follow your curiosity', tagsIntro: 'Follow a topic to find related writing.',
+  noTags: 'Tags will appear when posts are published.', allTags: 'All tags', topic: 'Topic',
+  allPosts: 'All posts', updated: 'Updated', contents: 'On this page', articleNav: 'Table of contents',
   articleAuthor: 'Author', articleCategory: 'Category', articlePublished: 'Published', articleReadingTime: 'Reading time', articleProgress: 'Reading progress',
-  returnBlog: 'Back to all essays',
-  copyLink: 'Copy URL', linkCopied: 'URL copied ✓',
-  copy: 'Copy', copyLabel: 'Copy this code block', codeScroll: 'Code; scroll horizontally',
+  returnBlog: 'Back to all posts',
+  copyLink: 'Copy link', linkCopied: 'Link copied ✓',
+  copy: 'Copy', copyLabel: 'Copy this code block', codeScroll: 'Code block, scrolls horizontally',
   copied: 'Copied ✓', copiedStatus: 'Code copied to the clipboard',
   manualCopy: 'Press Ctrl / ⌘ + C', manualCopyStatus: 'Code selected. Use your system copy shortcut.',
-  searchEyebrow: 'FIND A THOUGHT', searchIntro: 'Search article titles and full text.',
-  searchLabel: 'Search articles', searchPlaceholder: 'Try sharding, ShardingSphere, or curiosity…',
+  searchEyebrow: 'Find a thought', searchIntro: 'Search post titles and full text.',
+  searchLabel: 'Search the blog', searchPlaceholder: 'Try AI, reading, or pressure…',
   searchStart: 'Start with a keyword.', searching: 'Looking for related writing…',
   searchFailure: 'Search could not load. Please try again, or browse the archive.',
   searchDev: 'The search index is not available in development mode. Use the production preview.',
-  retry: 'Try again', readPost: 'Read essay',
+  retry: 'Try again', readPost: 'Read post',
   noScript: 'Full-text search requires JavaScript. You can also browse the archive or tags.',
   listIntro: 'Things I would like to do, one at a time.',
   listIntroTwo: 'No rush to fill a hundred lines. No deadline for a life.',
-  todo: 'To do', doing: 'In progress', done: 'Done', filter: 'Filter the list',
+  todo: 'To do', doing: 'In progress', done: 'Done',
   future: 'Room for what comes next', possibilities: '100 possibilities',
-  noListMatch: 'Nothing here yet. There is room for what comes next.',
-  listArticle: 'Related writing', notFound: 'Page not found', detour: 'A SMALL DETOUR',
+  listArticle: 'Related writing', notFound: 'Page not found', detour: 'A small detour',
   lost: 'This page seems to have wandered off.', lostIntro: 'The link may have changed, or this story has not been written yet.',
-  home: 'Back home', viewBlog: 'Browse essays',
+  home: 'Back to the home page', viewBlog: 'Browse posts',
+  blogIntro: 'Every post, newest first.', archiveIntro: 'Every post, by year.',
+  searchNone: 'No posts found for “{query}”. Try another keyword.', searchOne: 'Found 1 post.', searchMany: 'Found {count} posts.', searchCapped: 'Found {count} posts (showing the first 30).',
 };
 export const copy = (locale: Locale) => locale === 'zh' ? zh : en;
 
@@ -208,7 +228,4 @@ const ideasEn: Record<keyof typeof ideasZh, string> = {
 };
 export const ideasCopy = (locale: Locale) => locale === 'zh' ? ideasZh : ideasEn;
 
-export function searchMessage(count: number, query: string, locale: Locale) {
-  if (!count) return locale === 'zh' ? `没有找到与「${query}」相关的文章，试试其他关键词。` : `No essays found for “${query}”. Try another keyword.`;
-  return locale === 'zh' ? `找到 ${count} 篇文章${count > 30 ? '，显示前 30 篇' : ''}` : `Found ${count} ${count === 1 ? 'essay' : 'essays'}${count > 30 ? ' (showing the first 30)' : ''}.`;
-}
+

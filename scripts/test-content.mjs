@@ -20,6 +20,8 @@ try {
   post('fixture-baseline', '技术', false, '2025-03-16');
   for (let i = 1; i <= 11; i++) post(`fixture-tech-${i}`, '技术', false, `2026-01-${String(i).padStart(2, '0')}`);
   post('fixture-life', '生活');
+  // An image from public/ gets its real size and lazy loading from the build.
+  writeFileSync(join(work, 'src/content/blog/fixture-life.md'), readFileSync(join(work, 'src/content/blog/fixture-life.md'), 'utf8') + '\n![Fixture image](/images/avatar.jpg)\n');
   post('draft-never-publish', '技术', true);
   rmSync(join(work, 'src/content/en'), { recursive: true });
   mkdirSync(join(work, 'src/content/en'), { recursive: true });
@@ -32,6 +34,8 @@ try {
   translate('fixture-tech-11', true);
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], { cwd: work, encoding: 'utf8', env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' } });
   assert.equal(build.status, 0, build.stdout + build.stderr);
+  const sizing = spawnSync(process.execPath, [join(root, 'scripts/size-images.mjs'), 'dist'], { cwd: work, encoding: 'utf8' });
+  assert.equal(sizing.status, 0, sizing.stdout + sizing.stderr);
   const read = (path) => readFileSync(join(work, 'dist', path), 'utf8');
   const first = read('blog/index.html');
   assert.equal(rowCount(first), 13);
@@ -66,13 +70,16 @@ try {
   assert.match(read('blog/fixture-tech-11/index.html'), /暂时没有英文版本/);
   const englishArticle = read('en/blog/fixture-life/index.html');
   assert.doesNotMatch(englishArticle, /fixture-baseline|class="post-navigation"/);
-  assert.equal((englishArticle.match(/← Back to all essays/g) ?? []).length, 1);
+  assert.equal((englishArticle.match(/← Back to all posts/g) ?? []).length, 1);
+  const image = read('blog/fixture-life/index.html').match(/<img [^>]*alt="Fixture image"[^>]*>/)?.[0] ?? '';
+  for (const attribute of ['width="400"', 'height="400"', 'loading="lazy"', 'decoding="async"']) assert.ok(image.includes(attribute), `${attribute} missing from ${image}`);
+  assert.ok(existsSync(join(work, 'dist/en/tags/fixture-tag/index.html')), 'English tag pages use English slugs');
   const index = spawnSync(process.execPath, [join(root,'node_modules/pagefind/lib/runner/bin.cjs'),'--site','dist'], {cwd:work,encoding:'utf8'});
   assert.equal(index.status,0,index.stdout+index.stderr);
   const search = JSON.parse(read('pagefind/pagefind-entry.json'));
   assert.equal(search.languages['zh-cn'].page_count,13);
   assert.equal(search.languages.en.page_count,2);
-  console.log('Content integration passed: 13 Chinese and 2 English posts; sorting, article return links, translation fallback, orphan/draft exclusion, and separate search indexes.');
+  console.log('Content integration passed: 13 Chinese and 2 English posts; sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, and separate search indexes.');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

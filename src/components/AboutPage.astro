@@ -13,7 +13,7 @@ const recent = (await getPosts(locale)).slice(0, 3);
 const completed = lifeList.filter(({ status }) => status === 'done').length;
 const [firstName, ...lastName] = site.name.split(' ');
 ---
-<Base title={t.about}>
+<Base home>
   <div class="shell about-page">
     <div class="home-kicker">
       <p class="eyebrow">{t.aboutEyebrow}</p>
@@ -25,7 +25,10 @@ const [firstName, ...lastName] = site.name.split(' ');
         <p class="intro-line">{t.personalLine}</p>
       </header>
       <aside class="about-profile" aria-label={t.profile}>
-        <div class="profile-portrait"><img src={site.avatar} width="352" height="352" alt={t.avatar} fetchpriority="high" /></div>
+        <div class="profile-portrait"><picture>
+          <source srcset="/images/avatar.avif" type="image/avif" /><source srcset="/images/avatar.webp" type="image/webp" />
+          <img src={site.avatar} width={site.avatarSize} height={site.avatarSize} alt={t.avatar} fetchpriority="high" />
+        </picture></div>
         <div class="profile-details">
           <p class="birth"><span>{t.born}</span><time datetime={site.birthDate}>{site.birth}</time></p>
           <section class="experience" aria-labelledby="experience-title">

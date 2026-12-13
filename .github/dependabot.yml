@@ -1,0 +1,21 @@
+# Dependency updates arrive as pull requests; the deploy workflow checks them without deploying.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Node stays on 24 (see .nvmrc and package.json engines), so its types stay on 24 too.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+      # Major versions of the toolchain are reviewed by hand.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

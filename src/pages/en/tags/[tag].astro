@@ -1,0 +1,11 @@
+---
+import Page from '../../../components/TagsPage.astro';
+import { getPosts } from '../../../lib/posts';
+import { tagSlug } from '../../../i18n';
+// English tag pages live at their English slug (/en/tags/career/); the page itself works with the tag.
+export async function getStaticPaths() {
+  const posts = await getPosts('en');
+  return [...new Set(posts.flatMap(({ data }) => data.tags))].map(tag => ({ params: { tag: tagSlug(tag, 'en') }, props: { tag } }));
+}
+---
+<Page {...Astro.props} />

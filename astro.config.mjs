@@ -1,5 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
+
+const dist = new URL('./dist/', import.meta.url);
+// The sitemap is written after the pages, so it can read each built page: anything marked noindex
+// (search, the editor, 404 pages, empty categories) is left out, and articles carry their last change.
+const builtPage = (page) => {
+  const path = decodeURIComponent(new URL(page).pathname);
+  try { return readFileSync(new URL(`.${path}index.html`, dist), 'utf8'); } catch { return ''; }
+};
 
 export default defineConfig({
   site: 'https://kosatomoro.space',
@@ -11,7 +20,17 @@ export default defineConfig({
   // /zh/ is the Chinese home, while every other Chinese page keeps its unprefixed URL, so the
   // sitemap cannot use one i18n prefix.
   integrations: [sitemap({
-    filter: (page) => page !== 'https://kosatomoro.space/' && !/\/(404|not-found|search|ideas\/admin)\/?$/.test(page),
+    filter: (page) => {
+      const { pathname } = new URL(page);
+      if (pathname === '/' || /^\/404\/?$/.test(pathname)) return false;
+      return !/<meta name="robots" content="noindex/.test(builtPage(page));
+    },
+    serialize: (item) => {
+      const html = builtPage(item.url);
+      const changed = html.match(/property="article:modified_time" content="([^"]+)"/)?.[1]
+        ?? html.match(/property="article:published_time" content="([^"]+)"/)?.[1];
+      return changed ? { ...item, lastmod: changed } : item;
+    },
   })],
   markdown: {
     // Syntax colours come from the --astro-code-* tokens in src/styles/global.css,

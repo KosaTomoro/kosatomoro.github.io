@@ -14,7 +14,7 @@ const otherLocale = locale === 'zh' ? 'en' : 'zh';
 const otherPosts = tag ? await getPosts(otherLocale) : [];
 const alternate = tag ? (otherPosts.some(({data}) => data.tags.includes(tag)) ? tagUrl(tag,otherLocale) : null) : localPath('/tags/',otherLocale);
 ---
-<Base title={tag ? `${t.tags}: ${tagName(tag,locale)}` : t.tags} alternate={alternate}>
+<Base title={tag ? `${t.tags}: ${tagName(tag,locale)}` : t.tags} description={tag ? `#${tagName(tag,locale)} · ${articleCount(selected.length,locale)}` : t.tagsIntro} alternate={alternate}>
   <div class="shell page-content">
     {tag && <a class="back-link" href={localPath('/tags/',locale)}>← {t.allTags}</a>}
     <header class:list={['page-heading', {'compact-heading':tag}]}>

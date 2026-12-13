@@ -1,13 +1,14 @@
 /* One grid: the heading and the text share the right column, the rail runs beside both. */
 .article-shell { --article-rail: 208px; --article-gap: 64px; --article-offset: 0px; }
-.article-page { background: var(--grain), var(--bg); }
-.article-page main { padding-top: var(--s-7); }
+/* The bottom space sits inside the reading column, so the sticky rail's box reaches down to the footer. */
+.article-page main { padding-top: var(--s-7); padding-bottom: 0; }
 .article-content { width: min(var(--shell), 100% - 2 * var(--gutter)); margin-inline: auto; }
 .article-content:not(.has-toc) { width: min(720px, 100% - 2 * var(--gutter)); }
 .article-content.has-toc { display: grid; grid-template-columns: var(--article-rail) minmax(0, 1fr); grid-template-areas: 'rail header' 'rail reading'; grid-template-rows: auto 1fr; column-gap: var(--article-gap); }
 .article-header { grid-area: header; min-width: 0; }
 .article-sidebar { grid-area: rail; }
-.article-reading { grid-area: reading; min-width: 0; }
+/* The same 720px measure as an article without headings. */
+.article-reading { grid-area: reading; min-width: 0; max-width: 720px; padding-bottom: var(--s-9); }
 
 /* Header */
 .article-header { margin-bottom: var(--s-7); padding-bottom: var(--s-6); border-bottom: 1px solid var(--line); }
@@ -45,7 +46,7 @@
 .prose > :first-child { margin-top: 0; }
 .prose > :last-child { margin-bottom: 0; }
 .prose p { margin: 0 0 1.5em; text-wrap: pretty; }
-.prose h2, .prose h3, .prose h4 { color: var(--text); scroll-margin-top: var(--article-offset); text-wrap: balance; }
+.prose h2, .prose h3, .prose h4 { color: var(--text); text-wrap: balance; }
 .prose h2 { margin: 2.6em 0 .9em; font: 700 26px/1.4 var(--serif); letter-spacing: -.005em; }
 .prose h2::before { content: ''; display: block; width: 32px; height: 2px; margin-bottom: var(--s-4); background: var(--accent); }
 .prose > h2:first-child::before { display: none; }
@@ -92,14 +93,15 @@
 .article-bottom .post-tags { justify-content: flex-end; margin-top: 0; }
 
 @media (min-width: 621px) {
-  .article-sidebar { position: sticky; top: calc(var(--article-offset) + var(--s-6)); align-self: start; max-height: calc(100dvh - var(--article-offset) - var(--s-6) - var(--s-5)); }
-  .article-progress { order: 1; }
-  .article-share { order: 2; }
+  /* The rail leaves room for the footer, so at the end of an article it never slides under the header. */
+  .article-sidebar { position: sticky; top: calc(var(--article-offset) + var(--s-6)); align-self: start; max-height: calc(100dvh - var(--article-offset) - var(--s-6) - var(--s-9)); }
 }
-@media (min-width: 941px) {
-  /* The header follows the reader only while it fits on one row. */
+@media (min-width: 1001px) {
+  /* The header follows the reader only while it fits on one row (it wraps at 1000px). Every in-page
+     target, footnotes included, then lands below it. */
   .article-page .site-header { position: sticky; top: 0; z-index: 10; background: var(--grain), var(--bg); }
   .article-shell { --article-offset: var(--header-h); }
+  html:has(> body.article-page) { scroll-padding-top: calc(var(--header-h) + var(--s-6)); }
 }
 @media (max-width: 940px) {
   .article-shell { --article-rail: 176px; --article-gap: var(--s-6); }
@@ -117,7 +119,11 @@
   .article-progress > span { display: none; }
   .article-progress progress { height: 3px; background: transparent; }
   .article-progress progress::-webkit-progress-bar { background: transparent; }
-  .article-toc { max-height: 55dvh; margin: 0; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); background: var(--surface); }
+  /* The whole box toggles: the padding belongs to the summary, not to the panel around it. */
+  .article-toc { max-height: 55dvh; margin: 0; padding: 0; border: 1px solid var(--line); background: var(--surface); }
+  .article-toc summary { padding: var(--s-3) var(--s-4); }
+  .article-toc nav { padding: 0 var(--s-4) var(--s-3); }
+  .article-toc ol { margin-top: 0; }
   .article-toc summary::after { content: '+'; font: 400 var(--fs-lg)/1 var(--mono); color: var(--secondary); }
   .article-toc[open] summary::after { content: '−'; }
   .article-share { display: none; }
@@ -127,6 +133,18 @@
   .prose blockquote { padding-left: var(--s-4); font-size: 17px; }
   .prose pre { padding-inline: var(--s-4); font-size: 12.5px; }
   .code-head { padding-left: var(--s-4); }
+  .article-reading { padding-bottom: var(--s-8); }
   .article-bottom { grid-template-columns: minmax(0, 1fr); margin-top: var(--s-7); }
   .article-bottom .post-tags { justify-content: flex-start; }
+}
+@media print {
+  .article-content.has-toc { display: block; }
+  .article-sidebar, .article-back, .article-bottom .text-link, .article-bottom .post-tags, .code-head { display: none !important; }
+  .article-page .site-header { position: static; background: none; }
+  .article-reading { max-width: none; padding-bottom: 0; }
+  .article-header { margin-bottom: var(--s-5); }
+  .prose { font-size: 11pt; line-height: 1.7; }
+  .prose h2, .prose h3, .prose h4 { break-after: avoid; }
+  .prose pre, .prose blockquote, .prose img, .prose table, .code-block { break-inside: avoid; }
+  .prose a[href^='http']::after { content: ' (' attr(href) ')'; font-size: .85em; color: var(--muted); }
 }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
@@ -9,6 +10,9 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) 
 const pages = walk(dist).filter((file) => file.endsWith('.html'));
 // The site root serves the English home, so it is checked as an English page.
 const isEnglish = (file) => file === join(dist, 'index.html') || file.startsWith(join(dist, 'en') + '/');
+// Published articles, counted from the build so new posts never need a test edit.
+const articles = (prefix) => readdirSync(join(dist, prefix, 'blog'), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && entry.name !== 'category').map((entry) => entry.name);
 
 test('all internal navigation and local assets resolve to built files', () => {
   for (const file of pages) {
@@ -58,7 +62,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
 test('site metadata and feeds use the production origin', () => {
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
-    assert.match(html, isEnglish(file) ? /lang="en"/ : /lang="zh-CN"/);
+    assert.match(html, isEnglish(file) ? /<html lang="en">/ : /<html lang="zh-CN">/, file);
     assert.match(html, /rel="canonical" href="https:\/\/kosatomoro\.space\//);
     assert.match(html, /property="og:title"/);
     assert.match(html, /name="description"/);
@@ -128,11 +132,12 @@ test('trivia collection and book-review category publish in both languages', () 
   for (const prefix of ['', 'en/']) {
     const html = read(`${prefix}curiosities/index.html`);
     assert.match(html, /class="[^"]*curiosities-page/);
-    assert.match(html, prefix ? /Useless Trivia/ : /没用的小玩意/);
+    assert.match(html, prefix ? /Curiosities/ : /没用的小玩意/);
     assert.match(html, prefix ? /hreflang="zh-CN"/ : /hreflang="en"/);
     assert.match(html, new RegExp(`href="/${prefix}curiosities/"`));
     const items = [...html.matchAll(/<li class="curiosity-item">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h2>([^<]+)<\/h2>/g)];
-    assert.ok(items.length > 0, 'At least one entry should render');
+    // The collection may be empty; then the page says so instead of listing nothing.
+    if (items.length === 0) assert.match(html, /class="empty-state"/);
     assert.deepEqual(items.map(([, number]) => number), items.map((_, index) => String(index + 1).padStart(2, '0')));
     assert.match(read(`${prefix}blog/index.html`), new RegExp(`href="/${prefix}blog/category/book-notes/"`));
   }
@@ -141,7 +146,10 @@ test('trivia collection and book-review category publish in both languages', () 
 });
 
 test('bilingual pages, alternates, RSS and search indexes are complete', () => {
-  for (const slug of ['what-i-learned-under-pressure']) {
+  const translated = articles('en/');
+  assert.ok(translated.includes('what-i-learned-under-pressure'));
+  for (const slug of translated) {
+    assert.ok(articles('').includes(slug), `${slug} has an English page but no Chinese source`);
     const zh = read(`blog/${slug}/index.html`);
     const en = read(`en/blog/${slug}/index.html`);
     assert.match(zh, new RegExp(`hreflang="en" href="https://kosatomoro.space/en/blog/${slug}/"`));
@@ -155,7 +163,7 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   assert.match(english, /Think inward. Express freely./);
   assert.match(english, /datetime="2026-09-10"/);
   assert.doesNotMatch(english, /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/);
-  assert.equal((english.match(/← Back to all essays/g) ?? []).length, 1);
+  assert.equal((english.match(/← Back to all posts/g) ?? []).length, 1);
   for (const prefix of ['', 'en/']) {
     assert.ok(!existsSync(join(dist, `${prefix}blog/short-link-sharding/index.html`)));
     for (const path of [`${prefix}blog/index.html`, `${prefix}archive/index.html`, `${prefix}tags/index.html`, `${prefix}rss.xml`]) {
@@ -163,8 +171,8 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
     }
   }
   const index = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(index.languages['zh-cn'].page_count, 1);
-  assert.equal(index.languages.en.page_count, 1);
+  assert.equal(index.languages['zh-cn'].page_count, articles('').length);
+  assert.equal(index.languages.en.page_count, translated.length);
   const sitemap = read('sitemap-0.xml');
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/zh\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/en\/<\/loc>/);
@@ -232,3 +240,85 @@ test('primary listing pages open directly on their controls or content', () => {
     assert.doesNotMatch(archive, /class="page-heading"|按时间整理|OVER THE YEARS|慢慢记录，留下走过的路|A small record of thoughts/);
   }
 });
+
+test('production builds ship Ideas', { skip: process.env.IDEAS_EXPECTED !== 'true' && 'only when deploying' }, () => {
+  // Set by the deploy workflow on main: a missing or mistyped repository variable must not quietly remove Ideas.
+  assert.match(read('zh/index.html'), /<nav class="primary-nav"[^>]*>[^]*?href="\/ideas\/"/);
+  assert.match(read('en/index.html'), /<nav class="primary-nav"[^>]*>[^]*?href="\/en\/ideas\/"/);
+  for (const prefix of ['', 'en/']) {
+    assert.doesNotMatch(read(`${prefix}ideas/index.html`), /name="robots"/);
+    assert.match(read(`${prefix}ideas/admin/index.html`), /<meta name="robots" content="noindex/);
+  }
+});
+
+test('pages stay light: byte budgets, scripts only where needed, sized images', () => {
+  const gzip = (path) => gzipSync(readFileSync(join(dist, path))).length;
+  const weight = (page) => {
+    const html = read(page);
+    const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
+    return gzip(page) + assets.reduce((sum, asset) => sum + gzip(asset), 0);
+  };
+  // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom.
+  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 12_000, 'en/list-100/index.html': 14_000, 'blog/what-i-learned-under-pressure/index.html': 26_000, 'en/blog/what-i-learned-under-pressure/index.html': 26_000 };
+  for (const [page, budget] of Object.entries(budgets)) assert.ok(weight(page) <= budget, `${page} weighs ${weight(page)} B gzip, over its ${budget} B budget`);
+  for (const file of pages) {
+    const html = readFileSync(file, 'utf8');
+    const page = file.slice(dist.length);
+    if (!/\/(blog\/[^/]+|search|ideas(\/admin)?)\/index\.html$/.test(page) || page.includes('/category/')) {
+      assert.doesNotMatch(html, /<script type="module" src=/, `${page} should not load a script file`);
+    }
+    for (const [img] of html.matchAll(/<img\b[^>]*>/g)) assert.match(img, /width="\d+"[^>]*height="\d+"|height="\d+"[^>]*width="\d+"/, `${page}: ${img} has no size`);
+  }
+});
+
+test('English tag pages have English addresses', () => {
+  for (const file of pages.filter(isEnglish)) {
+    for (const [, href] of readFileSync(file, 'utf8').matchAll(/href="(\/en\/tags\/[^"]*)"/g)) assert.match(href, /^\/en\/tags\/([a-z0-9-]+\/)?$/, `${file}: ${href}`);
+  }
+  assert.ok(existsSync(join(dist, 'en/tags/career/index.html')));
+  assert.match(read('tags/职业思考/index.html'), /hreflang="en" href="https:\/\/kosatomoro\.space\/en\/tags\/career\/"/);
+  assert.match(read('en/tags/career/index.html'), /hreflang="zh-CN" href="https:\/\/kosatomoro\.space\/tags\/%E8%81%8C%E4%B8%9A%E6%80%9D%E8%80%83\/"/);
+});
+
+test('structured data, sitemap and feeds describe the content', () => {
+  const ld = (page) => [...read(page).matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map(([, json]) => JSON.parse(json));
+  for (const page of ['index.html', 'en/index.html', 'zh/index.html']) {
+    const [data] = ld(page);
+    assert.deepEqual(data['@graph'].map((node) => node['@type']), ['WebSite', 'Person'], page);
+  }
+  for (const page of ['blog/what-i-learned-under-pressure/index.html', 'en/blog/what-i-learned-under-pressure/index.html']) {
+    const [post] = ld(page);
+    assert.equal(post['@type'], 'BlogPosting');
+    assert.equal(post.datePublished, '2026-09-10T00:00:00+08:00');
+    assert.match(post.url, /^https:\/\/kosatomoro\.space\//);
+  }
+  assert.equal(ld('blog/index.html').length, 0);
+  assert.match(read('en/index.html'), /<title>Kosa Tomoro · Notes and reflections<\/title>/);
+  assert.match(read('zh/index.html'), /<title>Kosa Tomoro · 记录与思考<\/title>/);
+  const sitemap = read('sitemap-0.xml');
+  for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
+  for (const file of pages) {
+    const html = readFileSync(file, 'utf8');
+    if (!/<meta name="robots" content="noindex/.test(html)) continue;
+    const canonical = html.match(/rel="canonical" href="([^"]+)"/)?.[1];
+    assert.ok(!sitemap.includes(`<loc>${canonical}</loc>`), `${canonical} is noindex but listed in the sitemap`);
+  }
+  // Midnight on 10 September in Shanghai, which the sitemap library writes in UTC.
+  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/blog\/what-i-learned-under-pressure\/<\/loc><lastmod>2026-09-09T16:00:00\.000Z<\/lastmod>/);
+  for (const [feed, self] of [['rss.xml', 'https://kosatomoro.space/rss.xml'], ['en/rss.xml', 'https://kosatomoro.space/en/rss.xml']]) {
+    const xml = read(feed);
+    assert.match(xml, new RegExp(`<atom:link href="${self.replaceAll('.', '\\.')}" rel="self" type="application/rss\\+xml"/>`));
+    assert.match(xml, /<content:encoded>/, `${feed} should carry the full text`);
+    // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
+    assert.doesNotMatch(xml, /(?:href|src)=(?:"|&quot;)\/(?!\/)/, `${feed} should only use absolute links`);
+  }
+});
+
+test('a missing English address keeps its URL and never shows the Chinese page first', () => {
+  const notFound = read('404.html');
+  const head = notFound.slice(0, notFound.indexOf('</head>'));
+  assert.match(head, /location\.replace\('\/en\/not-found\/\?from='/, 'The redirect runs from the head, before the body is painted');
+  assert.doesNotMatch(notFound.slice(notFound.indexOf('</head>')), /location\.replace/);
+  assert.match(read('en/not-found/index.html'), /history\.replaceState\(null,'',from\)/);
+});
+

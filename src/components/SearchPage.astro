@@ -13,15 +13,12 @@ const t = copy(locale);
       <div class="search-field"><span class="search-prompt"><Icon name="search" size={18} /></span><input id="search-input" name="q" type="search" placeholder={t.searchPlaceholder} /><button type="submit">{t.search} <span aria-hidden="true">↵</span></button></div>
     </form>
     <p id="search-status" class="search-status" role="status" aria-live="polite">{t.searchStart}</p>
-    <div id="search-results" class="search-results"></div>
+    <div id="search-results" class="search-results" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
     <noscript><p>{t.noScript}</p></noscript>
     <div class="browse-note"><a href={localPath('/archive/',locale)}>{t.archive} →</a><a href={localPath('/tags/',locale)}>{t.tags} →</a></div>
   </div>
 </Base>
 <script>
-  import { copy, getLocale, searchMessage } from '../i18n';
-  const locale = getLocale(location.pathname);
-  const t = copy(locale);
   interface SearchData { url: string; meta: { title?: string }; excerpt: string }
   interface SearchResult { data: () => Promise<SearchData> }
   interface Pagefind { search: (query: string) => Promise<{ results: SearchResult[] }> }
@@ -29,6 +26,10 @@ const t = copy(locale);
   const form = document.querySelector<HTMLFormElement>('#search-form')!;
   const status = document.querySelector<HTMLElement>('#search-status')!;
   const results = document.querySelector<HTMLElement>('#search-results')!;
+  // Strings come from data attributes rendered in the page's own language, so no dictionary is downloaded.
+  const t = results.dataset;
+  const message = (count: number, query: string) => !count ? t.none!.replace('{query}', () => query)
+    : (count === 1 ? t.one! : count > 30 ? t.capped! : t.many!).replace('{count}', String(count));
   let pagefind: Promise<Pagefind> | undefined;
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout>;
@@ -44,21 +45,21 @@ const t = copy(locale);
     const url = new URL(window.location.href);
     if (query) url.searchParams.set('q', query); else url.searchParams.delete('q');
     history.replaceState(null, '', url);
-    if (!query) { status.textContent = t.searchStart; return; }
-    status.textContent = t.searching;
+    if (!query) { status.textContent = t.start!; return; }
+    status.textContent = t.searching!;
     try {
       const engine = await loadSearch();
       const response = await engine.search(query);
       if (request !== sequence) return;
       const matches = await Promise.all(response.results.slice(0, 30).map((result) => result.data()));
       if (request !== sequence) return;
-      status.textContent = searchMessage(response.results.length, query, locale);
+      status.textContent = message(response.results.length, query);
       for (const match of matches) {
         const item = document.createElement('article');
         const heading = document.createElement('h2');
         const link = document.createElement('a');
         link.href = match.url;
-        link.textContent = match.meta.title ?? t.readPost;
+        link.textContent = match.meta.title ?? t.readPost!;
         heading.append(link);
         const excerpt = document.createElement('p');
         // Keep only text and search highlights, never arbitrary HTML from content.
@@ -76,9 +77,9 @@ const t = copy(locale);
       }
     } catch {
       if (request !== sequence) return;
-      status.textContent = import.meta.env.DEV ? t.searchDev : t.searchFailure;
+      status.textContent = (import.meta.env.DEV ? t.dev : t.failure)!;
       const retry = document.createElement('button');
-      retry.type = 'button'; retry.className = 'text-link'; retry.textContent = t.retry; retry.addEventListener('click', search); results.append(retry);
+      retry.type = 'button'; retry.className = 'text-link'; retry.textContent = t.retry!; retry.addEventListener('click', search); results.append(retry);
     }
   };
   form.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(timer); void search(); });

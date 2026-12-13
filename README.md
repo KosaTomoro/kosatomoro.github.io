@@ -5,7 +5,8 @@ Kosa Tomoro 的中英文个人博客，记录技术实践、阅读与生活。�
 - 正式地址：<https://kosatomoro.space/>
 - 源码仓库：<https://github.com/KosaTomoro/kosatomoro.github.io>
 - 根路径 `/` 直接显示英文首页（与 `/en/` 是同一页，规范地址仍是 `/en/`），不经过跳转页；中文首页位于 `/zh/`，其余中文页面保持无前缀路径
-- 默认使用浅色模式，可在顶部切换主题与语言
+- 默认使用浅色模式，可在顶部切换主题与语言；页脚可以关掉单键快捷键
+- 订阅源输出全文：中文 `/rss.xml`，英文 `/en/rss.xml`
 
 ## 本地启动
 
@@ -47,7 +48,8 @@ draft: false
 ```
 
 - `date` 必须用引号包住，格式为 `YYYY-MM-DD`，按上海时区展示。
-- `category` 只能是 `技术` 或 `生活`；标签可以自由填写。
+- `category` 只能是 `技术`、`生活` 或 `书评`（列表在 `src/lib/categories.ts`）。标签可以自由填写，但不能包含 `/ \ # ? %`。
+- 有英文译文的文章，其中文标签要在 `src/i18n.ts` 的 `tagTranslations` 里写好英文名和英文网址片段，否则构建会报错；英文标签页的地址是 `/en/tags/<英文片段>/`。用拉丁字母写的标签（如 `AI`）不需要登记。
 - `updated: "2026-09-10"` 可选，用于注明实质更新日期。
 - `draft: true` 不生成页面，也不会进入搜索、订阅、归档、标签或站点地图。
 - `draft` 不是保密功能：提交到公开仓库的草稿仍可被看到，未公开内容请留在仓库外。
@@ -83,7 +85,7 @@ Pagefind 会依据页面的 `lang` 分别生成中文与英文索引，因此英
 ![图片的简短说明](/images/posts/my-first-post/diagram.webp)
 ```
 
-优先使用适度压缩的 WebP、PNG 或 JPEG。宽图、表格和代码块只在自身容器内横向滚动，不应让整页产生横向滚动。
+优先使用适度压缩的 WebP、PNG 或 JPEG。构建时会自动给这些图片补上宽高和懒加载；引用的文件不存在或超过 500 KB 时构建会失败。宽图、表格和代码块只在自身容器内横向滚动，不应让整页产生横向滚动。
 
 ## 维护 List100
 
@@ -107,10 +109,10 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
 ## 个性化配置与设计
 
 - `src/config.ts`：姓名、简介、头像、出生年月、工作经历和 GitHub 链接。
-- `src/i18n.ts`：中英文界面文案、分类和标签译名。
+- `src/i18n.ts`：中英文界面文案和标签译名；分类列表在 `src/lib/categories.ts`。
 - `src/styles/global.css`：站点主题、布局和响应式样式。
 - `src/styles/article.css`：文章正文与目录样式。
-- `public/images/avatar.jpg`：个人头像。
+- `public/images/avatar.jpg`：个人头像。同目录的 `avatar.avif` 和 `avatar.webp` 是首页使用的压缩版本，换头像时要一起重新生成。
 
 首页采用两栏个人介绍，文章页在宽屏使用左侧固定目录、右侧正文，在移动端将目录折叠到正文上方。文章列表不分页，一次展示全部已发布内容。
 
@@ -164,8 +166,8 @@ git push origin main
 ## 检查命令
 
 - `npm run check`：Astro 与 TypeScript 检查。
-- `npm run build`：生成 `dist` 和 Pagefind 多语言索引。
-- `npm test`：检查内部链接、双语路由、hreflang、迁移内容、RSS、站点地图、List100 和搜索文件。
+- `npm run build`：生成 `dist`，给文章图片补上宽高和懒加载，生成 Pagefind 多语言索引，并删掉用不到的搜索界面文件。
+- `npm test`：检查内部链接、双语路由、hreflang、迁移内容、RSS、站点地图、结构化数据、List100、搜索文件和页面体积预算。
 - `npm run test:content`：在临时副本验证排序、相邻文章、翻译回退、搜索语言隔离，以及原文/译文草稿与孤立译文的排除。
 - `npm run verify`：执行全部发布前检查。
 

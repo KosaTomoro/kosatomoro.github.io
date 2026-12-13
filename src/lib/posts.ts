@@ -1,12 +1,8 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { site } from '../config';
-import { localPath, type Locale } from '../i18n';
+import { localPath, tagSlug, type Locale } from '../i18n';
 
-export const categories = [
-  { name: '技术', slug: 'tech' },
-  { name: '生活', slug: 'life' },
-  { name: '书评', slug: 'book-notes' },
-] as const;
+export { categories } from './categories';
 
 export type Post = CollectionEntry<'blog'> & {
   locale: Locale;
@@ -30,7 +26,7 @@ export async function getPosts(locale: Locale = 'zh'): Promise<Post[]> {
   }).sort((a, b) => b.data.date.localeCompare(a.data.date) || a.id.localeCompare(b.id));
 }
 export const postUrl = (post: Post, locale: Locale = post.locale) => localPath(`/blog/${post.id.split('/').map(encodeURIComponent).join('/')}/`, locale);
-export const tagUrl = (tag: string, locale: Locale = 'zh') => localPath(`/tags/${encodeURIComponent(tag)}/`, locale);
+export const tagUrl = (tag: string, locale: Locale = 'zh') => localPath(`/tags/${encodeURIComponent(tagSlug(tag, locale))}/`, locale);
 export const dateLabel = (date: string) => new Intl.DateTimeFormat('zh-CN', {
   timeZone: site.timezone, year: 'numeric', month: '2-digit', day: '2-digit',
 }).format(new Date(`${date}T00:00:00+08:00`)).replaceAll('/', '.');
