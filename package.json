@@ -17,15 +17,15 @@
     "new": "node scripts/new-post.mjs"
   },
   "dependencies": {
-    "@astrojs/rss": "4.0.19",
-    "@astrojs/sitemap": "3.7.4",
-    "@supabase/supabase-js": "2.119.0",
-    "astro": "7.4.5",
+    "@astrojs/rss": "4.0.20",
+    "@astrojs/sitemap": "3.7.7",
+    "@supabase/supabase-js": "2.120.0",
+    "astro": "7.5.0",
     "pagefind": "1.6.0"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.5",
     "typescript": "6.0.3"
   }
 }
