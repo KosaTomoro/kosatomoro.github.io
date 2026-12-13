@@ -37,10 +37,10 @@ All tokens live in `:root` in `src/styles/global.css`. Use them instead of raw v
 
 ## Build pipeline
 
-- `npm run build` is `astro build`, then `scripts/size-images.mjs` (root-relative post images get width, height and lazy loading; a missing image or one over 500 KB fails the build), then Pagefind, then `scripts/prune-pagefind.mjs` (removes Pagefind's unused UI bundles).
+- `npm run build` is `astro build`, then `scripts/size-images.mjs` (root-relative post images get width, height and lazy loading, read by `scripts/image-size.mjs` from PNG, JPEG, GIF, WebP, AVIF and SVG headers; a missing image, one over 500 KB or an unreadable format fails the build), then Pagefind, then `scripts/prune-pagefind.mjs` (removes Pagefind's unused UI bundles).
 - Markdown uses Astro 7's default Sätteri processor, which ignores `markdown.rehypePlugins`. Change the built HTML in a post-build script, as above, rather than adding the unified pipeline for one tweak.
 - The sitemap reads each built page: anything with a robots `noindex` (search, the editor, 404 pages, empty categories) is left out, and articles carry `lastmod` from their dates.
-- Categories live in `src/lib/categories.ts` (schema enum, tabs, URLs, English labels). English tag names and slugs live in `tagTranslations` in `src/i18n.ts`; a Chinese tag on a translated post without an entry stops the build.
+- Categories live in `src/lib/categories.ts` (schema enum, tabs, URLs, English labels). English tag names and slugs live in `tagTranslations` in `src/i18n.ts`. A Chinese tag on a translated post without an entry stops the build, and so does a Latin tag whose slug would drop characters (`C++`, `Node.js`) or two tags that end up on the same English address.
 
 ## Markup the tests depend on
 

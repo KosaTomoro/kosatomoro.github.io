@@ -14,7 +14,7 @@ const t = ideasCopy(locale);
       <h1>{t.title}</h1>
       <p>{t.description}</p>
     </header>
-    <div class="ideas-timeline">
+    <div class="ideas-timeline" data-loading={ideasConfig ? '' : undefined}>
       <p class="ideas-status" data-status role="status">{ideasConfig ? t.loading : t.unavailable}</p>
       <ul class="ideas-list" data-feed></ul>
       <button class="ideas-button ideas-more" type="button" data-more hidden>{t.more}</button>
@@ -34,6 +34,7 @@ const t = ideasCopy(locale);
   const feed = root.querySelector<HTMLUListElement>('[data-feed]')!;
   const status = root.querySelector<HTMLElement>('[data-status]')!;
   const more = root.querySelector<HTMLButtonElement>('[data-more]')!;
+  const timeline = root.querySelector<HTMLElement>('.ideas-timeline')!;
   const pageSize = 30;
   let last: Idea | undefined;
 
@@ -56,6 +57,8 @@ const t = ideasCopy(locale);
       more.hidden = false;
     } finally {
       more.disabled = false;
+      // The reserved room was only for the first page.
+      timeline.removeAttribute('data-loading');
     }
   }
 

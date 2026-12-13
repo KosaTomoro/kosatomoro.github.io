@@ -267,7 +267,11 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     if (!/\/(blog\/[^/]+|search|ideas(\/admin)?)\/index\.html$/.test(page) || page.includes('/category/')) {
       assert.doesNotMatch(html, /<script type="module" src=/, `${page} should not load a script file`);
     }
-    for (const [img] of html.matchAll(/<img\b[^>]*>/g)) assert.match(img, /width="\d+"[^>]*height="\d+"|height="\d+"[^>]*width="\d+"/, `${page}: ${img} has no size`);
+    // Quote-aware, so a '>' inside alt text neither ends the tag early nor hides a broken one.
+    for (const [img] of html.matchAll(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)) {
+      const attributes = Object.fromEntries([...img.matchAll(/\s([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value]));
+      assert.ok(/^\d+$/.test(attributes.width ?? '') && /^\d+$/.test(attributes.height ?? ''), `${page}: ${img} has no size`);
+    }
   }
 });
 
@@ -310,7 +314,7 @@ test('structured data, sitemap and feeds describe the content', () => {
     assert.match(xml, new RegExp(`<atom:link href="${self.replaceAll('.', '\\.')}" rel="self" type="application/rss\\+xml"/>`));
     assert.match(xml, /<content:encoded>/, `${feed} should carry the full text`);
     // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
-    assert.doesNotMatch(xml, /(?:href|src)=(?:"|&quot;)\/(?!\/)/, `${feed} should only use absolute links`);
+    assert.doesNotMatch(xml, /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
   }
 });
 
@@ -319,6 +323,7 @@ test('a missing English address keeps its URL and never shows the Chinese page f
   const head = notFound.slice(0, notFound.indexOf('</head>'));
   assert.match(head, /location\.replace\('\/en\/not-found\/\?from='/, 'The redirect runs from the head, before the body is painted');
   assert.doesNotMatch(notFound.slice(notFound.indexOf('</head>')), /location\.replace/);
-  assert.match(read('en/not-found/index.html'), /history\.replaceState\(null,'',from\)/);
+  // The restored address is normalised first, so /en/../blog/… cannot make a real page's address show the 404.
+  assert.match(read('en/not-found/index.html'), /u\.origin===location\.origin&&u\.pathname\.startsWith\('\/en\/'\)[^<]*history\.replaceState\(null,'',u\.pathname\+u\.search\+u\.hash\)/);
 });
 

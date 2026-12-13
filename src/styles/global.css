@@ -190,8 +190,10 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 .home-section .post-tags a { padding: 2px 0; border: 0; }
 
 /* ---------- Post list ---------- */
-/* On the narrowest phones the count moves under the tabs rather than widening the page. */
-.list-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s-4); box-shadow: inset 0 -1px 0 var(--line); }
+/* On the narrowest phones the count wraps onto its own line above the tabs (wrap-reverse) rather than
+   widening the page, so the active tab's underline still sits on the toolbar rule. */
+.list-toolbar { display: flex; flex-wrap: wrap-reverse; align-items: baseline; justify-content: space-between; gap: 0 var(--s-4); box-shadow: inset 0 -1px 0 var(--line); }
+.list-toolbar .item-count { margin-left: auto; }
 .category-tabs { display: flex; gap: var(--s-5); font-size: var(--fs-md); }
 .category-tabs a { padding: var(--s-3) 0; color: var(--muted); }
 .category-tabs a:hover { color: var(--text); }
@@ -373,6 +375,7 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
     --line: #ccc; --line-strong: #888;
     --text: #000; --prose: #111; --secondary: #333; --muted: #555; --accent: #7a2a15;
     --grain: none;
+    --astro-code-token-keyword: #a3391d; --astro-code-token-function: #7d5200; --astro-code-token-string: #4f6417; --astro-code-token-constant: #136a57; --astro-code-token-parameter: #5a4a2f; --astro-code-token-link: #1f5f7a;
   }
   body { background: #fff; font-size: 11pt; }
   .skip-link, .primary-nav, .header-tools, .footer-links, .site-footer { display: none !important; }

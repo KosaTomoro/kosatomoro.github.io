@@ -19,11 +19,11 @@ This repository is Kosa Tomoro's bilingual public blog at `https://kosatomoro.sp
 - Create Chinese posts with `npm run new -- lowercase-slug`. Store them as top-level `src/content/blog/<slug>.md` files.
 - Create translations with `npm run new -- lowercase-slug --en`. Store them as `src/content/en/<slug>.md`; the matching Chinese source must exist.
 - The filename is the stable post ID and permanent URL. Do not rename a published source or translation without a redirect strategy.
-- Chinese frontmatter requires `title`, `description`, quoted `date` in `YYYY-MM-DD`, `category` (`技术`, `生活` or `书评`, as listed in `src/lib/categories.ts`), `tags`, and `draft`; `updated` is optional. Tags cannot contain `/ \ # ? %`. A Chinese tag on a translated post needs an English name and URL slug in `tagTranslations` in `src/i18n.ts`, or the build fails; English tag pages live at `/en/tags/<slug>/`.
+- Chinese frontmatter requires `title`, `description`, quoted `date` in `YYYY-MM-DD`, `category` (`技术`, `生活` or `书评`, as listed in `src/lib/categories.ts`), `tags`, and `draft`; `updated` is optional. Tags cannot contain `/ \ # ? %`. A Chinese tag on a translated post, or a Latin tag with characters other than letters, digits and spaces (`C++`), needs an English name and URL slug in `tagTranslations` in `src/i18n.ts`, or the build fails; English tag pages live at `/en/tags/<slug>/`.
 - English frontmatter contains translated `title`, `description`, and `draft`. Date, category, tags, and updated date are inherited from the matching Chinese source.
 - Keep dates as calendar strings rendered in `Asia/Shanghai`; do not convert them to JavaScript timestamps.
 - A draft source, draft translation, or orphan translation must stay out of routes, lists, search, RSS, and sitemap. Articles lacking a translation must not expose a misleading language-switch link.
-- Put post images in `public/images/posts/<slug>/`, prefer compressed WebP/JPEG/PNG, and use helpful locale-appropriate alt text with root-relative URLs. The build adds width, height and lazy loading, and fails on a missing image or one larger than 500 KB.
+- Put post images in `public/images/posts/<slug>/`, prefer compressed WebP/JPEG/PNG, and use helpful locale-appropriate alt text with root-relative URLs. The build adds width, height and lazy loading to PNG, JPEG, GIF, WebP, AVIF and SVG (with width and height or a viewBox), and fails on a missing image, one larger than 500 KB, or a format whose size it cannot read.
 - Do not restore Jekyll/Liquid syntax from retired content.
 
 ## List100

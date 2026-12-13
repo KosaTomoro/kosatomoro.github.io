@@ -2,9 +2,9 @@
 .ideas-page h2, .ideas-compose label { font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 .ideas-heading, .ideas-actions, .ideas-auth { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
 .ideas-heading { justify-content: space-between; }
-/* The timeline arrives after first paint. Holding a screen of room keeps the
-   footer below the fold, so it does not jump when the ideas appear. */
-.ideas-page[data-url] .ideas-timeline { min-height: 100vh; }
+/* The timeline arrives after first paint. Holding a screen of room until the first page has loaded keeps
+   the footer below the fold, so it does not jump when the ideas appear; afterwards the list sets the height. */
+.ideas-timeline[data-loading] { min-height: 100vh; }
 .ideas-auth { margin: var(--s-3) 0 var(--s-5); }
 .ideas-meta, .ideas-status { font-size: var(--fs-sm); color: var(--muted); }
 .ideas-status:not(:empty) { margin-block: var(--s-3); }
@@ -32,7 +32,7 @@
 .ideas-list p { max-width: 40em; font-size: 17px; line-height: 1.85; white-space: pre-wrap; color: var(--prose); }
 .ideas-list .ideas-en { margin-top: var(--s-2); padding-left: var(--s-3); border-left: 1px solid var(--line); font-size: var(--fs-sm); line-height: 1.75; color: var(--muted); }
 .ideas-list .ideas-en.is-empty { font-style: italic; }
-.ideas-list li[aria-current]::before { background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 30%, transparent); }
+.ideas-list li[aria-current]::before { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
 .ideas-current { display: inline-block; margin-right: var(--s-4); font: var(--meta); letter-spacing: .06em; color: var(--accent); }
 .ideas-original { display: inline-block; margin-top: var(--s-2); font: var(--meta); letter-spacing: .06em; color: var(--muted); }
 .ideas-more { margin-top: var(--s-4); }

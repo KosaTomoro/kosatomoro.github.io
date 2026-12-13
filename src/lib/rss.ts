@@ -3,8 +3,11 @@ import { site } from '../config';
 import { getPosts, postUrl, rssDate } from './posts';
 import { copy, htmlLanguage, localPath, tagName, type Locale } from '../i18n';
 
-// Root-relative links and images only work on the site itself; feed readers need full addresses.
-const absolute = (html: string) => html.replace(/(\s(?:href|src))="\/(?!\/)/g, `$1="${site.url}/`);
+// Root-relative links and images only work on the site itself, and an in-page link (#footnote) only within
+// the post; feed readers need full addresses for both.
+const absolute = (html: string, page: string) => html
+  .replace(/(\s(?:href|src))=(["'])\/(?!\/)/g, `$1=$2${site.url}/`)
+  .replace(/(\shref)=(["'])#/g, `$1=$2${page}#`);
 
 export async function makeFeed(locale: Locale) {
   const posts = await getPosts(locale);
@@ -22,7 +25,7 @@ export async function makeFeed(locale: Locale) {
         pubDate: rssDate(post.data.date), link: postUrl(post),
         categories: post.data.tags.map((tag) => tagName(tag, locale)),
         // The feed carries the whole post, so subscribers can read it where they are.
-        content: html ? absolute(html) : undefined,
+        content: html ? absolute(html, new URL(postUrl(post), site.url).href) : undefined,
       };
     }),
     customData: `<language>${htmlLanguage(locale)}</language><atom:link href="${self}" rel="self" type="application/rss+xml"/>`,

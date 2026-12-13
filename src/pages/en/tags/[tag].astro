@@ -5,7 +5,16 @@ import { tagSlug } from '../../../i18n';
 // English tag pages live at their English slug (/en/tags/career/); the page itself works with the tag.
 export async function getStaticPaths() {
   const posts = await getPosts('en');
-  return [...new Set(posts.flatMap(({ data }) => data.tags))].map(tag => ({ params: { tag: tagSlug(tag, 'en') }, props: { tag } }));
+  const tags = [...new Set(posts.flatMap(({ data }) => data.tags))];
+  // Two tags on one address would silently drop a page, so the build stops instead.
+  const owners = new Map<string, string>();
+  for (const tag of tags) {
+    const slug = tagSlug(tag, 'en');
+    const other = owners.get(slug);
+    if (other) throw new Error(`The tags "${other}" and "${tag}" share the English address /en/tags/${slug}/. Give one of them its own slug in tagTranslations in src/i18n.ts.`);
+    owners.set(slug, tag);
+  }
+  return tags.map(tag => ({ params: { tag: tagSlug(tag, 'en') }, props: { tag } }));
 }
 ---
 <Page {...Astro.props} />

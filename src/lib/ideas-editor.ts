@@ -213,8 +213,15 @@ export function initializeIdeasEditor(root: HTMLElement) {
         feedback.textContent = '';
       }
       status.textContent = draft ? t.draftDeleted : t.deleted;
-    } catch {
-      if (!signedOut) status.textContent = t.deleteError;
+    } catch (error) {
+      if (signedOut) return;
+      if (draft && (error as { code?: string } | null)?.code === '40001') {
+        // Published from another device in the meantime: it is no longer a draft to delete.
+        drafts = drafts.filter(item => item.id !== idea.id);
+        status.textContent = t.publishedElsewhere;
+      } else {
+        status.textContent = t.deleteError;
+      }
     } finally {
       deleting.delete(idea.id);
       if (!signedOut) {
@@ -271,6 +278,8 @@ export function initializeIdeasEditor(root: HTMLElement) {
   });
 
   logout.addEventListener('click', async () => {
+    // Signing out empties the fields, so unsaved text needs a yes first, as everywhere else.
+    if (unsaved() && !(await confirm(t.confirmDiscard, t.discard, t.keepText))) return;
     logout.disabled = true;
     try {
       const { error } = await client.auth.signOut({ scope: 'local' });

@@ -9,7 +9,7 @@ const t = copy(locale);
 // the English page then puts the mistyped address back in the address bar so it can be corrected.
 const headScript = locale === 'zh'
   ? `{const p=location.pathname;if(p.startsWith('/en/')&&!p.startsWith('/en/not-found/'))location.replace('/en/not-found/?from='+encodeURIComponent(p+location.search+location.hash));}`
-  : `{const from=new URLSearchParams(location.search).get('from');if(from&&from.startsWith('/en/'))history.replaceState(null,'',from);}`;
+  : `{const f=new URLSearchParams(location.search).get('from');if(f){const u=new URL(f,location.origin);if(u.origin===location.origin&&u.pathname.startsWith('/en/')&&!u.pathname.startsWith('/en/not-found/'))history.replaceState(null,'',u.pathname+u.search+u.hash);}}`;
 ---
 <Base title={t.notFound} noindex alternate={locale === 'zh' ? '/en/not-found/' : '/404.html'}>
   <Fragment slot="head" set:html={`<script>${headScript}</script>`} />

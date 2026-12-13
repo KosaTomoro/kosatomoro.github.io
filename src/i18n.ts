@@ -23,8 +23,10 @@ function englishTag(tag: string) {
   const known = tagTranslations[tag];
   if (known) return known;
   const slug = tag.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
-  if (/\p{Script=Han}/u.test(tag) || !/^[a-z0-9-]+$/.test(slug)) {
-    throw new Error(`The tag "${tag}" has no English name. Add it to tagTranslations in src/i18n.ts.`);
+  // Only letters, digits and spaces may be derived automatically: 'C++' or 'Node.js' would lose characters
+  // and could share an address with another tag, so they need an explicit entry too.
+  if (/\p{Script=Han}/u.test(tag) || !/^[a-z0-9-]+$/.test(slug) || slug !== tag.trim().toLowerCase().replace(/\s+/g, '-')) {
+    throw new Error(`The tag "${tag}" needs an English name and URL slug. Add it to tagTranslations in src/i18n.ts.`);
   }
   return { name: tag, slug };
 }
@@ -176,6 +178,7 @@ const ideasZh = {
   current: '正在编辑',
   confirmDeleteDraft: '删除这条草稿？删除后无法恢复。',
   draftDeleted: '草稿已删除。',
+  publishedElsewhere: '这条草稿已在别处发布，刷新后可在「最近发布」里看到。',
   confirmDiscard: '当前文字还没有保存，要放弃吗？',
   discard: '放弃',
   keepText: '保留文字',
@@ -234,6 +237,7 @@ const ideasEn: Record<keyof typeof ideasZh, string> = {
   current: 'Editing',
   confirmDeleteDraft: 'Delete this draft? It cannot be recovered.',
   draftDeleted: 'Draft deleted.',
+  publishedElsewhere: 'This draft was published elsewhere. Refresh to see it under Recently published.',
   confirmDiscard: 'Your text has not been saved. Discard it?',
   discard: 'Discard',
   keepText: 'Keep my text',

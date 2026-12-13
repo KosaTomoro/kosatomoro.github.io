@@ -4,11 +4,12 @@
 .article-page main { padding-top: var(--s-7); padding-bottom: 0; }
 .article-content { width: min(var(--shell), 100% - 2 * var(--gutter)); margin-inline: auto; }
 .article-content:not(.has-toc) { width: min(720px, 100% - 2 * var(--gutter)); }
-.article-content.has-toc { display: grid; grid-template-columns: var(--article-rail) minmax(0, 1fr); grid-template-areas: 'rail header' 'rail reading'; grid-template-rows: auto 1fr; column-gap: var(--article-gap); }
+.article-content.has-toc { display: grid; grid-template-columns: var(--article-rail) minmax(0, 720px); grid-template-areas: 'rail header' 'rail reading'; grid-template-rows: auto 1fr; column-gap: var(--article-gap); }
 .article-header { grid-area: header; min-width: 0; }
 .article-sidebar { grid-area: rail; }
-/* The same 720px measure as an article without headings. */
-.article-reading { grid-area: reading; min-width: 0; max-width: 720px; padding-bottom: var(--s-9); }
+/* The right column is capped at 720px, the same measure as an article without headings, so the title,
+   its rule and the text all end at the same edge. */
+.article-reading { grid-area: reading; min-width: 0; padding-bottom: var(--s-9); }
 
 /* Header */
 .article-header { margin-bottom: var(--s-7); padding-bottom: var(--s-6); border-bottom: 1px solid var(--line); }
