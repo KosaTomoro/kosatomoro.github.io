@@ -190,7 +190,8 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 .home-section .post-tags a { padding: 2px 0; border: 0; }
 
 /* ---------- Post list ---------- */
-.list-toolbar { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); box-shadow: inset 0 -1px 0 var(--line); }
+/* On the narrowest phones the count moves under the tabs rather than widening the page. */
+.list-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 var(--s-4); box-shadow: inset 0 -1px 0 var(--line); }
 .category-tabs { display: flex; gap: var(--s-5); font-size: var(--fs-md); }
 .category-tabs a { padding: var(--s-3) 0; color: var(--muted); }
 .category-tabs a:hover { color: var(--text); }
@@ -346,6 +347,7 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
   .home-journal { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); margin-top: var(--s-7); padding-top: var(--s-5); }
   .home-progress { padding: var(--s-5); }
   .home-progress .list-progress { gap: 4px; }
+  .category-tabs { gap: var(--s-4); }
   .post-row, .archive-year { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-5) 0; }
   .post-date { align-items: baseline; padding-top: 0; }
   .post-date time { width: auto; }
