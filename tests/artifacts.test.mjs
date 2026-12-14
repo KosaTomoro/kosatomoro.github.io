@@ -133,7 +133,7 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
   const profile = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
   assert.doesNotMatch(profile, /github\.com/i);
-  const jobs = [...profile.matchAll(/<span class="experience-job"><strong>([^<]+)<\/strong> <span>\(([^<]+)\)<\/span><\/span><span class="experience-role">\(([^<]+)\)<\/span>/g)].map((match) => match.slice(1).join(' | '));
+  const jobs = [...profile.matchAll(/<strong class="experience-job">([^<]+) \(([^<]+)\)<\/strong><span class="experience-role">\(([^<]+)\)<\/span>/g)].map((match) => match.slice(1).join(' | '));
   assert.deepEqual(jobs, ['ByteDance | Full-time | AI4SE', 'ByteDance | Intern | AI4SE', 'HikVision | Intern | Software Engineer (Backend)']);
   assert.match(html, /<p class="intro-line">内寻思考，放肆表达。<\/p>/);
   assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
