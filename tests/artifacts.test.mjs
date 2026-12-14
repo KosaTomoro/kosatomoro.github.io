@@ -127,6 +127,8 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.match(html, /2024\.5 — 2025\.9/);
   assert.match(html, /2024\.10 — 2025\.4/);
   assert.match(html, /2025\.6 — 2026\.12/);
+  const periods = [...html.matchAll(/class="experience-period">([^<]+)</g)].map((match) => match[1]);
+  assert.deepEqual(periods, ['2025.6 — 2026.12', '2024.10 — 2025.4', '2024.5 — 2025.9'], 'work experience runs newest first');
   assert.equal((html.match(/\(AI4SE\)/g) ?? []).length, 2);
   assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
   const profile = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
