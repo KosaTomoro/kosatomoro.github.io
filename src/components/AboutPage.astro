@@ -33,7 +33,7 @@ const [firstName, ...lastName] = site.name.split(' ');
           <p class="birth"><span>{t.born}</span><time datetime={site.birthDate}>{site.birth}</time></p>
           <section class="experience" aria-labelledby="experience-title">
             <h2 id="experience-title">{t.experience}</h2>
-            <ol>{site.experience.map(({ period, company, role }) => <li><span class="experience-period">{period}</span><span class="experience-job"><strong>{company}</strong> <span>({role})</span></span></li>)}</ol>
+            <ol>{site.experience.map((job) => <li><span class="experience-period">{job.period}</span><span class="experience-job"><strong>{job.company}</strong> <span>{'title' in job ? `${job.title} ` : ''}({job.role})</span></span></li>)}</ol>
           </section>
         </div>
       </aside>
