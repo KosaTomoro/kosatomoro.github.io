@@ -145,8 +145,9 @@
   --lg-thin: rgba(255, 246, 230, .045);
   --lg-tint: rgba(223, 187, 120, .2);
   --lg-accent-text: var(--accent);
-  /* White stays on the 1px rims in the dark: the light is kept faint. */
-  --lg-glow-k: .4;
+  /* In the dark, white stays on the 1px rims: the pointer light peaks at .04 (spec §2), which also keeps
+     gold and secondary text at 4.5:1 or better while lit. */
+  --lg-glow-k: .11;
 }
 
 /* The opt-in mechanism (see OPT-IN above). */

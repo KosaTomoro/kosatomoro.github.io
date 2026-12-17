@@ -62,14 +62,14 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
       fading++;
       const fade = document.startViewTransition(apply);
       fade.ready.catch(() => {});
-      fade.finished.catch(() => {}).then(() => { if (!--fading) root.classList.remove('lg-theming'); });
+      fade.finished.then(() => { if (!--fading) root.classList.remove('lg-theming'); });
     } else apply();
     try { localStorage.setItem('theme', next); } catch {}
   });
   // Where the link row scrolls (narrow screens), start with the current page in view.
-  const nav = document.querySelector<HTMLElement>('.primary-nav');
-  const here = nav?.querySelector<HTMLElement>('[aria-current]');
-  if (nav && here && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = here.offsetLeft - (nav.clientWidth - here.offsetWidth) / 2;
+  const here = document.querySelector<HTMLElement>('.primary-nav [aria-current]');
+  const row = here?.parentElement;
+  if (here && row) row.scrollLeft = here.offsetLeft - (row.clientWidth - here.offsetWidth) / 2;
   // Single-key navigation: each header link carries data-key; "/" focuses search. The footer switch turns
   // the keys off (stored locally), and Shift is ignored so a stray capital letter never navigates.
   const shortcutToggle = document.querySelector<HTMLButtonElement>('.shortcut-toggle');
