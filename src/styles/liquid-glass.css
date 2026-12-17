@@ -88,9 +88,11 @@
    centre for a key, and sets data-lg-down while it is held. The rules below
    turn that into a soft light at the pointer (fainter on hover, which only
    pointer devices get) and the swell: scale 1.04, springing back on release.
-   The base owns the `scale` property of opted-in controls, so scale your own
-   hover with `transform`. Reduced motion keeps the light and drops the swell.
-   Never use the old sink (scale .94/.95).
+   Hover never scales or moves anything: hover is the brighter fill
+   (--lg-fill-hover) plus the pointer light, and press is the 1.04 swell. So
+   no scale, transform or translate in any :hover rule. The base owns the
+   `scale` property of opted-in controls. Reduced motion keeps the light and
+   drops the swell. Never use the old sink (scale .94/.95).
 
    VIEW TRANSITIONS: names are unique per page and prefixed by owner: header
    nav lg-nav-*, language switch lg-lang-*, blog categories lg-cat-*. In a
