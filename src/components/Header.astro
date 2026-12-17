@@ -3,6 +3,8 @@ import Icon from './Icon.astro';
 import { site } from '../config';
 import { copy, htmlLanguage, ideasCopy, localPath, otherLocaleOf, withoutLocale, type Locale } from '../i18n';
 import { ideasConfig } from '../lib/ideas-config';
+// The glass control layer: tokens and the press/hover opt-in, shared by every page through this header.
+import '../styles/liquid-glass.css';
 interface Props { locale: Locale; alternate: string | null }
 const { locale, alternate } = Astro.props;
 const t = copy(locale);
@@ -90,6 +92,25 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     document.documentElement.dataset.theme = saved;
     updateLabel();
   });
+  // Glass controls opt in from CSS with `--lg-press: 1` (contract in src/styles/liquid-glass.css). A control
+  // is marked data-lg on first contact, --lg-x/--lg-y follow the pointer (the centre for a key), and
+  // data-lg-down marks it while a pointer, Space (buttons) or Enter holds it. Touch gets no hover.
+  const glow = (event: Event) => {
+    const { type, target, key, repeat, clientX, clientY, pointerType } = event as PointerEvent & KeyboardEvent;
+    const control = (target as Element).closest?.<HTMLElement>('a[href],button,summary');
+    const keyed = type === 'keydown';
+    if (!control || +getComputedStyle(control).getPropertyValue('--lg-press') !== 1
+      || (keyed ? repeat || (key !== 'Enter' && (key !== ' ' || control.localName === 'a')) : type === 'pointerover' && pointerType === 'touch')) return;
+    const box = control.getBoundingClientRect();
+    control.dataset.lg = '';
+    control.style.setProperty('--lg-x', `${keyed ? box.width / 2 : clientX - box.left}px`);
+    control.style.setProperty('--lg-y', `${keyed ? box.height / 2 : clientY - box.top}px`);
+    if (keyed || type === 'pointerdown') control.dataset.lgDown = '';
+  };
+  for (const type of ['pointerover', 'pointermove', 'pointerdown', 'keydown']) addEventListener(type, glow);
+  for (const type of ['pointerup', 'pointercancel', 'keyup', 'pagehide']) {
+    addEventListener(type, () => document.querySelectorAll<HTMLElement>('[data-lg-down]').forEach((control) => delete control.dataset.lgDown));
+  }
   const language = document.querySelector<HTMLAnchorElement>('a.language-switch');
   // On the search page the switch carries the query, including one typed after the page loaded.
   const keepQuery = () => { if (language && location.pathname.endsWith('/search/')) language.search = location.search; };
