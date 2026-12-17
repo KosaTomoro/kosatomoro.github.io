@@ -21,7 +21,7 @@ const navigation = [
 const isActive = (href: string) => href === '/' ? current === '/' : current.startsWith(href);
 ---
 <header class="site-header shell">
-  <a class="site-brand" href={localPath('/', locale)}><Icon name="sunrise" size={22} /><span>{site.name}</span></a>
+  <a class="site-brand" href={localPath('/', locale)}><Icon name="sunrise" variant="app" size={28} /><span>{site.name}</span></a>
   <nav class="primary-nav" aria-label={t.nav}>
     {navigation.map(({ href, label, key }) => <a href={localPath(href, locale)} aria-current={isActive(href) ? 'page' : undefined} data-key={key} aria-keyshortcuts={key}><span>{label}</span></a>)}
     <a href={site.github} target="_blank" rel="noopener noreferrer" data-key="g" aria-keyshortcuts="g"><span>GitHub <span aria-hidden="true">↗</span></span><span class="sr-only">{t.newWindow}</span></a>

@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#e3a72f"/><g transform="translate(32 33) scale(2.3) translate(-12 -13)" fill="none" stroke="#1c150d" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18.5h20M12 10.7V7.5m3.9 4.25 1.6-2.77M8.1 11.75 6.5 8.98m12.25 5.62 2.77-1.6M5.25 14.6l-2.77-1.6"/><path d="M7 18.5a5 5 0 0 1 10 0Z" fill="#1c150d"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<style>.b{fill:url(#l)}.g{fill:#fff}.r{fill:none;stroke:#fff;stroke-width:5;stroke-linecap:round}@media (prefers-color-scheme:dark){.b{fill:url(#d)}.g{fill:url(#g)}.r{stroke:url(#g)}}</style>
+<defs>
+<linearGradient id="l" x2="0" y2="1"><stop offset="0" stop-color="#f8d27c"/><stop offset="1" stop-color="#d68b2d"/></linearGradient>
+<linearGradient id="d" x2="0" y2="1"><stop offset="0" stop-color="#3a352d"/><stop offset="1" stop-color="#221f1a"/></linearGradient>
+<linearGradient id="g" x2="0" y2="1"><stop offset="0" stop-color="#f9dc97"/><stop offset="1" stop-color="#e2a84a"/></linearGradient>
+</defs>
+<path class="b" d="M64 32C64 47.3 64.38 55.33 59.86 59.86C55.33 64.38 47.3 64 32 64C16.7 64 8.67 64.38 4.14 59.86C-.38 55.33 0 47.3 0 32C0 16.7 -.38 8.67 4.14 4.14C8.67 -.38 16.7 0 32 0C47.3 0 55.33 -.38 59.86 4.14C64.38 8.67 64 16.7 64 32Z"/>
+<g class="g"><path d="M18.5 41a13.5 13.5 0 0 1 27 0Z"/><rect x="8" y="44.5" width="48" height="5" rx="2.5"/><path class="r" d="M32 22.5V15.5M45.8 27.2 50.7 22.3M18.2 27.2 13.3 22.3"/></g>
+</svg>

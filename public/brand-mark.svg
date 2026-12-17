@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="64" viewBox="0 0 136 64">
+<!-- Kosa Tomoro brand mark: light icon at x 0-64, dark icon at x 72-136. Shown 28px in the header and 72px on 404. -->
+<defs>
+<path id="s" d="M64 32C64 47.3 64.38 55.33 59.86 59.86C55.33 64.38 47.3 64 32 64C16.7 64 8.67 64.38 4.14 59.86C-.38 55.33 0 47.3 0 32C0 16.7 -.38 8.67 4.14 4.14C8.67 -.38 16.7 0 32 0C47.3 0 55.33 -.38 59.86 4.14C64.38 8.67 64 16.7 64 32Z"/>
+<clipPath id="c"><use href="#s"/></clipPath>
+<linearGradient id="lb" x2="0" y2="1"><stop offset="0" stop-color="#f8d27c"/><stop offset=".55" stop-color="#ebae4c"/><stop offset="1" stop-color="#d68b2d"/></linearGradient>
+<linearGradient id="db" x2="0" y2="1"><stop offset="0" stop-color="#36312a"/><stop offset=".5" stop-color="#2a2621"/><stop offset="1" stop-color="#201d19"/></linearGradient>
+<radialGradient id="lt" cx=".5" cy="0" r=".8"><stop offset="0" stop-color="#fff" stop-opacity="0.42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<radialGradient id="dt" cx=".5" cy="0" r=".8"><stop offset="0" stop-color="#fff" stop-opacity="0.1"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="ls"><stop offset="0" stop-color="#6b3600" stop-opacity="0.16"/><stop offset=".24" stop-color="#6b3600" stop-opacity="0"/><stop offset=".76" stop-color="#6b3600" stop-opacity="0"/><stop offset="1" stop-color="#6b3600" stop-opacity="0.16"/></linearGradient>
+<linearGradient id="ds"><stop offset="0" stop-opacity="0.3"/><stop offset=".24" stop-opacity="0"/><stop offset=".76" stop-opacity="0"/><stop offset="1" stop-opacity="0.3"/></linearGradient>
+<linearGradient id="lr" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.8"/><stop offset=".35" stop-color="#fff" stop-opacity=".12"/><stop offset=".7" stop-color="#7a3f00" stop-opacity=".1"/><stop offset="1" stop-color="#7a3f00" stop-opacity="0.32"/></linearGradient>
+<linearGradient id="dr" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.17"/><stop offset=".4" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity="0.04"/></linearGradient>
+<linearGradient id="lg" gradientUnits="userSpaceOnUse" y1="27.25" x2="0" y2="46.9"><stop offset="0" stop-color="#fff" stop-opacity="0.97"/><stop offset="1" stop-color="#fff8ea" stop-opacity="0.82"/></linearGradient>
+<linearGradient id="dg" gradientUnits="userSpaceOnUse" y1="27.25" x2="0" y2="46.9"><stop offset="0" stop-color="#f9dc97"/><stop offset="1" stop-color="#e2a84a"/></linearGradient>
+<linearGradient id="gh" gradientUnits="userSpaceOnUse" y1="27.25" x2="0" y2="40"><stop offset="0" stop-color="#fff" stop-opacity=".95"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="lf" x="-30%" y="-40%" width="160%" height="200%"><feDropShadow dy="1.3" stdDeviation="1.4" flood-color="#7a3a00" flood-opacity="0.32"/></filter>
+<filter id="df" x="-40%" y="-60%" width="180%" height="240%"><feDropShadow dy="0" stdDeviation="2.6" flood-color="#f2b84f" flood-opacity="0.55"/></filter>
+</defs>
+<g clip-path="url(#c)">
+<rect width="64" height="64" fill="url(#lb)"/><rect width="64" height="64" fill="url(#ls)"/><rect width="64" height="64" fill="url(#lt)"/>
+<g fill="url(#lg)" stroke="url(#lg)" filter="url(#lf)"><path d="M19.25 40a12.75 12.75 0 0 1 25.5 0Z" stroke="none"/><rect x="9" y="43.5" width="46" height="3.4" rx="1.7" stroke="none"/><path d="M32 22.75L32 17.25" stroke-width="3.4" stroke-linecap="round"/><path d="M44.2 27.8L48.09 23.91" stroke-width="3.4" stroke-linecap="round"/><path d="M19.8 27.8L15.91 23.91" stroke-width="3.4" stroke-linecap="round"/></g>
+<path d="M19.65 40a12.35 12.35 0 0 1 24.7 0" fill="none" stroke="url(#gh)" stroke-width=".8"/>
+<use href="#s" fill="none" stroke="url(#lr)" stroke-width="1.6"/>
+</g>
+<g transform="translate(72)" clip-path="url(#c)">
+<rect width="64" height="64" fill="url(#db)"/><rect width="64" height="64" fill="url(#ds)"/><rect width="64" height="64" fill="url(#dt)"/>
+<g fill="url(#dg)" stroke="url(#dg)" filter="url(#df)"><path d="M19.25 40a12.75 12.75 0 0 1 25.5 0Z" stroke="none"/><rect x="9" y="43.5" width="46" height="3.4" rx="1.7" stroke="none"/><path d="M32 22.75L32 17.25" stroke-width="3.4" stroke-linecap="round"/><path d="M44.2 27.8L48.09 23.91" stroke-width="3.4" stroke-linecap="round"/><path d="M19.8 27.8L15.91 23.91" stroke-width="3.4" stroke-linecap="round"/></g>
+<path d="M19.65 40a12.35 12.35 0 0 1 24.7 0" fill="none" stroke="url(#gh)" stroke-width=".7" opacity=".55"/>
+<use href="#s" fill="none" stroke="url(#dr)" stroke-width="1.6"/>
+</g>
+</svg>
