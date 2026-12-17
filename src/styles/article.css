@@ -99,8 +99,10 @@
 }
 @media (min-width: 1001px) {
   /* The header follows the reader only while it fits on one row (it wraps at 1000px). Every in-page
-     target, footnotes included, then lands below it. */
-  .article-page .site-header { position: sticky; top: 0; z-index: 10; background: var(--grain), var(--bg); }
+     target, footnotes included, then lands below it. The text scrolls under a frosted bar, not a solid one. */
+  .article-page .site-header { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: var(--lg-blur); }
+  /* The build keeps one spelling of backdrop-filter per rule, so Safari before 18 gets its prefix here. */
+  @supports not (backdrop-filter: none) { .article-page .site-header { -webkit-backdrop-filter: var(--lg-blur); } }
   .article-shell { --article-offset: var(--header-h); }
   html:has(> body.article-page) { scroll-padding-top: calc(var(--header-h) + var(--s-6)); }
 }
