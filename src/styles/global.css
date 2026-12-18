@@ -398,8 +398,6 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
   :root { --gutter: 20px; }
   main { padding: var(--s-7) 0 var(--s-8); }
   .primary-nav a { padding-inline: 11px; }
-  /* The footer already links to GitHub, so the phone row keeps only the site's own pages. */
-  .primary-nav a[target='_blank'] { display: none; }
   /* Heights match the square header: 96px on two rows, 118px when the tools wrap below the brand. */
   .site-header { column-gap: var(--s-2); padding-top: 14px; }
   .site-brand { gap: var(--s-2); font-size: 19px; }
