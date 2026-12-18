@@ -162,7 +162,7 @@
 }
 .article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
 @supports not (backdrop-filter: none) {
-  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: var(--lg-blur); }
+  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: blur(16px) saturate(150%); }
 }
 
 @media (min-width: 621px) {
