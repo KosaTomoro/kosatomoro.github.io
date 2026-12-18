@@ -46,14 +46,14 @@ const readingTime = readingLabel(readingMinutes(post), locale);
             <span class="article-progress-value" aria-hidden="true">00%</span>
             <progress value="0" max="100" aria-labelledby="article-progress-label"></progress>
           </div>
-          <div class="article-share" hidden><button class="share-copy" type="button" data-label={t.copyLink} data-done={t.linkCopied}>{t.copyLink}</button><span class="sr-only" role="status"></span></div>
+          <div class="article-share" hidden><button class="share-copy" type="button" data-label={t.copyLink} data-done={locale === 'zh' ? '已复制' : 'Copied'} data-status={t.linkCopied}><span class="share-copy-icon" aria-hidden="true"><span class="share-icon-link"><Icon name="link" size={15} /></span><svg class="share-icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.75l4.25 4.25L19 7.25" pathLength="1" vector-effect="non-scaling-stroke" /></svg></span><span class="share-copy-label">{t.copyLink}</span></button><span class="sr-only" role="status"></span></div>
         </aside>}
         <div class="article-reading">
           <div class="prose" data-copy={t.copy} data-copy-label={t.copyLabel} data-code-scroll={t.codeScroll} data-copied={t.copied} data-copied-status={t.copiedStatus} data-manual-copy={t.manualCopy} data-manual-copy-status={t.manualCopyStatus}><Content /></div>
           <div class="article-bottom" data-pagefind-ignore>
             <span class="article-ornament" aria-hidden="true"><Icon name="sunrise" size={22} /></span>
             <a class="text-link" href={localPath('/blog/',locale)}>← {t.returnBlog}</a>
-            {post.data.tags.length > 0 && <div class="post-tags">{post.data.tags.map((tag) => <a href={tagUrl(tag, locale)}>#{tagName(tag, locale)}</a>)}</div>}
+            {post.data.tags.length > 0 && <div class="post-tags">{post.data.tags.map((tag) => <a href={tagUrl(tag, locale)}><span class="tag-hash">#</span>{tagName(tag, locale)}</a>)}</div>}
           </div>
         </div>
       </div>
@@ -68,14 +68,45 @@ const readingTime = readingLabel(readingMinutes(post), locale);
   const share = document.querySelector<HTMLButtonElement>('.share-copy');
   // Copying needs a script, so the button only appears once this one is running.
   share?.parentElement?.removeAttribute('hidden');
+  const shareLabel = share?.querySelector<HTMLElement>('.share-copy-label');
   const shareStatus = share?.nextElementSibling;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   // One pending reset per button, so a repeated click keeps its label for the full time.
   let shareTimer: number | undefined;
+  let widthTimer: number | undefined;
+  const morphShare = (copied: boolean, text: string) => {
+    if (!share || !shareLabel) return;
+    if (reducedMotion.matches) {
+      share.style.width = '';
+      if (copied) share.dataset.copied = 'true'; else delete share.dataset.copied;
+      shareLabel.textContent = text;
+      return;
+    }
+    const from = share.getBoundingClientRect().width;
+    share.style.width = 'auto';
+    if (copied) share.dataset.copied = 'true'; else delete share.dataset.copied;
+    shareLabel.textContent = text;
+    const to = share.getBoundingClientRect().width;
+    share.style.width = `${from}px`;
+    void share.offsetWidth;
+    share.style.width = `${to}px`;
+    clearTimeout(widthTimer);
+    widthTimer = window.setTimeout(() => { share.style.width = ''; }, 520);
+    shareLabel.classList.remove('is-materializing');
+    if (!copied) {
+      void shareLabel.offsetWidth;
+      shareLabel.classList.add('is-materializing');
+    }
+  };
   share?.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(location.origin + location.pathname); share.textContent = share.dataset.done!; } catch { return; }
-    if (shareStatus) shareStatus.textContent = share.dataset.done!;
+    try { await navigator.clipboard.writeText(location.origin + location.pathname); } catch { return; }
+    morphShare(true, share.dataset.done!);
+    if (shareStatus) shareStatus.textContent = share.dataset.status ?? share.dataset.done!;
     clearTimeout(shareTimer);
-    shareTimer = window.setTimeout(() => { share.textContent = share.dataset.label!; if (shareStatus) shareStatus.textContent = ''; }, 2400);
+    shareTimer = window.setTimeout(() => {
+      morphShare(false, share.dataset.label!);
+      if (shareStatus) shareStatus.textContent = '';
+    }, 1800);
   });
   const narrow = matchMedia('(max-width: 620px)');
   const syncToc = () => { if (toc) toc.open = !narrow.matches; };
