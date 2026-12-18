@@ -159,6 +159,7 @@
     box-shadow: var(--lg-edge), var(--lg-shadow);
     color: var(--lg-text);
   }
+  .article-bottom .post-tags a:hover .tag-hash { color: var(--lg-text); }
 }
 .article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
 @supports not (backdrop-filter: none) {
