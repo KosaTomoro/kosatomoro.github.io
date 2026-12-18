@@ -27,4 +27,4 @@ const t = copy(locale);
     <div class="browse-note"><a href={localPath('/archive/', locale)}>{t.byYear} →</a><a href={localPath('/tags/', locale)}>{t.browseTags} →</a><a href={localPath('/search/', locale)}>{t.fullSearch} →</a></div>
   </div>
 </Base>
-<script is:inline>{const n=document.querySelector('.category-tabs'),a=n?.querySelector('[aria-current]');if(a&&n.scrollWidth>n.clientWidth){n.dataset.s=1;n.scrollLeft=a.offsetLeft-(n.clientWidth-a.offsetWidth)/2}}</script>
+<script is:inline>addEventListener('load',()=>{const n=document.querySelector('.category-tabs'),a=n?.querySelector('[aria-current]');if(a&&n.scrollWidth>n.clientWidth){n.dataset.s=1;n.scrollLeft=a.offsetLeft-(n.clientWidth-a.offsetWidth)/2}})</script>
