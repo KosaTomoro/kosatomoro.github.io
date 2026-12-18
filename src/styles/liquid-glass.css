@@ -86,6 +86,9 @@
    own rule, with the value written out (WebKit 26 drops the prefixed property
    when its value is a var()):
    @supports not (backdrop-filter: none) { .your-glass { -webkit-backdrop-filter: blur(16px) saturate(150%); } }
+   Script note: do not read layout (offsetLeft, getBoundingClientRect…) while
+   a page loads. Safari runs module scripts before applying the stylesheet,
+   and an early read makes it fade links and buttons in from default colours.
 
    OPT-IN: the press swell and the pointer light, from CSS alone
      1. Declare --lg-press: 1 on the control: an a[href], a button or a summary.

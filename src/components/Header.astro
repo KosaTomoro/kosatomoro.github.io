@@ -66,10 +66,11 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     } else apply();
     try { localStorage.setItem('theme', next); } catch {}
   });
-  // Where the link row scrolls (narrow screens), start with the current page in view.
+  // Where the link row scrolls (narrow screens), start with the current page in view. Only once the page has loaded:
+  // reading layout earlier made Safari style the header before its stylesheet arrived and fade every link in from blue.
   const here = document.querySelector<HTMLElement>('.primary-nav [aria-current]');
   const row = here?.parentElement;
-  if (here && row) row.scrollLeft = here.offsetLeft - (row.clientWidth - here.offsetWidth) / 2;
+  if (here && row) addEventListener('load', () => { row.scrollLeft = here.offsetLeft - (row.clientWidth - here.offsetWidth) / 2; });
   // Single-key navigation: each header link carries data-key; "/" focuses search. The footer switch turns
   // the keys off (stored locally), and Shift is ignored so a stray capital letter never navigates.
   const shortcutToggle = document.querySelector<HTMLButtonElement>('.shortcut-toggle');
