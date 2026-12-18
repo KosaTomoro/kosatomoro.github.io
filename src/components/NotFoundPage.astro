@@ -16,7 +16,7 @@ const headScript = locale === 'zh'
 <Base title={t.notFound} noindex alternate={locale === 'zh' ? '/en/not-found/' : '/404.html'}>
   <Fragment slot="head" set:html={`<script>${headScript}</script>`} />
   <div class="shell page-content not-found">
-    <span class="not-found-mark" aria-hidden="true"><Icon name="sunrise" size={40} /></span>
+    <span class="not-found-mark" aria-hidden="true"><Icon name="sunrise" variant="app" size={72} /></span>
     <p class="eyebrow">{t.detour}</p>
     <div class="error-number" aria-hidden="true">404</div>
     <h1>{t.lost}</h1>

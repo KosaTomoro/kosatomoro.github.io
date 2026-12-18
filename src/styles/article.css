@@ -65,13 +65,14 @@
   .share-copy:hover { background-color: var(--lg-fill-hover); color: var(--lg-text); }
 }
 .share-copy:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
-.share-copy[data-copied='true'] {
+.share-copy[data-copied='true'],
+.share-copy[data-copied='true']:hover {
   background-color: var(--lg-tint);
   box-shadow: var(--lg-edge), var(--lg-shadow);
   color: var(--lg-text);
 }
 .share-copy-icon { display: grid; place-items: center; width: 15px; height: 15px; flex: none; }
-.share-copy-icon svg { grid-area: 1 / 1; transition: opacity var(--lg-dur) var(--lg-ease), transform var(--lg-dur-spring) var(--lg-spring), filter var(--lg-dur) var(--lg-ease); }
+.share-copy-icon > * { grid-area: 1 / 1; display: grid; place-items: center; transition: opacity var(--lg-dur) var(--lg-ease), transform var(--lg-dur-spring) var(--lg-spring), filter var(--lg-dur) var(--lg-ease); }
 .share-icon-link { opacity: 1; transform: scale(1); filter: blur(0); }
 .share-icon-check { opacity: 0; transform: scale(.6); filter: blur(4px); }
 .share-icon-check path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 280ms var(--lg-ease) 50ms; }
@@ -160,6 +161,9 @@
   }
 }
 .article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
+@supports not (backdrop-filter: none) {
+  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: var(--lg-blur); }
+}
 
 @media (min-width: 621px) {
   /* The rail leaves room for the footer, so at the end of an article it never slides under the header. */
@@ -211,7 +215,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .share-copy,
-  .share-copy-icon svg {
+  .share-copy-icon > * {
     transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease !important;
   }
   .share-icon-link,
