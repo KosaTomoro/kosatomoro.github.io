@@ -38,8 +38,48 @@
 .article-progress progress::-webkit-progress-value { background: var(--accent); }
 .article-progress progress::-moz-progress-bar { background: var(--accent); }
 .article-share { flex: none; }
-.share-copy { padding: 5px var(--s-3); border: 1px solid var(--line-strong); background: transparent; color: var(--secondary); font-size: var(--fs-sm); }
-.share-copy:hover { border-color: var(--accent); }
+.share-copy {
+  --lg-press: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--lg-h);
+  max-width: 100%;
+  padding: 0 14px;
+  border: var(--lg-border);
+  border-radius: 999px;
+  background: var(--lg-light, none), var(--lg-fill);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  box-shadow: var(--lg-edge), var(--lg-shadow);
+  isolation: isolate;
+  overflow: hidden;
+  white-space: nowrap;
+  font: var(--lg-font);
+  letter-spacing: -.005em;
+  color: var(--lg-text);
+  transition: var(--lg-transition), width var(--lg-dur-spring) var(--lg-spring);
+}
+@media (hover: hover) {
+  .share-copy:hover { background-color: var(--lg-fill-hover); color: var(--lg-text); }
+}
+.share-copy:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
+.share-copy[data-copied='true'] {
+  background-color: var(--lg-tint);
+  box-shadow: var(--lg-edge), var(--lg-shadow);
+  color: var(--lg-text);
+}
+.share-copy-icon { display: grid; place-items: center; width: 15px; height: 15px; flex: none; }
+.share-copy-icon svg { grid-area: 1 / 1; transition: opacity var(--lg-dur) var(--lg-ease), transform var(--lg-dur-spring) var(--lg-spring), filter var(--lg-dur) var(--lg-ease); }
+.share-icon-link { opacity: 1; transform: scale(1); filter: blur(0); }
+.share-icon-check { opacity: 0; transform: scale(.6); filter: blur(4px); }
+.share-icon-check path { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 280ms var(--lg-ease) 50ms; }
+.share-copy[data-copied='true'] .share-icon-link { opacity: 0; transform: scale(.6); filter: blur(4px); }
+.share-copy[data-copied='true'] .share-icon-check { opacity: 1; transform: scale(1); filter: blur(0); }
+.share-copy[data-copied='true'] .share-icon-check path { stroke-dashoffset: 0; }
+.share-copy-label { display: inline-block; }
+.share-copy-label.is-materializing { animation: lg-materialize var(--lg-dur) var(--lg-ease) both; }
 
 /* Prose */
 .prose { font: 17px/1.9 var(--sans); color: var(--prose); overflow-wrap: break-word; }
@@ -91,7 +131,35 @@
 .article-bottom { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-5) var(--s-4); margin-top: var(--s-8); }
 .article-ornament { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s-4); color: var(--accent); }
 .article-ornament::before, .article-ornament::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.article-bottom .post-tags { justify-content: flex-end; margin-top: 0; }
+.article-bottom .post-tags { justify-content: flex-end; gap: var(--s-2); margin-top: 0; }
+.article-bottom .post-tags a {
+  --lg-press: 1;
+  display: inline-flex;
+  align-items: center;
+  height: var(--lg-h-sm);
+  padding: 0 12px;
+  border: var(--lg-border);
+  border-radius: 999px;
+  background: var(--lg-light, none), var(--lg-thin);
+  -webkit-backdrop-filter: var(--lg-blur);
+  backdrop-filter: var(--lg-blur);
+  box-shadow: var(--lg-edge);
+  isolation: isolate;
+  white-space: nowrap;
+  font: 500 13px/1 var(--sans);
+  letter-spacing: -.005em;
+  color: var(--lg-text);
+  transition: var(--lg-transition);
+}
+.article-bottom .post-tags .tag-hash { color: var(--lg-text-2); margin-right: 1px; }
+@media (hover: hover) {
+  .article-bottom .post-tags a:hover {
+    background-color: var(--lg-fill-hover);
+    box-shadow: var(--lg-edge), var(--lg-shadow);
+    color: var(--lg-text);
+  }
+}
+.article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
 
 @media (min-width: 621px) {
   /* The rail leaves room for the footer, so at the end of an article it never slides under the header. */
@@ -137,6 +205,21 @@
   .article-reading { padding-bottom: var(--s-8); }
   .article-bottom { grid-template-columns: minmax(0, 1fr); margin-top: var(--s-7); }
   .article-bottom .post-tags { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-copy,
+  .share-copy-icon svg {
+    transition: opacity 150ms ease, color 150ms ease, background-color 150ms ease !important;
+  }
+  .share-icon-link,
+  .share-icon-check,
+  .share-copy[data-copied='true'] .share-icon-link,
+  .share-copy[data-copied='true'] .share-icon-check {
+    transform: none;
+    filter: none;
+  }
+  .share-icon-check path { stroke-dashoffset: 0; }
+  .share-copy-label.is-materializing { animation: none; }
 }
 @media print {
   .article-content.has-toc { display: block; }
