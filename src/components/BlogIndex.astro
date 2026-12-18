@@ -17,6 +17,7 @@ const t = copy(locale);
     <h1 class="sr-only">{category ? categoryName(category, locale) : t.blog}</h1>
     <div class="list-toolbar">
       <nav class="category-tabs" aria-label={t.categories}>
+        <span class="category-knob" aria-hidden="true"></span>
         <a href={localPath('/blog/', locale)} aria-current={!category ? 'page' : undefined}>{t.all}</a>
         {categories.map((item) => <a href={localPath(`/blog/category/${item.slug}/`, locale)} aria-current={category === item.name ? 'page' : undefined}>{categoryName(item.name, locale)}</a>)}
       </nav>
@@ -26,3 +27,86 @@ const t = copy(locale);
     <div class="browse-note"><a href={localPath('/archive/', locale)}>{t.byYear} →</a><a href={localPath('/tags/', locale)}>{t.browseTags} →</a><a href={localPath('/search/', locale)}>{t.fullSearch} →</a></div>
   </div>
 </Base>
+<script is:inline>{const n=document.querySelector('.category-tabs'),a=n?.querySelector('[aria-current]');if(a&&n.scrollWidth>n.clientWidth){n.dataset.s=1;n.scrollLeft=a.offsetLeft-(n.clientWidth-a.offsetWidth)/2}}</script>
+<style is:global>
+  .list-toolbar {
+    display: flex;
+    flex-wrap: wrap-reverse;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-3) var(--s-4);
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .list-toolbar .item-count { margin-left: auto; color: var(--lg-text-2); }
+  .category-tabs, .category-knob, .category-tabs a { border-radius: 999px; }
+  .category-tabs, .category-knob { border: var(--lg-border); }
+  .category-tabs {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    height: var(--lg-h);
+    padding: var(--lg-inset);
+    background: var(--lg-track);
+    box-shadow: var(--lg-track-edge);
+    font: var(--lg-font);
+    letter-spacing: -.005em;
+    --lg-press: 1;
+  }
+  .category-knob {
+    position: absolute;
+    position-anchor: --lg-cat;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+    background: var(--lg-knob);
+    box-shadow: var(--lg-knob-edge);
+    pointer-events: none;
+    transition: scale var(--lg-dur-spring) var(--lg-spring);
+  }
+  .category-tabs a {
+    position: relative;
+    z-index: 1;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    height: 100%;
+    padding: 0 clamp(11px, 3vw, 14px);
+    background: var(--lg-light, none);
+    color: var(--lg-text-2);
+    white-space: nowrap;
+  }
+  .category-tabs [aria-current] {
+    anchor-name: --lg-cat;
+    font-weight: 600;
+    color: var(--lg-accent-text);
+  }
+  @media (min-width: 381px) {
+    .category-knob { view-transition-name: lg-cat-knob; }
+    .category-tabs a:nth-of-type(1) { view-transition-name: lg-cat-1; }
+    .category-tabs a:nth-of-type(2) { view-transition-name: lg-cat-2; }
+    .category-tabs a:nth-of-type(3) { view-transition-name: lg-cat-3; }
+    .category-tabs a:nth-of-type(4) { view-transition-name: lg-cat-4; }
+  }
+  .category-tabs a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
+  @media (hover: hover) {
+    .category-tabs a:not([aria-current]):hover { background-color: var(--lg-knob-ghost); color: var(--lg-text); }
+  }
+  .category-tabs a:not([aria-current])[data-lg-down] { background-color: var(--lg-knob-ghost); color: var(--lg-text); }
+  @media (prefers-reduced-motion: no-preference) {
+    .category-tabs:has([aria-current][data-lg-down]) .category-knob { scale: 1.04; }
+  }
+  ::view-transition-group(lg-cat-knob) { animation-duration: var(--lg-dur-spring); animation-timing-function: var(--lg-spring); }
+  @supports not (anchor-name: --x) {
+    .category-knob { display: none; }
+    .category-tabs [aria-current] {
+      border: var(--lg-border);
+      background: var(--lg-light, none), var(--lg-knob);
+      box-shadow: var(--lg-knob-edge);
+    }
+  }
+  @media (max-width: 380px) {
+    .category-tabs { overflow-x: auto; scrollbar-width: none; }
+    .category-tabs::-webkit-scrollbar { display: none; }
+    .category-tabs[data-s] { mask-image: linear-gradient(90deg, transparent, #000 10px, #000 calc(100% - 10px), transparent); }
+  }
+</style>
