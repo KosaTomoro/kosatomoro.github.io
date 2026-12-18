@@ -31,15 +31,18 @@
      --lg-knob-ghost    faint knob fill under a hovered, unselected item
    Thin glass: small chips (article tags); casts no shadow
      --lg-thin          fill
-   Tint: glass coloured gold for a success state ("Copied")
-     --lg-tint          fill, replacing --lg-fill; the text colour stays
+   Tint: lightly stained glass for a success state ("Copied")
+     --lg-tint          fill, replacing --lg-fill: the accent stains the glass
+                        (light: 12% vermilion mixed into --lg-fill); the text
+                        and glyph stay ink
    Text on glass
      --lg-text          primary ink: labels and glyphs
      --lg-text-2        secondary ink ("Search", "#", unselected 中/EN). Only on
                         regular glass, thin glass and tracks: on a dark knob or
                         on the tint it falls below 4.5:1, so use --lg-text there
-     --lg-accent-text   selected label: bronze gold in light, gold in dark
-     --lg-focus         keyboard focus ring colour (the same gold)
+     --lg-accent-text   selected label: the site accent, var(--accent), which is
+                        vermilion in light and gold in dark
+     --lg-focus         keyboard focus ring colour (the same accent)
    Size and type
      --lg-h             36px control height (header, category bar, Copy link)
      --lg-h-sm          28px chip height (tags)
@@ -117,10 +120,10 @@
   --lg-knob-edge: inset 0 -1px 0 rgba(60, 40, 20, .06), 0 0 0 .5px rgba(60, 40, 20, .1), 0 1px 3px rgba(60, 40, 15, .1), 0 3px 8px -4px rgba(60, 40, 15, .25);
   --lg-knob-ghost: rgba(255, 255, 255, .5);
   --lg-thin: rgba(255, 253, 248, .45);
-  --lg-tint: rgba(230, 184, 90, .38);
+  --lg-tint: color-mix(in srgb, var(--accent) 12%, var(--lg-fill));
   --lg-text: var(--text);
   --lg-text-2: var(--muted);
-  --lg-accent-text: #8a5d10;
+  --lg-accent-text: var(--accent);
   --lg-focus: var(--lg-accent-text);
   --lg-h: 36px;
   --lg-h-sm: 28px;
@@ -144,7 +147,6 @@
   --lg-knob-ghost: rgba(255, 246, 230, .06);
   --lg-thin: rgba(255, 246, 230, .045);
   --lg-tint: rgba(223, 187, 120, .2);
-  --lg-accent-text: var(--accent);
   /* In the dark, white stays on the 1px rims: the pointer light peaks at .04 (spec §2), which also keeps
      gold and secondary text at 4.5:1 or better while lit. */
   --lg-glow-k: .11;

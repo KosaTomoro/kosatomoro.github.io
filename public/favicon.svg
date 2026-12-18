@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <style>.b{fill:url(#l)}.g{fill:#fff}.r{fill:none;stroke:#fff;stroke-width:5;stroke-linecap:round}@media (prefers-color-scheme:dark){.b{fill:url(#d)}.g{fill:url(#g)}.r{stroke:url(#g)}}</style>
 <defs>
-<linearGradient id="l" x2="0" y2="1"><stop offset="0" stop-color="#f8d27c"/><stop offset="1" stop-color="#d68b2d"/></linearGradient>
+<linearGradient id="l" x2="0" y2="1"><stop offset="0" stop-color="#d4683f"/><stop offset="1" stop-color="#962f19"/></linearGradient>
 <linearGradient id="d" x2="0" y2="1"><stop offset="0" stop-color="#3a352d"/><stop offset="1" stop-color="#221f1a"/></linearGradient>
 <linearGradient id="g" x2="0" y2="1"><stop offset="0" stop-color="#f9dc97"/><stop offset="1" stop-color="#e2a84a"/></linearGradient>
 </defs>
