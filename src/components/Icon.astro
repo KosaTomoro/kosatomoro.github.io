@@ -1,12 +1,31 @@
 ---
-interface Props { name: 'search' | 'sun' | 'moon' | 'sunrise'; size?: number }
-const { name, size = 20 } = Astro.props;
+// Glyphs in the manner of SF Symbols: a 24 grid, one 1.6px stroke at every size (non-scaling), round caps and
+// joins, optically centred. They are flat and take currentColor; the glass belongs to the control around them.
+// variant="app" is the brand mark instead, the one material object on the site: the app icon in
+// public/brand-mark.svg, light icon on the left and dark on the right, with the half chosen by the site theme.
+// Only the header and the 404 page use it; content, such as the article ornament, keeps the flat glyph.
+interface Props {
+  name: 'search' | 'sun' | 'moon' | 'sunrise' | 'link' | 'checkmark' | 'arrow-up-right';
+  size?: number;
+  variant?: 'glyph' | 'app';
+}
+const { name, size = 20, variant = 'glyph' } = Astro.props;
 const paths = {
-  search: 'm21 21-4.5-4.5M19 10.5a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0',
-  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
-  moon: 'M20.9 13.2A9 9 0 0 1 10.8 3.1 9 9 0 1 0 20.9 13.2Z',
-  // The site mark: a sun coming up over the horizon.
-  sunrise: 'M2 18.5h20M7 18.5a5 5 0 0 1 10 0M12 10.7V7.5m3.9 4.25 1.6-2.77M8.1 11.75 6.5 8.98m12.25 5.62 2.77-1.6M5.25 14.6l-2.77-1.6',
+  search: 'M17.05 10.4a6.65 6.65 0 1 1-13.3 0 6.65 6.65 0 0 1 13.3 0M15.1 15.1l5.15 5.15',
+  sun: 'M16.25 12a4.25 4.25 0 1 1-8.5 0 4.25 4.25 0 0 1 8.5 0M18.75 12h2.5M16.77 16.77l1.77 1.77M12 18.75v2.5M7.23 16.77l-1.77 1.77M5.25 12h-2.5M7.23 7.23 5.46 5.46M12 5.25v-2.5M16.77 7.23l1.77-1.77',
+  moon: 'M10.95 3.43a8.6 8.6 0 1 0 9.59 9.95 7.4 7.4 0 0 1-9.59-9.95Z',
+  // The site mark, flat: a sun coming up over the horizon.
+  sunrise: 'M2.75 16.75h18.5M7.25 16.75a4.75 4.75 0 0 1 9.5 0M12 9.5V7.25M15.63 10.47l1.12-1.95M8.38 10.47 7.25 8.52M18.28 13.13l1.95-1.13M5.72 13.13 3.77 12',
+  link: 'M10.37 8.96 6.2 13.13a3.3 3.3 0 0 0 4.67 4.67l.99-.99M13.63 15.04l4.17-4.17a3.3 3.3 0 0 0-4.67-4.67l-.99.99',
+  checkmark: 'M5 12.75l4.25 4.25L19 7.25',
+  'arrow-up-right': 'M7 17 17 7M9 7h8v8',
 };
 ---
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>
+{variant === 'app'
+  ? <img class="app-mark" src="/brand-mark.svg" width={size} height={size} alt="" aria-hidden="true" />
+  : <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={paths[name]} vector-effect="non-scaling-stroke" /></svg>}
+<style is:global>
+  /* The sprite is two squares wide: cover keeps one square, and the site theme picks which. */
+  .app-mark { flex: none; object-fit: cover; object-position: 0 0; }
+  [data-theme='dark'] .app-mark { object-position: 100% 0; }
+</style>

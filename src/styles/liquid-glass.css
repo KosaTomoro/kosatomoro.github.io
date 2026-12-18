@@ -31,15 +31,18 @@
      --lg-knob-ghost    faint knob fill under a hovered, unselected item
    Thin glass: small chips (article tags); casts no shadow
      --lg-thin          fill
-   Tint: glass coloured gold for a success state ("Copied")
-     --lg-tint          fill, replacing --lg-fill; the text colour stays
+   Tint: lightly stained glass for a success state ("Copied")
+     --lg-tint          fill, replacing --lg-fill: the accent stains the glass
+                        (light: 12% vermilion mixed into --lg-fill); the text
+                        and glyph stay ink
    Text on glass
      --lg-text          primary ink: labels and glyphs
      --lg-text-2        secondary ink ("Search", "#", unselected 中/EN). Only on
                         regular glass, thin glass and tracks: on a dark knob or
                         on the tint it falls below 4.5:1, so use --lg-text there
-     --lg-accent-text   selected label: bronze gold in light, gold in dark
-     --lg-focus         keyboard focus ring colour (the same gold)
+     --lg-accent-text   selected label: the site accent, var(--accent), which is
+                        vermilion in light and gold in dark
+     --lg-focus         keyboard focus ring colour (the same accent)
    Size and type
      --lg-h             36px control height (header, category bar, Copy link)
      --lg-h-sm          28px chip height (tags)
@@ -76,6 +79,11 @@
    tint     background-color: var(--lg-tint); box-shadow: var(--lg-edge), var(--lg-shadow);
    focus    :focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
    A var(--lg-light, none) layer is drawn only on controls that opt in below.
+   Build note: the CSS minifier (Lightning CSS, run without browser targets)
+   keeps only the last of -webkit-backdrop-filter and backdrop-filter in a
+   rule, so always write the unprefixed one last. Where the blur matters on
+   Safari before 18 (content scrolling under the glass), add the prefix in
+   @supports not (backdrop-filter: none) { … -webkit-backdrop-filter: var(--lg-blur) }.
 
    OPT-IN: the press swell and the pointer light, from CSS alone
      1. Declare --lg-press: 1 on the control: an a[href], a button or a summary.
@@ -88,9 +96,11 @@
    centre for a key, and sets data-lg-down while it is held. The rules below
    turn that into a soft light at the pointer (fainter on hover, which only
    pointer devices get) and the swell: scale 1.04, springing back on release.
-   The base owns the `scale` property of opted-in controls, so scale your own
-   hover with `transform`. Reduced motion keeps the light and drops the swell.
-   Never use the old sink (scale .94/.95).
+   Hover never scales or moves anything: hover is the brighter fill
+   (--lg-fill-hover) plus the pointer light, and press is the 1.04 swell. So
+   no scale, transform or translate in any :hover rule. The base owns the
+   `scale` property of opted-in controls. Reduced motion keeps the light and
+   drops the swell. Never use the old sink (scale .94/.95).
 
    VIEW TRANSITIONS: names are unique per page and prefixed by owner: header
    nav lg-nav-*, language switch lg-lang-*, blog categories lg-cat-*. In a
@@ -110,16 +120,16 @@
   --lg-knob-edge: inset 0 -1px 0 rgba(60, 40, 20, .06), 0 0 0 .5px rgba(60, 40, 20, .1), 0 1px 3px rgba(60, 40, 15, .1), 0 3px 8px -4px rgba(60, 40, 15, .25);
   --lg-knob-ghost: rgba(255, 255, 255, .5);
   --lg-thin: rgba(255, 253, 248, .45);
-  --lg-tint: rgba(230, 184, 90, .38);
+  --lg-tint: color-mix(in srgb, var(--accent) 12%, var(--lg-fill));
   --lg-text: var(--text);
   --lg-text-2: var(--muted);
-  --lg-accent-text: #8a5d10;
+  --lg-accent-text: var(--accent);
   --lg-focus: var(--lg-accent-text);
   --lg-h: 36px;
   --lg-h-sm: 28px;
   --lg-inset: 3px;
   --lg-font: 500 14px/1 var(--sans);
-  --lg-spring: linear(0, .03 2.5%, .11 5.3%, .22 8.1%, .58 16.4%, .77 21.9%, .91 27.3%, .99 33.1%, 1.03 38.4%, 1.04 44.8%, 1 73.1%, 1);
+  --lg-spring: linear(0, .03 2.5%, .11 5.3%, .58 16.4%, .77 21.9%, .91 27.3%, .99 33.1%, 1.03 38.4%, 1.04 44.8%, 1 73.1%, 1);
   --lg-dur-spring: 500ms;
   --lg-ease: cubic-bezier(.22, 1, .36, 1);
   --lg-dur: 180ms;
@@ -137,9 +147,9 @@
   --lg-knob-ghost: rgba(255, 246, 230, .06);
   --lg-thin: rgba(255, 246, 230, .045);
   --lg-tint: rgba(223, 187, 120, .2);
-  --lg-accent-text: var(--accent);
-  /* White stays on the 1px rims in the dark: the light is kept faint. */
-  --lg-glow-k: .4;
+  /* In the dark, white stays on the 1px rims: the pointer light peaks at .04 (spec §2), which also keeps
+     gold and secondary text at 4.5:1 or better while lit. */
+  --lg-glow-k: .11;
 }
 
 /* The opt-in mechanism (see OPT-IN above). */
