@@ -17,6 +17,7 @@ const t = copy(locale);
     <h1 class="sr-only">{category ? categoryName(category, locale) : t.blog}</h1>
     <div class="list-toolbar">
       <nav class="category-tabs" aria-label={t.categories}>
+        <span class="category-knob" aria-hidden="true"></span>
         <a href={localPath('/blog/', locale)} aria-current={!category ? 'page' : undefined}>{t.all}</a>
         {categories.map((item) => <a href={localPath(`/blog/category/${item.slug}/`, locale)} aria-current={category === item.name ? 'page' : undefined}>{categoryName(item.name, locale)}</a>)}
       </nav>
@@ -26,3 +27,4 @@ const t = copy(locale);
     <div class="browse-note"><a href={localPath('/archive/', locale)}>{t.byYear} →</a><a href={localPath('/tags/', locale)}>{t.browseTags} →</a><a href={localPath('/search/', locale)}>{t.fullSearch} →</a></div>
   </div>
 </Base>
+<script is:inline>{const n=document.querySelector('.category-tabs'),a=n?.querySelector('[aria-current]');if(a&&n.scrollWidth>n.clientWidth){n.dataset.s=1;n.scrollLeft=a.offsetLeft-(n.clientWidth-a.offsetWidth)/2}}</script>
