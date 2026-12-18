@@ -81,9 +81,11 @@
    A var(--lg-light, none) layer is drawn only on controls that opt in below.
    Build note: the CSS minifier (Lightning CSS, run without browser targets)
    keeps only the last of -webkit-backdrop-filter and backdrop-filter in a
-   rule, so always write the unprefixed one last. Where the blur matters on
-   Safari before 18 (content scrolling under the glass), add the prefix in
-   @supports not (backdrop-filter: none) { … -webkit-backdrop-filter: var(--lg-blur) }.
+   rule, so always write the unprefixed one last. Safari 17 and WebKit 26
+   builds read only the prefixed one, so every blurred surface also needs its
+   own rule, with the value written out (WebKit 26 drops the prefixed property
+   when its value is a var()):
+   @supports not (backdrop-filter: none) { .your-glass { -webkit-backdrop-filter: blur(16px) saturate(150%); } }
 
    OPT-IN: the press swell and the pointer light, from CSS alone
      1. Declare --lg-press: 1 on the control: an a[href], a button or a summary.

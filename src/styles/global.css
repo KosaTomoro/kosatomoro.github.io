@@ -70,6 +70,13 @@ main { flex: 1; padding: var(--s-8) 0 var(--s-9); }
 .site-brand { display: inline-flex; align-items: center; gap: 10px; font: 600 21px/1 var(--serif); letter-spacing: -.025em; white-space: nowrap; }
 .site-brand:hover { color: var(--text); }
 .primary-nav, .search-link, .icon-button, .site-header::before { height: var(--lg-h); border: var(--lg-border); border-radius: 999px; background: var(--lg-light, none), var(--lg-fill); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge), var(--lg-shadow); isolation: isolate; }
+/* Where only the prefixed blur exists (Safari 17, WebKit 26 builds), the prefix gets its own rules, since the build keeps
+   one spelling per rule. Its value is written out: WebKit 26 drops the prefixed property when the value is a var().
+   The link row's bar blurs on its own below 1000px, so the row itself only blurs above. */
+@supports not (backdrop-filter: none) {
+  .search-link, .icon-button, .site-header::before { -webkit-backdrop-filter: blur(16px) saturate(150%); }
+  @media (min-width: 1001px) { .primary-nav { -webkit-backdrop-filter: blur(16px) saturate(150%); } }
+}
 /* Every link and button in the nav and the tools opts in to the press swell and light. */
 .primary-nav, .header-tools { --lg-press: 1; }
 .primary-nav { position: relative; display: flex; align-items: center; margin-left: auto; padding: var(--lg-inset); white-space: nowrap; }
