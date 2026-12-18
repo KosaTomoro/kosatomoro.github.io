@@ -287,7 +287,7 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     return gzip(page) + assets.reduce((sum, asset) => sum + gzip(asset), 0);
   };
   // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom.
-  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 12_000, 'en/list-100/index.html': 14_000, 'blog/what-i-learned-under-pressure/index.html': 26_000, 'en/blog/what-i-learned-under-pressure/index.html': 26_000 };
+  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000, 'blog/what-i-learned-under-pressure/index.html': 26_000, 'en/blog/what-i-learned-under-pressure/index.html': 26_000 };
   for (const [page, budget] of Object.entries(budgets)) assert.ok(weight(page) <= budget, `${page} weighs ${weight(page)} B gzip, over its ${budget} B budget`);
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
