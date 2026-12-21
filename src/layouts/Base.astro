@@ -40,11 +40,20 @@ const structured = home
 const structuredJson = structured && JSON.stringify(structured).replaceAll('<', '\\u003c');
 ---
 <!doctype html>
-<html lang={htmlLanguage(locale)}>
+<html lang={htmlLanguage(locale)} data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
+    {/* Match the browser canvas and the page to a saved light theme before styles load. */}
+    <script is:inline>
+      try {
+        if (localStorage.getItem('theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="color-scheme"]').content = 'light';
+        }
+      } catch {}
+    </script>
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     <meta name="author" content={site.name} />
@@ -74,13 +83,6 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     {/* Pages cross-fade into each other. The opt-in is inlined here on purpose: read from the external
         stylesheet, Chrome sometimes decided before the rule arrived, skipped the fade and logged an error. */}
     <style is:inline>@view-transition { navigation: auto; }</style>
-    <script is:inline>
-      (() => {
-        let theme;
-        try { theme = localStorage.getItem('theme'); } catch {}
-        document.documentElement.dataset.theme = theme === 'light' || theme === 'dark' ? theme : 'light';
-      })();
-    </script>
     <slot name="head" />
   </head>
   <body class:list={{ 'article-page': article }}>

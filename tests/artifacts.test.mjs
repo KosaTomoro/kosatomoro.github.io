@@ -98,7 +98,11 @@ test('Ideas is built whenever it is configured or deployed', {
 test('site metadata and feeds use the production origin', () => {
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
-    assert.match(html, isEnglish(file) ? /<html lang="en">/ : /<html lang="zh-CN">/, `${file}: html lang`);
+    const lang = isEnglish(file) ? 'en' : 'zh-CN';
+    assert.ok(html.includes(`<html lang="${lang}" data-theme="dark">`), `${file}: language and default theme`);
+    const [beforeStyles] = html.split(/<link rel="stylesheet"|<style>|<\/head>/, 1);
+    assert.ok(beforeStyles.includes('<meta name="color-scheme" content="dark">'), `${file}: dark initial canvas`);
+    assert.ok(beforeStyles.includes("localStorage.getItem('theme')"), `${file}: read the saved theme before styles load`);
     const canonical = html.match(/<link rel="canonical" href="([^"]+)"/)?.[1];
     assert.ok(canonical, `${file}: missing canonical`);
     const url = new URL(canonical);
@@ -138,7 +142,6 @@ test('home is an about page with the requested minimal navigation', () => {
   assert.match(html, /<p class="intro-line">内寻思考，放肆表达。<\/p>/);
   assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
   assert.doesNotMatch(html, /class="about-links"/);
-  assert.match(html, /theme : 'light'/);
   assert.doesNotMatch(html, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
   assert.ok(!existsSync(join(dist, 'projects/index.html')));
 });
@@ -150,13 +153,13 @@ test('the site root serves the English home directly and the Chinese home lives 
   assert.doesNotMatch(root, /<meta http-equiv="refresh"|<title>Redirecting to:/i);
   assert.doesNotMatch(root, /name="robots"/);
   assert.match(root, /<link rel="canonical" href="https:\/\/kosatomoro\.space\/en\/">/);
-  assert.match(root, /<html lang="en">/);
+  assert.match(root, /<html lang="en" data-theme="dark">/);
   // The two routes bundle different stylesheets; everything else, head metadata included
   // (og:url, hreflang, x-default), must be identical. The ideas style contains '<', hence [^]*?.
   const withoutStyles = (html) => html.replace(/<link rel="stylesheet"[^>]*>/g, '').replace(/<style>[^]*?<\/style>/g, '');
   assert.equal(withoutStyles(root), withoutStyles(read('en/index.html')), 'The root should be the same page as /en/');
-  assert.match(read('zh/index.html'), /<html lang="zh-CN">/);
-  assert.match(read('en/index.html'), /<html lang="en">/);
+  assert.match(read('zh/index.html'), /<html lang="zh-CN" data-theme="dark">/);
+  assert.match(read('en/index.html'), /<html lang="en" data-theme="dark">/);
   assert.match(read('zh/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.space\/en\/"/);
   assert.match(read('en/index.html'), /rel="alternate" hreflang="x-default" href="https:\/\/kosatomoro\.space\/en\/"/);
   assert.match(read('en/index.html'), /rel="alternate" hreflang="zh-CN" href="https:\/\/kosatomoro\.space\/zh\/"/);

@@ -1,7 +1,7 @@
 /* ---------- Tokens ---------- */
 :root {
   color-scheme: light;
-  /* Day, the default: black and rubric red on cream paper. */
+  /* Day: black and rubric red on cream paper. */
   --bg: #f5f0e6; --surface: #eee7da; --soft: #e7decd; --code: #faf6ee;
   --line: #d8cebd; --line-strong: #94846a;
   --text: #221a13; --prose: #32281e; --secondary: #52473a; --muted: #6e6252;
@@ -28,7 +28,7 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  /* Night: gold ink on warm black. */
+  /* Night, the default: gold ink on warm black. */
   --bg: #191815; --surface: #201e1a; --soft: #29261f; --code: #1d1b17;
   --line: #37332c; --line-strong: #736957;
   --text: #eee9df; --prose: #d6d0c5; --secondary: #bdb5a6; --muted: #a59b8a;

@@ -297,31 +297,39 @@ try {
   }
 
   // --- Site scripts ----------------------------------------------------------------------
-  const theme = 'document.documentElement.dataset.theme';
+  const themeIs = (mode) => `document.documentElement.dataset.theme === '${mode}'
+    && document.querySelector('meta[name="color-scheme"]').content === '${mode}'
+    && getComputedStyle(document.documentElement).colorScheme === '${mode}'`;
 
-  // A. A page restored with Back follows the theme and the shortcut setting chosen on the page
-  //    after it, and its toggles agree.
+  // A. The root opens in English and dark. A saved light theme survives reload and Back,
+  //    and a restored page's toggles agree with the choices made on the page after it.
   const shortcutsPressed = `document.querySelector('.shortcut-toggle').getAttribute('aria-pressed')`;
-  await open('/en/');
-  await until(`${theme} === 'light' && !document.querySelector('.theme-toggle').hidden && ${shortcutsPressed} === 'true'`, 'the home page in the default light theme');
+  await open('/');
+  await until(`!document.querySelector('.theme-toggle').hidden && ${shortcutsPressed} === 'true'`, 'the home page controls');
+  assert.deepEqual(await evaluate(`[location.pathname, document.documentElement.lang, ${themeIs('dark')}, localStorage.getItem('theme')]`),
+    ['/', 'en', true, null], 'the English home opens in dark mode without saving a preference');
   await watchRestore();
   await evaluate(`setTimeout(() => location.assign('/en/archive/')), true`);
   await until(`location.pathname === '/en/archive/' && document.readyState === 'complete'`, 'the archive');
   await click('.theme-toggle');
   await click('.shortcut-toggle');
-  await until(`${theme} === 'dark' && localStorage.getItem('theme') === 'dark' && localStorage.getItem('shortcuts') === 'off'`, 'the dark theme and no shortcuts after the toggles');
+  await until(`${themeIs('light')} && localStorage.getItem('theme') === 'light' && localStorage.getItem('shortcuts') === 'off'`, 'the light theme and no shortcuts after the toggles');
+  await evaluate('window.leaving = true');
+  await send('Page.reload');
+  await until(`!window.leaving && document.readyState === 'complete'`, 'the reloaded archive');
+  assert.ok(await evaluate(themeIs('light')), 'the reloaded page should use the saved light theme');
   await evaluate('history.back()');
-  await until(`location.pathname === '/en/' && document.readyState === 'complete'`, 'the home page after going back');
+  await until(`location.pathname === '/' && document.readyState === 'complete'`, 'the home page after going back');
   if (await restoredFromCache('the theme and shortcut setting of a page restored with Back')) {
-    assert.equal(await evaluate(theme), 'dark', 'a restored page should follow the saved theme');
-    assert.equal(await evaluate(`(() => { const toggle = document.querySelector('.theme-toggle'); return toggle.getAttribute('aria-label') === toggle.dataset.light; })()`), true,
-      'the restored toggle should offer the light theme');
+    assert.ok(await evaluate(themeIs('light')), 'a restored page should follow the saved theme');
+    assert.equal(await evaluate(`(() => { const toggle = document.querySelector('.theme-toggle'); return toggle.getAttribute('aria-label') === toggle.dataset.dark; })()`), true,
+      'the restored toggle should offer the dark theme');
     assert.equal(await evaluate(shortcutsPressed), 'false', 'a restored page should follow the saved shortcut setting');
     await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })), true`);
     await wait(300);
-    assert.equal(await evaluate('location.pathname'), '/en/', 'a restored page should not run shortcuts that were switched off');
+    assert.equal(await evaluate('location.pathname'), '/', 'a restored page should not run shortcuts that were switched off');
     await click('.theme-toggle');
-    await until(`${theme} === 'light' && localStorage.getItem('theme') === 'light'`, 'the restored toggle switching to light');
+    await until(`${themeIs('dark')} && localStorage.getItem('theme') === 'dark'`, 'the restored toggle switching to dark');
   }
   await evaluate(`localStorage.removeItem('theme'), localStorage.removeItem('shortcuts'), true`);
 

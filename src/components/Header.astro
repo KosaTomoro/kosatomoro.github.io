@@ -46,6 +46,11 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     const label = document.documentElement.dataset.theme === 'dark' ? toggle.dataset.light! : toggle.dataset.dark!;
     toggle.setAttribute('aria-label', label); toggle.title = label;
   };
+  const setTheme = (value: string) => {
+    document.documentElement.dataset.theme = value;
+    document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!.content = value;
+    updateLabel();
+  };
   if (toggle) { toggle.hidden = false; updateLabel(); }
   // Tracked here rather than read back from the page: the attribute lags while a cross-fade is being prepared.
   let theme = document.documentElement.dataset.theme;
@@ -53,7 +58,7 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   toggle?.addEventListener('click', () => {
     const next = theme = theme === 'dark' ? 'light' : 'dark';
     const root = document.documentElement;
-    const apply = () => { root.dataset.theme = next; updateLabel(); };
+    const apply = () => setTheme(next);
     // Cross-fade between themes where the browser can; otherwise switch at once. A skipped fade
     // (a second click, a page change under way) still applies the theme and only rejects `ready`.
     // lg-theming marks the theme's own fades, so only they swap the sun and moon (global.css).
@@ -105,8 +110,7 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     shortcutToggle?.setAttribute('aria-pressed', String(shortcutsOn));
     if ((saved !== 'light' && saved !== 'dark') || saved === theme) return;
     theme = saved;
-    document.documentElement.dataset.theme = saved;
-    updateLabel();
+    setTheme(saved);
   });
   // Glass controls opt in from CSS with `--lg-press: 1` (contract in src/styles/liquid-glass.css). A control
   // is marked data-lg on first contact, --lg-x/--lg-y follow the pointer (the centre for a key), and
