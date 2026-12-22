@@ -112,13 +112,15 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
 - `src/i18n.ts`：中英文界面文案（首页简介也在这里：`personalLine`、`introOne`、`introTwo`）和标签译名 `tagTranslations`。
 - `src/lib/categories.ts`：唯一的分类列表（中文名、网址片段和英文名）。内容校验、分类页和英文分类名都读取这份列表。
 - `src/data/curiosities.ts`：「没用的小玩意」页面的条目，日期同样必须是真实存在的 `YYYY-MM-DD`。
-- `src/styles/global.css`：站点主题、布局和响应式样式。
-- `src/styles/article.css`：文章正文与目录样式。
+- `src/styles/global.css`：设计变量（颜色、字号、间距、圆角），以及多个页面共用的样式：页头、页脚、按钮、卡片、文章列表。
+- `src/styles/liquid-glass.css`：控件层的 Liquid Glass 玻璃材质；文件开头的约定写明了玻璃怎么用、按钮分几级。
+- `src/styles/home.css`、`blog.css`、`archive.css`、`list100.css`、`curiosities.css`、`tags.css`、`search.css`、`not-found.css`：各页面专属的样式，由对应的页面组件引入。
+- `src/styles/article.css`：文章正文与目录样式；`src/styles/ideas.css`：灵感的两个页面。
 - `public/images/avatar.jpg`：个人头像。同目录的 `avatar.avif` 和 `avatar.webp` 是首页使用的压缩版本，换头像时要一起重新生成。
 
 首页采用两栏个人介绍，文章页在宽屏使用左侧固定目录、右侧正文，在移动端将目录折叠到正文上方。文章列表不分页，一次展示全部已发布内容。
 
-配色取自头像插画。默认的深色模式是暖黑底配金色，浅色模式是米色纸面配砖红色，芥末黄用作高亮底色。标题使用衬线体，正文与界面使用无衬线体，日期、计数与代码使用等宽体，全部是系统字体。代码高亮的颜色同样是 `global.css` 里的变量，会随主题一起切换。设计借鉴 Polebug 的简洁导航、留白和阅读氛围，但页面、样式和内容均独立实现。
+配色取自头像插画。默认的深色模式是暖黑底配金色，浅色模式是米色纸面配砖红色，芥末黄用作高亮底色。标题使用衬线体，正文、界面、日期与计数使用无衬线体，代码使用等宽体，全部是系统字体。界面按 iOS 的两层结构组织：按钮、导航这类控件是 Liquid Glass 玻璃胶囊，列表放在比纸面稍亮的圆角卡片上，正文直接排在纸面上。代码高亮的颜色同样是 `global.css` 里的变量，会随主题一起切换。设计借鉴 Polebug 的简洁导航、留白和阅读氛围，但页面、样式和内容均独立实现。
 
 ## 启用灵感
 

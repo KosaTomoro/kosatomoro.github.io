@@ -1,9 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import PostList from './PostList.astro';
+import Icon from './Icon.astro';
 import { categories, type Post } from '../lib/posts';
 import type { CategoryName } from '../lib/categories';
 import { copy, getLocale, localPath, categoryName, articleCount } from '../i18n';
+import '../styles/blog.css';
 interface Props { posts: Post[]; category?: CategoryName }
 const { posts, category } = Astro.props;
 const locale = getLocale(Astro.url.pathname);
@@ -23,8 +25,8 @@ const t = copy(locale);
       </nav>
       <span class="item-count">{articleCount(posts.length, locale)}</span>
     </div>
-    {posts.length ? <PostList posts={posts} /> : <div class="empty-state"><h2>{t.emptyTitle}</h2><p>{t.emptyIntro}</p><a class="text-link" href={localPath('/blog/', locale)}>{t.otherWriting} →</a></div>}
-    <div class="browse-note"><a href={localPath('/archive/', locale)}>{t.byYear} →</a><a href={localPath('/tags/', locale)}>{t.browseTags} →</a><a href={localPath('/search/', locale)}>{t.fullSearch} →</a></div>
+    {posts.length ? <PostList posts={posts} /> : <div class="empty-state"><Icon name="sunrise" size={32} /><h2>{t.emptyTitle}</h2><p>{t.emptyIntro}</p><a class="btn-fill" href={localPath('/blog/', locale)}>{t.otherWriting}</a></div>}
+    <div class="browse-note"><a class="btn" href={localPath('/archive/', locale)}><Icon name="calendar" size={16} />{t.byYear}</a><a class="btn" href={localPath('/tags/', locale)}><Icon name="tag" size={16} />{t.browseTags}</a><a class="btn" href={localPath('/search/', locale)}><Icon name="search" size={16} />{t.fullSearch}</a></div>
   </div>
   <script is:inline>addEventListener('load',()=>{const n=document.querySelector('.category-tabs'),a=n?.querySelector('[aria-current]');if(a&&n.scrollWidth>n.clientWidth){n.dataset.s=1;n.scrollLeft=a.offsetLeft-(n.clientWidth-a.offsetWidth)/2}})</script>
 </Base>

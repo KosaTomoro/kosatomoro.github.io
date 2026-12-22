@@ -6,20 +6,34 @@
    Comments are stripped from the build, so this contract costs no bytes.
 
    Glass is for controls only: things you press or switch. Reading content
-   stays paper and ink. Glyphs are flat and single-colour; never put glass
-   inside glass. There are no sweeping sheens, hover lifts or heavy shadows.
-   The base ships tokens and one opt-in mechanism, not component classes.
-   Write your surface on your own selector, in your component's
+   never goes on glass: prose sits on the paper, and lists and single objects
+   sit on solid cards (--card and .group in global.css), as iOS separates its
+   control layer from its content layer. Glyphs are flat and single-colour;
+   never put glass inside glass. There are no sweeping sheens, hover lifts or
+   heavy shadows. The base ships tokens and one opt-in mechanism, not component
+   classes. Write your surface on your own selector, in your component's
    <style is:global>, from the recipes below.
+
+   BUTTONS come in four tiers, as on iOS; keep one or two prominent ones per view.
+     prominent  --gold fill, --on-gold text (600), the --lg-edge rim and
+                --lg-shadow; no blur, as it is opaque. The most likely action.
+     glass      the regular recipe, for a button standing on the paper: .btn in
+                global.css
+     bordered   --fill (pressed: --fill-press) and --accent text, for a button
+                inside a card or inside glass, where glass has nothing to blur.
+                A destructive one has --danger text and is never prominent.
+     plain      --accent text and no surface
+   Text fields are solid too: --card with a 1px --line-strong border, so typing
+   stays legible and the border keeps 3:1.
 
    TOKENS (light values on :root, dark on :root[data-theme='dark'])
    Regular glass: floating controls (nav capsule, search, theme, Copy link)
      --lg-fill          warm-white fill (light .62, dark .07)
      --lg-fill-hover    the fill a little brighter, for hover
-     --lg-blur          backdrop-filter value: blur(16px) saturate(150%)
-     --lg-edge          rim: 1px top light fading towards the sides, a darker
-                        bottom and a .5px hairline outline (box-shadow list).
-                        Also the rim of thin glass and of the tint.
+     --lg-blur          backdrop-filter value: blur(20px) saturate(150%)
+     --lg-edge          rim, as iOS 27 draws it: a bright 1px top light, a
+                        darker bottom and a darkened .5px outline (box-shadow
+                        list). Also the rim of thin glass and of the tint.
      --lg-shadow        soft two-step drop shadow (box-shadow list)
      --lg-border        0; 1px solid ButtonText in forced colours
    Track: recessed groove under a segmented control, the "/" keycap
@@ -85,7 +99,7 @@
    builds read only the prefixed one, so every blurred surface also needs its
    own rule, with the value written out (WebKit 26 drops the prefixed property
    when its value is a var()):
-   @supports not (backdrop-filter: none) { .your-glass { -webkit-backdrop-filter: blur(16px) saturate(150%); } }
+   @supports not (backdrop-filter: none) { .your-glass { -webkit-backdrop-filter: blur(20px) saturate(150%); } }
    Script note: do not read layout (offsetLeft, getBoundingClientRect…) while
    a page loads. Safari runs module scripts before applying the stylesheet,
    and an early read makes it fade links and buttons in from default colours.
@@ -115,8 +129,8 @@
 :root {
   --lg-fill: rgba(255, 253, 248, .62);
   --lg-fill-hover: rgba(255, 253, 248, .8);
-  --lg-blur: blur(16px) saturate(150%);
-  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, .9), inset 0 -1px 0 rgba(60, 40, 20, .1), 0 0 0 .5px rgba(60, 40, 20, .1);
+  --lg-blur: blur(20px) saturate(150%);
+  --lg-edge: inset 0 1px 0 #fff, inset 0 -1px 0 rgba(60, 40, 20, .1), 0 0 0 .5px rgba(60, 40, 20, .16);
   --lg-shadow: 0 1px 2px rgba(60, 40, 15, .06), 0 8px 20px -10px rgba(60, 40, 15, .25);
   --lg-border: 0;
   --lg-track: rgba(60, 40, 20, .06);
@@ -143,7 +157,7 @@
 :root[data-theme='dark'] {
   --lg-fill: rgba(255, 246, 230, .07);
   --lg-fill-hover: rgba(255, 246, 230, .1);
-  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -1px 0 rgba(0, 0, 0, .35), 0 0 0 .5px rgba(255, 240, 210, .1);
+  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 -1px 0 rgba(0, 0, 0, .35), 0 0 0 .5px rgba(0, 0, 0, .5);
   --lg-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 10px 24px -10px rgba(0, 0, 0, .6);
   --lg-track: rgba(255, 240, 210, .06);
   --lg-track-edge: inset 0 1px 2px rgba(0, 0, 0, .35);

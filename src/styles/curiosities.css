@@ -1,0 +1,18 @@
+/* The curiosities page. Imported by CuriositiesPage.astro; the shared rules stay in global.css. */
+.curiosities-heading { padding-bottom: var(--s-6); }
+.page-heading .curiosities-count { margin-top: var(--s-4); max-width: none; font-size: var(--fs-sm); font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+.curiosity-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line-strong); }
+.curiosity-item { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-6) 0; border-bottom: 1px solid var(--line); }
+.curiosity-number { padding-top: 5px; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; transition: color var(--ease); }
+.curiosity-item:hover .curiosity-number { color: var(--accent); }
+.curiosity-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-4); margin-bottom: var(--s-2); font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.curiosity-topic { display: inline-flex; align-items: center; gap: 7px; color: var(--accent); }
+.curiosity-topic::before { content: ''; width: 5px; height: 5px; background: currentColor; }
+.curiosity-meta time { font: var(--meta); letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+.curiosity-body h2 { font: 500 26px/1.45 var(--serif); letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
+.curiosity-body > p:not(.curiosity-meta) { max-width: 44em; margin-top: var(--s-2); font-size: var(--fs-md); line-height: 1.9; color: var(--secondary); }
+@media (max-width: 620px) {
+  .curiosity-item { grid-template-columns: 32px minmax(0, 1fr); gap: var(--s-3); padding: var(--s-5) 0; }
+  .curiosity-number { padding-top: 4px; font-size: var(--fs-xs); }
+  .curiosity-body h2 { font-size: 22px; }
+}

@@ -1,5 +1,6 @@
 ---
 import Header from '../components/Header.astro';
+import Icon from '../components/Icon.astro';
 import { site } from '../config';
 import { copy, getLocale, htmlLanguage, localPath, otherLocaleOf, otherPath, type Locale } from '../i18n';
 import { isoDateTime } from '../lib/dates';
@@ -92,7 +93,7 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     <footer class="site-footer shell">
       <div class="footer-identity"><a class="footer-name" href={localPath('/', locale)}>{site.name}</a><span>© {year} · {t.footer}</span></div>
       <div class="footer-links">
-        <a href={site.github} target="_blank" rel="noopener noreferrer">GitHub ↗<span class="sr-only">{t.newWindow}</span></a>
+        <a href={site.github} target="_blank" rel="noopener noreferrer">GitHub<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>
         <a href={localPath('/rss.xml', locale)}>RSS</a>
         <a href={localPath('/tags/', locale)}>{t.tags}</a>
         {/* Single-key shortcuts can be switched off (WCAG 2.1.4); the header script shows and runs this. */}

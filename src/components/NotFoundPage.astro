@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Icon from './Icon.astro';
 import { copy, getLocale, localPath } from '../i18n';
+import '../styles/not-found.css';
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 // GitHub Pages answers every missing URL with the Chinese 404.html. For a missing English URL that page

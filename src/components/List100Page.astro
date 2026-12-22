@@ -4,6 +4,7 @@ import ListProgress from './ListProgress.astro';
 import { copy, getLocale } from '../i18n';
 import { getPosts, postUrl } from '../lib/posts';
 import { orderedLifeList, type LifeStatus } from '../data/list100';
+import '../styles/list100.css';
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const items = orderedLifeList;

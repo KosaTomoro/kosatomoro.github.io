@@ -1,0 +1,26 @@
+/* The List100 page; the cell grid itself is shared with the home page. Imported by List100Page.astro; the shared rules stay in global.css. */
+.progress-summary { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-4); margin-bottom: var(--s-5); }
+.progress-count { display: flex; align-items: center; gap: var(--s-4); }
+.progress-count strong { font: 700 72px/.9 var(--serif); letter-spacing: -.02em; color: var(--accent); font-variant-numeric: lining-nums; }
+.progress-count > span { display: grid; font-size: var(--fs-lg); font-weight: 600; line-height: 1.5; }
+.progress-count small { font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.progress-note { font-size: var(--fs-sm); color: var(--muted); }
+.life-list { list-style: none; margin: var(--s-7) 0 0; padding: 0; border-top: 1px solid var(--line); }
+.life-item { display: grid; grid-template-columns: 28px 18px minmax(0, 1fr); gap: var(--s-4); align-items: start; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.life-number { font: var(--meta); line-height: 28px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.status-mark { position: relative; width: 18px; height: 18px; margin-top: 5px; border: 1px solid var(--line-strong); font-size: 0; }
+.life-item[data-status='doing'] .status-mark { border-color: var(--gold); background: linear-gradient(135deg, var(--gold) 50%, transparent 0); }
+.life-item[data-status='done'] .status-mark { border-color: var(--gold); background: var(--gold); }
+.life-item[data-status='done'] .status-mark::after { content: ''; position: absolute; left: 5px; top: 1px; width: 6px; height: 11px; border: solid var(--on-gold); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.life-item h2 { font-size: 17px; font-weight: 400; line-height: 28px; color: var(--prose); overflow-wrap: anywhere; }
+.life-item[data-status='done'] h2 { font-weight: 600; color: var(--text); }
+.life-item p { margin-top: var(--s-1); font-size: var(--fs-md); line-height: 1.7; color: var(--muted); }
+.life-item time { display: inline-block; margin: var(--s-1) var(--s-3) 0 0; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 940px) {
+  .list-progress.numbered > span { font-size: 0; }
+}
+@media (max-width: 620px) {
+  .progress-count strong { font-size: 56px; }
+  .life-list { margin-top: var(--s-6); }
+  .life-item { gap: var(--s-3); padding: 14px 0; }
+}

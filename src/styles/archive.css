@@ -1,0 +1,20 @@
+/* The archive. Imported by ArchivePage.astro; the shared rules stay in global.css. */
+.archive-year { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--s-6); padding: var(--s-6) 0; border-bottom: 1px solid var(--line); }
+.archive-year:first-child { padding-top: 0; }
+.archive-year-label h2 { font: 700 var(--fs-2xl)/1.2 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
+.archive-year-label > span { display: block; margin-top: var(--s-1); font-size: var(--fs-sm); color: var(--muted); }
+.archive-year ul { list-style: none; margin: 0; padding: 0; }
+.archive-year li a { display: flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2) 0; font-size: 17px; line-height: 1.6; }
+.archive-year li a span { order: 1; min-width: 0; overflow-wrap: anywhere; }
+.archive-year li a::after { content: ''; order: 2; flex: 1; min-width: var(--s-5); border-bottom: 1px dotted var(--line-strong); transform: translateY(-.3em); }
+.archive-year li time { order: 3; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+.archive-year li a:hover time { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .archive-year { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
+}
+@media (max-width: 620px) {
+  .archive-year { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-5) 0; }
+  .archive-year-label { display: flex; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-1); }
+  .archive-year-label > span { margin-top: 0; }
+  .archive-year li a { font-size: var(--fs-base); }
+}

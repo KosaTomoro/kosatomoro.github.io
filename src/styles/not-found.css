@@ -1,0 +1,8 @@
+/* The 404 page. Imported by NotFoundPage.astro; the shared rules stay in global.css. */
+.not-found { display: grid; justify-items: center; padding-block: var(--s-6); text-align: center; }
+.not-found-mark { color: var(--accent); margin-bottom: var(--s-4); }
+.not-found .eyebrow::after { content: ''; flex: none; width: 28px; height: 1px; background: var(--accent); }
+.error-number { margin-bottom: var(--s-4); font: 700 clamp(88px, 18vw, 168px)/1 var(--serif); letter-spacing: -.04em; font-variant-numeric: lining-nums; }
+.not-found h1 { margin-bottom: var(--s-3); font: 700 var(--fs-2xl)/1.35 var(--serif); text-wrap: balance; }
+.not-found > p:not(.eyebrow) { color: var(--secondary); }
+.not-found-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s-2) var(--s-6); margin-top: var(--s-5); }

@@ -1,0 +1,8 @@
+/* The tag cloud and the single tag page. Imported by TagsPage.astro; the shared rules stay in global.css. */
+.back-link { display: inline-block; font-size: var(--fs-md); color: var(--muted); }
+.compact-heading { margin-top: var(--s-5); }
+.tag-cloud { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+.tag-cloud a { display: inline-flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2) 14px; border: 1px solid var(--line-strong); font-size: var(--fs-md); line-height: 1.6; }
+.tag-cloud a:hover { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }
+.tag-count { font: 400 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag-cloud a:hover .tag-count { color: inherit; }

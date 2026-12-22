@@ -5,7 +5,8 @@
 // public/brand-mark.svg, light icon on the left and dark on the right, with the half chosen by the site theme.
 // Only the header and the 404 page use it; content, such as the article ornament, keeps the flat glyph.
 interface Props {
-  name: 'search' | 'sun' | 'moon' | 'sunrise' | 'link' | 'checkmark' | 'arrow-up-right';
+  name: 'search' | 'sun' | 'moon' | 'sunrise' | 'link' | 'checkmark' | 'arrow-up-right' | 'chevron-right' | 'chevron-left'
+    | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash';
   size?: number;
   variant?: 'glyph' | 'app';
 }
@@ -20,6 +21,16 @@ const paths = {
   link: 'M10.76 13.44A4.1 4.1 0 0 1 10.66 7.55L13.77 4.43A4.1 4.1 0 0 1 19.57 10.23L18.01 11.79M13.24 10.56A4.1 4.1 0 0 1 13.34 16.45L10.23 19.57A4.1 4.1 0 0 1 4.43 13.77L5.99 12.21',
   checkmark: 'M5 12.75l4.25 4.25L19 7.25',
   'arrow-up-right': 'M7 17 17 7M9 7h8v8',
+  'chevron-right': 'M9 5.25 15.75 12 9 18.75',
+  'chevron-left': 'M15 5.25 8.25 12 15 18.75',
+  'xmark-circle': 'M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM9.25 9.25l5.5 5.5M14.75 9.25l-5.5 5.5',
+  // doc.on.doc: the copy in front, the original peeking out behind its top left.
+  copy: 'M14.75 8.25V5.25a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2h3.5M11.25 8.25h7a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-8.5a2 2 0 0 1 2-2Z',
+  calendar: 'M6.25 5.25h11.5a2.5 2.5 0 0 1 2.5 2.5v10a2.5 2.5 0 0 1-2.5 2.5H6.25a2.5 2.5 0 0 1-2.5-2.5v-10a2.5 2.5 0 0 1 2.5-2.5ZM3.75 9.75h16.5M8 3.25v3.5M16 3.25v3.5',
+  // A luggage tag at 45 degrees: the square corner with its hole at the top left, the rounded end at the bottom right.
+  tag: 'M12.37 4.59L18.73 10.95A2 2 0 0 1 18.73 13.78L13.78 18.73A2 2 0 0 1 10.95 18.73L4.59 12.37L4.59 4.59ZM9.2 7.95a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z',
+  'arrow-clockwise': 'M15.88 6.29A7.75 7.75 0 1 1 12 5.25M10 2.75l2.75 2.5L10 7.75',
+  trash: 'M4.25 6.25h15.5M9.25 6.25v-1.5a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.5 1.5v1.5M6.25 6.25l.85 12.4a2 2 0 0 0 2 1.85h5.8a2 2 0 0 0 2-1.85l.85-12.4M10.25 10.25v6.5M13.75 10.25v6.5',
 };
 ---
 {variant === 'app'

@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro';
 import PostList from './PostList.astro';
 import { getPosts, postTags, tagUrl } from '../lib/posts';
 import { copy, getLocale, localPath, otherLocaleOf, tagName, articleCount } from '../i18n';
+import '../styles/tags.css';
 interface Props { tag?: string }
 const { tag } = Astro.props;
 const locale = getLocale(Astro.url.pathname);

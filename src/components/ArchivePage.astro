@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { getPosts, postUrl, dateLabel } from '../lib/posts';
 import { copy, getLocale, localPath, articleCount } from '../i18n';
+import '../styles/archive.css';
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const posts = await getPosts(locale);
@@ -15,6 +16,6 @@ const years = Map.groupBy(posts, ({ data }) => data.date.slice(0, 4));
       <ul>{yearPosts.map(post => <li><a href={postUrl(post)}><time datetime={post.data.date}>{dateLabel(post.data.date).slice(5)}</time><span>{post.data.title}</span></a></li>)}</ul>
     </section>)}</div>
     {!posts.length && <p class="empty-state">{t.noPosts}</p>}
-    <div class="browse-note"><a href={localPath('/blog/', locale)}>{t.viewSummaries} →</a></div>
+    <div class="browse-note"><a class="btn" href={localPath('/blog/', locale)}>{t.viewSummaries}</a></div>
   </div>
 </Base>

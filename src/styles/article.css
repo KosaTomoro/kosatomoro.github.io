@@ -32,7 +32,7 @@
 .article-toc li a:hover { color: var(--text); }
 .article-toc li a[aria-current='location'] { border-left-color: var(--accent); color: var(--accent); }
 .article-progress { flex: none; display: grid; grid-template-columns: 1fr auto; gap: var(--s-2); font: var(--label); font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.article-progress-value { font-family: var(--mono); letter-spacing: 0; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.article-progress-value { letter-spacing: 0; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .article-progress progress { grid-column: 1 / -1; display: block; width: 100%; height: 2px; border: 0; background: var(--line); appearance: none; }
 .article-progress progress::-webkit-progress-bar { background: var(--line); }
 .article-progress progress::-webkit-progress-value { background: var(--accent); }
@@ -163,7 +163,7 @@
 }
 .article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
 @supports not (backdrop-filter: none) {
-  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: blur(16px) saturate(150%); }
+  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: blur(20px) saturate(150%); }
 }
 
 @media (min-width: 621px) {

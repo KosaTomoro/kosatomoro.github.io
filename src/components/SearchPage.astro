@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Icon from './Icon.astro';
 import { copy, getLocale, localPath } from '../i18n';
+import '../styles/search.css';
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 ---
@@ -15,7 +16,7 @@ const t = copy(locale);
     <p id="search-status" class="search-status" role="status" aria-live="polite">{t.searchStart}</p>
     <div id="search-results" class="search-results" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
     <noscript><p>{t.noScript}</p></noscript>
-    <div class="browse-note"><a href={localPath('/archive/',locale)}>{t.archive} →</a><a href={localPath('/tags/',locale)}>{t.tags} →</a></div>
+    <div class="browse-note"><a class="btn" href={localPath('/archive/',locale)}><Icon name="calendar" size={16} />{t.archive}</a><a class="btn" href={localPath('/tags/',locale)}><Icon name="tag" size={16} />{t.tags}</a></div>
   </div>
 </Base>
 <script>

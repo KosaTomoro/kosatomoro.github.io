@@ -128,6 +128,8 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     if (keyed || type === 'pointerdown') control.dataset.lgDown = '';
   };
   for (const type of ['pointerover', 'pointermove', 'pointerdown', 'keydown']) addEventListener(type, glow);
+  // Safari on iOS applies :active, which lights the pressed row of a list, only once a touch listener exists.
+  addEventListener('touchstart', () => {}, { passive: true });
   for (const type of ['pointerup', 'pointercancel', 'keyup', 'pagehide']) {
     addEventListener(type, () => document.querySelectorAll<HTMLElement>('[data-lg-down]').forEach((control) => delete control.dataset.lgDown));
   }
