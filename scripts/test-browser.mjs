@@ -374,10 +374,15 @@ try {
   if (await evaluate(`document.querySelectorAll('.video-media').length`) >= 2) {
     await until(`document.querySelectorAll('.video-cover:not([hidden])').length >= 2`, 'the cover buttons the script shows');
     // On a desktop width the video row keeps to the column: the same edges as the header, the section headings and the facts card.
+    // Chrome answers clearDeviceMetricsOverride before the page has its own width back, so a box measured straight
+    // after it can still belong to the 1280px layout. Each switch waits until the page reports the new width.
+    const ownWidth = await evaluate('innerWidth');
     await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await until('innerWidth === 1280', 'the desktop width');
     const edges = await evaluate(`[...document.querySelectorAll('.site-header, .curiosities-section-heading, .video-list, .curiosity-list')]
       .map((block) => { const box = block.getBoundingClientRect(); return box.left + ',' + box.right; })`);
     await send('Emulation.clearDeviceMetricsOverride');
+    await until(`innerWidth === ${ownWidth}`, 'the window\'s own width again');
     assert.equal(new Set(edges).size, 1, `the video row should line up with the header, the headings and the facts card: ${edges.join(' | ')}`);
     await evaluate(`document.querySelectorAll('.video-media').forEach((media) => { media.dataset.embed = 'about:blank'; }), true`);
     const rect = (selector) => `JSON.stringify((({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()))`;
