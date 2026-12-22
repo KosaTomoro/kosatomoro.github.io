@@ -12,6 +12,8 @@ export const localPath = (path: string, locale: Locale = 'zh') => locale === 'en
 export const otherPath = (path: string) => localPath(withoutLocale(path), otherLocaleOf(getLocale(path)));
 export const readingTime = (minutes: number, locale: Locale, short = false) => locale === 'zh' ? `${short ? '' : '约 '}${minutes} 分钟` : `${minutes} min${short ? '' : ' read'}`;
 export const articleCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 篇文章` : `${count} ${count === 1 ? 'post' : 'posts'}`;
+export const videoCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 支视频` : `${count} ${count === 1 ? 'video' : 'videos'}`;
+export const curiosityCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 条收藏` : `${count} ${count === 1 ? 'entry' : 'entries'}`;
 export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categories.find(({ name }) => name === category)?.en ?? category;
 // Every tag that a translated post uses needs an English name and an English URL slug. A tag written in
 // Latin letters (AI, CSS) is its own English name, with a lower-case slug. A Chinese tag missing from
@@ -39,6 +41,8 @@ const zh = {
   about: '关于', blog: '文章', archive: '归档', tags: '标签', search: '搜索',
   curiosities: '没用的小玩意', curiositiesEyebrow: '无用之用', curiositiesIntro: '一些没什么用、但知道了会开心一下的小知识。想到了，就收在这里。',
   curiositiesEmpty: '还没有收藏。第一条小知识，正在路上。',
+  videos: '影像', facts: '小知识', videoDuration: '时长',
+  playVideo: '播放视频：{title}', videoPlayer: 'YouTube 视频：{title}', watchOnYouTube: '在 YouTube 观看',
   description: '记录技术实践、阅读与生活。在这里，让想法慢慢长成文字。',
   nav: '主导航', skip: '跳到正文', newWindow: '（新窗口）',
   switchLight: '切换到浅色主题', switchDark: '切换到深色主题',
@@ -83,6 +87,8 @@ const en: Record<keyof typeof zh, string> = {
   about: 'About', blog: 'Blog', archive: 'Archive', tags: 'Tags', search: 'Search',
   curiosities: 'Curiosities', curiositiesEyebrow: 'A cabinet of curiosities', curiositiesIntro: 'Small facts with no practical use, kept because they are a little bit delightful.',
   curiositiesEmpty: 'Nothing collected yet. The first small fact is on its way.',
+  videos: 'Videos', facts: 'Small facts', videoDuration: 'Duration',
+  playVideo: 'Play video: {title}', videoPlayer: 'YouTube video: {title}', watchOnYouTube: 'Watch on YouTube',
   description: 'Notes on software, reading, and everyday life. A place to turn thoughts into words.',
   nav: 'Main navigation', skip: 'Skip to content', newWindow: ' (opens in a new tab)',
   switchLight: 'Switch to light theme', switchDark: 'Switch to dark theme',

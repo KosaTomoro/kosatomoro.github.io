@@ -184,7 +184,9 @@ test('trivia collection and book-review category publish in both languages', () 
     assert.match(html, prefix ? /Curiosities/ : /没用的小玩意/);
     assert.match(html, prefix ? /hreflang="zh-CN"/ : /hreflang="en"/);
     assert.match(html, new RegExp(`href="/${prefix}curiosities/"`));
-    const items = [...html.matchAll(/<li class="curiosity-item">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h2>([^<]+)<\/h2>/g)];
+    // The facts are a section of the page, under their own h2, so each fact's title is an h3.
+    assert.match(html, prefix ? /<h2 id="facts-title">Small facts<\/h2>/ : /<h2 id="facts-title">小知识<\/h2>/);
+    const items = [...html.matchAll(/<li class="curiosity-item">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h3>([^<]+)<\/h3>/g)];
     // The collection may be empty; then the page says so instead of listing nothing.
     if (items.length === 0) assert.match(html, /class="empty-state"/);
     assert.deepEqual(items.map(([, number]) => number), items.map((_, index) => String(index + 1).padStart(2, '0')));
@@ -192,6 +194,34 @@ test('trivia collection and book-review category publish in both languages', () 
   }
   assert.ok(existsSync(join(dist, 'blog/category/book-notes/index.html')));
   assert.ok(existsSync(join(dist, 'en/blog/category/book-notes/index.html')));
+});
+
+// Videos from src/data/videos.ts: a cover served by the site, a button the script shows, and a link to YouTube.
+// The page loads nothing from YouTube; the script builds the player from data-embed only after a click.
+test('Curiosities videos show their own covers and contact YouTube only after a click', () => {
+  for (const prefix of ['', 'en/']) {
+    const html = read(`${prefix}curiosities/index.html`);
+    const cards = [...html.matchAll(/<li class="video-card">([\s\S]*?)<\/li>/g)].map(([, card]) => card);
+    if (!cards.length) { assert.doesNotMatch(html, /class="video-list"/); continue; }
+    assert.match(html, prefix ? /<h2 id="videos-title">Videos<\/h2><p>(\d+) videos?<\/p>/ : /<h2 id="videos-title">影像<\/h2><p>(\d+) 支视频<\/p>/);
+    assert.equal(Number(html.match(prefix ? /(\d+) videos?</ : /(\d+) 支视频</)[1]), cards.length, 'the count matches the cards');
+    assert.ok(html.indexOf('id="videos-title"') < html.indexOf('id="facts-title"'), 'the videos come before the small facts');
+    const dates = cards.map((card) => card.match(/<time datetime="(\d{4}-\d{2}-\d{2})">/)?.[1]);
+    assert.deepEqual(dates, dates.toSorted().reverse(), 'videos run newest first');
+    for (const card of cards) {
+      const id = card.match(/data-embed="https:\/\/www\.youtube-nocookie\.com\/embed\/([\w-]{11})\?autoplay=1&amp;playsinline=1&amp;rel=0&amp;hl=(?:zh-CN|en)"/)?.[1];
+      assert.ok(id, `${prefix}curiosities: each video names its youtube-nocookie player`);
+      assert.match(card, new RegExp(`hl=${prefix ? 'en' : 'zh-CN'}"`), 'the player speaks the page language');
+      assert.match(card, /data-title="[^"]+"/);
+      assert.match(card, /<img src="\/images\/[^"]+" alt="" width="\d+" height="\d+"/, 'the cover is served by the site and sized by the build');
+      assert.match(card, /<time class="video-duration" datetime="PT(?:\d+H)?(?:\d+M)?\d+S">/);
+      assert.match(card, /<button class="video-cover" type="button" hidden>/, 'the cover becomes a button only when the script runs');
+      assert.match(card, new RegExp(`<a class="text-link video-link" href="https://www\\.youtube\\.com/watch\\?v=${id}" target="_blank" rel="noopener noreferrer">`));
+    }
+    // Nothing on the page loads from YouTube or Google: no player, picture, script or preconnect.
+    assert.doesNotMatch(html, /<iframe|\s(?:src|srcset)="[^"]*(?:youtube|ytimg|googlevideo|ggpht|google)/);
+    assert.doesNotMatch(html, /<link\b[^>]*(?:youtube|ytimg|googlevideo|ggpht|google)/);
+  }
 });
 
 test('bilingual pages, alternates, RSS and search indexes are complete', () => {

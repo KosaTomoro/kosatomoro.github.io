@@ -1,7 +1,8 @@
 // Drive the site's browser scripts in headless Chrome.
 //
 // First the scripts every visitor runs: the theme and shortcut setting of a page restored
-// from the back/forward cache, the search Retry button, and the copy buttons on an article.
+// from the back/forward cache, the search Retry button, the copy buttons on an article, and
+// the video covers on the Curiosities page.
 // Then the Ideas pages, against a local stand-in for Supabase.
 //
 // The real service sits behind GitHub, so the stand-in plays both parts: /authorize sends
@@ -364,6 +365,41 @@ try {
   assert.deepEqual(await evaluate(copyStatuses), announced, 'a second click should keep the announcement as long as the label');
   await until(`JSON.stringify(${copyLabels}) === ${JSON.stringify(JSON.stringify(labels))} && ${copyStatuses}.every((status) => status === '')`, 'the copy labels after the confirmation', 3_000);
 
+  // D. A Curiosities cover plays its video in place: the player takes the cover's box and the focus, a key
+  //    meant for the player is no site shortcut, and starting another video puts the first cover back. The
+  //    players are pointed at about:blank here, so the test never contacts YouTube; tests/artifacts.test.mjs
+  //    checks the real addresses. It needs two videos in src/data/videos.ts.
+  await open('/curiosities/');
+  await until(`document.readyState === 'complete'`, 'the Curiosities page');
+  if (await evaluate(`document.querySelectorAll('.video-media').length`) >= 2) {
+    await until(`document.querySelectorAll('.video-cover:not([hidden])').length >= 2`, 'the cover buttons the script shows');
+    // On a desktop width the video row keeps to the column: the same edges as the header, the section headings and the facts card.
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    const edges = await evaluate(`[...document.querySelectorAll('.site-header, .curiosities-section-heading, .video-list, .curiosity-list')]
+      .map((block) => { const box = block.getBoundingClientRect(); return box.left + ',' + box.right; })`);
+    await send('Emulation.clearDeviceMetricsOverride');
+    assert.equal(new Set(edges).size, 1, `the video row should line up with the header, the headings and the facts card: ${edges.join(' | ')}`);
+    await evaluate(`document.querySelectorAll('.video-media').forEach((media) => { media.dataset.embed = 'about:blank'; }), true`);
+    const rect = (selector) => `JSON.stringify((({ x, y, width, height }) => ({ x, y, width, height }))(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect()))`;
+    const coverBox = await evaluate(rect('.video-card:nth-child(1) .video-media'));
+    await click('.video-card:nth-child(1) .video-cover');
+    await until(`!!document.querySelector('.video-card:nth-child(1) iframe')`, 'the first player');
+    assert.deepEqual(await evaluate(`(() => {
+      const player = document.querySelector('.video-card:nth-child(1) iframe');
+      return [player.title === player.parentElement.dataset.title, player.referrerPolicy, player.allow.includes('autoplay'), player.allowFullscreen,
+        document.activeElement === player, player.parentElement.querySelector('.video-cover').hidden];
+    })()`), [true, 'strict-origin-when-cross-origin', true, true, true, true], 'the player should be titled, send a referrer, allow autoplay and fullscreen, and take the focus from the hidden cover');
+    assert.equal(await evaluate(rect('.video-card:nth-child(1) iframe')), coverBox, 'the player should fill the cover\'s box exactly');
+    assert.equal(await evaluate(rect('.video-card:nth-child(1) .video-media')), coverBox, 'the box should not move or resize');
+    await evaluate(`document.querySelector('.video-card:nth-child(1) iframe').dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true })), true`);
+    await wait(300);
+    assert.equal(await evaluate('location.pathname'), '/curiosities/', 'L meant for the player should not open List100');
+    await click('.video-card:nth-child(2) .video-cover');
+    await until(`!!document.querySelector('.video-card:nth-child(2) iframe')`, 'the second player');
+    assert.deepEqual(await evaluate(`[document.querySelectorAll('iframe').length, ...[...document.querySelectorAll('.video-card:nth-child(1) :is(.video-cover, .video-duration)')].map((part) => part.hidden)]`),
+      [1, false, false], 'one video plays at a time, and the first cover and its duration come back');
+  }
+
   // --- Ideas ---------------------------------------------------------------------------
   // The editor asks in a dialog before it drops unsaved text or deletes an idea.
   const dialogOpen = `document.querySelector('[data-confirm-dialog]').open`;
@@ -620,7 +656,7 @@ try {
   write = await saveDraft(['较早的草稿，改过']);
   assert.equal(write.p_revision, 2, 'a listed draft should carry the revision it was saved with');
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, and saving, switching and deleting drafts.');
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, and saving, switching and deleting drafts.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

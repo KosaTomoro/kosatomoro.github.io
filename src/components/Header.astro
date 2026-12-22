@@ -77,7 +77,8 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   const row = here?.parentElement;
   if (here && row) addEventListener('load', () => { row.scrollLeft = here.offsetLeft - (row.clientWidth - here.offsetWidth) / 2; });
   // Single-key navigation: each header link carries data-key; "/" focuses search. The footer switch turns
-  // the keys off (stored locally), and Shift is ignored so a stray capital letter never navigates.
+  // the keys off (stored locally), and Shift is ignored so a stray capital letter never navigates. Keys
+  // meant for an embedded player, such as a video still loading in a focused frame, are left alone.
   const shortcutToggle = document.querySelector<HTMLButtonElement>('.shortcut-toggle');
   let shortcutsOn = true;
   try { shortcutsOn = localStorage.getItem('shortcuts') !== 'off'; } catch {}
@@ -93,7 +94,7 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   document.addEventListener('keydown', (event) => {
     if (!shortcutsOn || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat) return;
     if (event.shiftKey && event.key !== '/') return;
-    if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable], dialog')) return;
+    if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable], dialog, iframe')) return;
     const link = [...document.querySelectorAll<HTMLAnchorElement>('.site-header [data-key]')].find(item => item.dataset.key === event.key.toLowerCase());
     if (!link) return;
     event.preventDefault();
