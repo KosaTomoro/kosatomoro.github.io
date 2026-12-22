@@ -13,42 +13,51 @@
 .about-body .about-welcome { margin-bottom: var(--s-3); color: var(--text); }
 .about-body p:last-child { margin-bottom: 0; }
 
+/* The profile reads like an iOS contact card: the portrait on a card with concentric corners, the birth date as one
+   row, and the work history under its own small heading, on a card with the timeline inside. */
 .about-profile { grid-area: profile; align-self: start; min-width: 0; }
-.profile-portrait { position: relative; padding: var(--s-2); border: 1px solid var(--line-strong); background: var(--surface); }
-.profile-portrait::after { content: ''; position: absolute; right: -4px; bottom: -4px; width: 7px; height: 7px; background: var(--accent); }
+.profile-portrait, .birth { background: var(--grain), var(--card); box-shadow: var(--card-edge); }
+.profile-portrait { --r: var(--r-lg); --pad: var(--s-2); padding: var(--pad); border-radius: var(--r); }
 .profile-portrait picture { display: block; }
-.profile-portrait img { width: 100%; height: auto; }
+.profile-portrait img { width: 100%; height: auto; border-radius: calc(var(--r) - var(--pad)); }
 .profile-details { padding-top: var(--s-4); }
-.birth { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); color: var(--muted); }
+.birth { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); padding: 10px 16px; border-radius: var(--r-md); font-size: var(--fs-sm); color: var(--secondary); }
 .birth time { font: var(--meta); color: var(--text); font-variant-numeric: tabular-nums; }
-.experience { margin-top: var(--s-4); }
-.experience h2 { font-size: var(--fs-xs); font-weight: 400; line-height: 1.6; color: var(--muted); }
-.experience ol { display: grid; gap: var(--s-3); list-style: none; margin: var(--s-3) 0 0 2px; padding: 0 0 0 var(--s-4); border-left: 1px solid var(--line-strong); }
+.experience { margin-top: var(--s-5); }
+.experience h2 { padding-inline: 16px; font-size: var(--fs-sm); font-weight: 600; line-height: 1.6; color: var(--secondary); }
+/* The timeline runs down the card at --x; each job's dot sits on it, ringed in the card's colour. */
+.experience ol { --x: 20px; --gap: 16px; --pt: 14px; display: grid; gap: var(--s-3); list-style: none; margin: var(--s-2) 0 0; padding: var(--pt) 16px var(--pt) calc(var(--x) + var(--gap)); border-radius: var(--r-lg); background: linear-gradient(var(--line-strong), var(--line-strong)) var(--x) var(--pt) / 1px calc(100% - 2 * var(--pt)) no-repeat, var(--grain), var(--card); box-shadow: var(--card-edge); }
 .experience ol li { position: relative; display: grid; gap: 1px; }
-.experience ol li::before { content: ''; position: absolute; left: calc(-1 * var(--s-4) - 3px); top: 7px; width: 5px; height: 5px; background: var(--accent); }
+.experience ol li::before { content: ''; position: absolute; left: calc(-3px - var(--gap)); top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--card); }
 .experience-period { font: 400 var(--fs-xs)/1.6 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .experience-job { font-size: var(--fs-md); font-weight: 600; line-height: 1.5; }
 .experience-role { font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); }
 
-.home-journal { display: grid; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; gap: var(--s-8); margin-top: var(--s-8); padding-top: var(--s-6); border-top: 1px solid var(--line-strong); }
+.home-journal { display: grid; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; gap: var(--s-8); margin-top: var(--s-8); padding-top: var(--s-6); border-top: .5px solid var(--line); }
 .home-section { min-width: 0; }
-.section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
-.section-heading h2 { display: flex; align-items: center; gap: var(--s-3); font: 500 var(--fs-xl)/1.3 var(--serif); }
-.section-heading h2::before { content: ''; width: 5px; height: 5px; background: var(--accent); }
-.section-heading .text-link { font-size: var(--fs-sm); color: var(--secondary); }
-.home-progress { display: block; padding: var(--s-5); border: 1px solid var(--line); background: var(--surface); }
-.home-progress:hover { border-color: var(--accent); color: inherit; background: var(--soft); }
+/* A section header in the App Store manner: the title, and a text button with a chevron that opens the full list. */
+.section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); }
+.section-heading h2 { font: 500 var(--fs-xl)/1.3 var(--serif); }
+.section-heading .text-link { font-size: var(--fs-sm); }
+/* List100 as a widget: a larger card that opens the list. Like a row it lights up on hover and darkens while pressed,
+   with an inset shadow over the card, and nothing moves. */
+.home-progress { display: block; padding: var(--s-5); border-radius: var(--r-xl); background: var(--grain), var(--card); box-shadow: var(--card-edge); transition: box-shadow var(--lg-dur) var(--lg-ease); }
+.home-progress:hover { color: inherit; }
 .home-progress-heading, .home-progress-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .home-progress-heading svg { color: var(--accent); }
 .home-progress-title { font: 500 26px/1.2 var(--serif); letter-spacing: -.02em; }
 .home-progress-intro { margin-top: var(--s-2); font-size: var(--fs-sm); line-height: 1.7; color: var(--secondary); }
 .home-progress .list-progress { grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; margin-block: var(--s-5); }
-.home-progress-bottom { padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.home-progress-bottom { padding-top: var(--s-3); border-top: .5px solid var(--line); }
 .home-progress-value { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .home-progress-value strong { font-size: 20px; font-weight: 400; color: var(--accent); }
-.home-progress-arrow { color: var(--accent); font-size: 23px; line-height: 1; transition: transform var(--ease); }
-.home-progress:hover .home-progress-arrow { transform: translate(2px, -2px); }
-.home-section .group { margin-top: var(--s-4); }
+.home-progress-arrow { width: 8px; height: 14px; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; transition: background-color var(--lg-dur) var(--lg-ease); }
+@media (hover: hover) {
+  .home-progress:hover { box-shadow: inset 0 0 0 100vmax var(--fill), var(--card-edge); }
+  .home-progress:hover .home-progress-arrow { background-color: var(--accent); }
+}
+.home-progress:active { box-shadow: inset 0 0 0 100vmax var(--fill-press), var(--card-edge); transition-duration: 0s; }
+.home-section .group { margin-top: var(--s-3); }
 .home-section .post-row { --chev-y: calc(var(--s-5) + 3px); grid-template-columns: minmax(0, 1fr); gap: var(--s-3); padding-block: var(--s-5); }
 .home-section .post-date { align-items: baseline; padding: 0; }
 .home-section .post-date time { width: auto; }
@@ -74,13 +83,13 @@
   .intro-line { font-size: 23px; }
   .about-body { margin-top: var(--s-5); }
   .about-body p { font-size: 14px; }
-  .about-profile { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--s-5); margin-top: var(--s-6); padding-top: var(--s-5); border-top: 1px solid var(--line); }
-  .profile-portrait { align-self: start; }
-  .profile-portrait { padding: 5px; }
+  .about-profile { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--s-5); margin-top: var(--s-6); padding-top: var(--s-5); border-top: .5px solid var(--line); }
+  .profile-portrait { --r: var(--r-md); --pad: 5px; align-self: start; }
   .profile-details { padding: 0; }
-  .birth { padding-bottom: var(--s-2); }
-  .experience { margin-top: var(--s-2); }
-  .experience ol { gap: var(--s-2); margin-top: var(--s-2); }
+  .birth { padding: 8px 12px; }
+  .experience { margin-top: var(--s-3); }
+  .experience h2 { padding-inline: 12px; }
+  .experience ol { --x: 14px; --gap: 12px; --pt: 12px; gap: var(--s-2); padding-right: 12px; }
   .experience-job { font-size: var(--fs-sm); }
   .experience-role { font-size: var(--fs-xs); }
   .home-journal { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); margin-top: var(--s-7); padding-top: var(--s-5); }

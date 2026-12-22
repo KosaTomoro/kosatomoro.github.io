@@ -64,7 +64,7 @@ img, svg { display: block; }
 img { max-width: 100%; }
 h1, h2, h3, p { margin: 0; }
 [hidden] { display: none !important; }
-mark { padding-inline: 2px; background: var(--gold); color: var(--on-gold); }
+mark { padding-inline: 2px; border-radius: var(--r-xs); background: var(--gold); color: var(--on-gold); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .skip-link { position: fixed; left: var(--s-5); top: -100px; z-index: 20; padding: var(--s-2) var(--s-4); border-radius: 999px; background: var(--gold); color: var(--on-gold); font: var(--label); }
 .skip-link:focus { top: var(--s-3); color: var(--on-gold); }
@@ -178,21 +178,27 @@ a.language-switch:hover { color: var(--lg-text); }
 }
 
 /* ---------- Shared pieces ---------- */
-.eyebrow { display: flex; align-items: center; gap: var(--s-3); margin-bottom: var(--s-4); font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.eyebrow::before { content: ''; flex: none; width: 5px; height: 5px; background: var(--accent); }
+/* The small heading over a title, set the way App Store sets one over a Today card: spaced capitals and no mark. */
+.eyebrow { margin-bottom: var(--s-4); font: 600 var(--fs-sm)/1.6 var(--sans); letter-spacing: .04em; text-transform: uppercase; color: var(--secondary); }
 .page-heading { margin-bottom: var(--s-7); }
 .page-heading h1 { font: 700 var(--fs-3xl)/1.2 var(--serif); letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
 .page-heading p:not(.eyebrow) { max-width: 36em; margin-top: var(--s-3); font-size: var(--fs-lg); color: var(--secondary); }
 .text-link { font-size: var(--fs-md); color: var(--accent); }
 .text-link:hover { text-decoration: underline; }
 button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
-/* Buttons (the four tiers are in liquid-glass.css). .btn is glass, for a control standing on the paper; .btn-fill
-   is bordered, for one inside a card, where glass would have nothing to blur. */
-.btn, .btn-fill { --lg-press: 1; display: inline-flex; align-items: center; gap: 6px; height: var(--lg-h); padding: 0 16px; border: var(--lg-border); border-radius: 999px; font: var(--lg-font); letter-spacing: -.005em; white-space: nowrap; transition: var(--lg-transition); }
+/* A text button that opens a list ends in the rows' disclosure chevron. */
+.chev { display: inline-flex; align-items: center; gap: 4px; }
+.chev::after { content: ''; width: 7px; height: 12px; background: currentColor; mask: var(--chevron) center / contain no-repeat; }
+/* Buttons (the four tiers are in liquid-glass.css): .btn-prominent for the likeliest action, .btn (glass) for a control
+   standing on the paper, .btn-fill (bordered) for one inside a card or inside glass, where glass would have nothing
+   to blur, and .text-link. */
+.btn, .btn-fill, .btn-prominent { --lg-press: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--lg-h); padding: 0 16px; border: var(--lg-border); border-radius: 999px; font: var(--lg-font); letter-spacing: -.005em; white-space: nowrap; transition: var(--lg-transition); }
 .btn { background: var(--lg-light, none), var(--lg-fill); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge), var(--lg-shadow); isolation: isolate; color: var(--lg-text); }
 .btn-fill { background: var(--lg-light, none), var(--fill); color: var(--accent); }
+.btn-prominent, .btn-prominent:hover { background: var(--lg-light, none), var(--gold); box-shadow: var(--lg-edge), var(--lg-shadow); font-weight: 600; color: var(--on-gold); }
 .btn svg { margin-left: -2px; color: var(--lg-text-2); }
-.btn:focus-visible, .btn-fill:focus-visible { outline-color: var(--lg-focus); outline-offset: 2px; }
+.btn:focus-visible, .btn-fill:focus-visible, .btn-prominent:focus-visible { outline-color: var(--lg-focus); outline-offset: 2px; }
+.btn:disabled, .btn-fill:disabled, .btn-prominent:disabled { opacity: .55; pointer-events: none; }
 @media (hover: hover) {
   .btn:hover { background-color: var(--lg-fill-hover); color: var(--lg-text); }
   .btn-fill:hover { background-color: var(--fill-press); color: var(--accent); }
@@ -214,11 +220,11 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 .empty-state h2 { font: 600 var(--fs-xl)/1.35 var(--serif); color: var(--text); }
 .empty-state .btn-fill { margin-top: var(--s-3); }
 
-/* One cell per List100 slot: blank, written down, or done. */
+/* One cell per List100 slot: blank, written down, tinted while under way (its number stays legible), or done. */
 .list-progress { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 6px; }
-.list-progress > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); font: 500 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.list-progress > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 22%; font: 500 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-progress > .todo, .list-progress > .doing { border-color: var(--line-strong); }
-.list-progress > .doing { background: linear-gradient(135deg, var(--gold) 50%, transparent 0); }
+.list-progress > .doing { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 35%, transparent); color: var(--text); }
 .list-progress > .done { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }
 
 /* ---------- Post list ---------- */

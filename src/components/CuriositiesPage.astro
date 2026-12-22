@@ -21,7 +21,7 @@ const count = locale === 'zh'
       <p class="curiosities-count">{count}</p>
     </header>
     {entries.length
-      ? <ol class="curiosity-list">{entries.map((entry, index) => {
+      ? <ol class="curiosity-list group">{entries.map((entry, index) => {
         const text = entry[locale];
         return <li class="curiosity-item">
           <span class="curiosity-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>

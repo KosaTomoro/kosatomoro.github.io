@@ -11,10 +11,10 @@ const t = copy(locale);
     <header class="page-heading"><p class="eyebrow">{t.searchEyebrow}</p><h1>{t.search}</h1><p>{t.searchIntro}</p></header>
     <form id="search-form" role="search" autocomplete="off">
       <label class="sr-only" for="search-input">{t.searchLabel}</label>
-      <div class="search-field"><span class="search-prompt"><Icon name="search" size={18} /></span><input id="search-input" name="q" type="search" placeholder={t.searchPlaceholder} /><button type="submit">{t.search} <span aria-hidden="true">↵</span></button></div>
+      <div class="search-field"><span class="search-prompt"><Icon name="search" size={18} /></span><input id="search-input" name="q" type="search" placeholder={t.searchPlaceholder} /><button class="btn-prominent" type="submit">{t.search} <span aria-hidden="true">↵</span></button></div>
     </form>
     <p id="search-status" class="search-status" role="status" aria-live="polite">{t.searchStart}</p>
-    <div id="search-results" class="search-results" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
+    <div id="search-results" class="search-results group" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
     <noscript><p>{t.noScript}</p></noscript>
     <div class="browse-note"><a class="btn" href={localPath('/archive/',locale)}><Icon name="calendar" size={16} />{t.archive}</a><a class="btn" href={localPath('/tags/',locale)}><Icon name="tag" size={16} />{t.tags}</a></div>
   </div>
@@ -46,14 +46,16 @@ const t = copy(locale);
     const url = new URL(window.location.href);
     if (query) url.searchParams.set('q', query); else url.searchParams.delete('q');
     history.replaceState(null, '', url);
-    if (!query) { status.textContent = t.start!; return; }
-    status.textContent = t.searching!;
+    if (!query) { delete status.dataset.busy; status.textContent = t.start!; return; }
+    // An activity indicator shows beside the status until this search settles.
+    status.textContent = t.searching!; status.dataset.busy = '';
     try {
       const engine = await loadSearch();
       const response = await engine.search(query);
       if (request !== sequence) return;
       const matches = await Promise.all(response.results.slice(0, 30).map((result) => result.data()));
       if (request !== sequence) return;
+      delete status.dataset.busy;
       status.textContent = message(response.results.length, query);
       for (const match of matches) {
         const item = document.createElement('article');
@@ -78,9 +80,10 @@ const t = copy(locale);
       }
     } catch {
       if (request !== sequence) return;
+      delete status.dataset.busy;
       status.textContent = (import.meta.env.DEV ? t.dev : t.failure)!;
       const retry = document.createElement('button');
-      retry.type = 'button'; retry.className = 'text-link'; retry.textContent = t.retry!;
+      retry.type = 'button'; retry.className = 'btn btn-retry'; retry.textContent = t.retry!;
       // search() removes this button at once, so move focus first. The submit button rather than the
       // field, so that tapping Retry on a touch screen does not open the keyboard over the results.
       retry.addEventListener('click', () => { form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus(); void search(); });

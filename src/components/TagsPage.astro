@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import PostList from './PostList.astro';
+import Icon from './Icon.astro';
 import { getPosts, postTags, tagUrl } from '../lib/posts';
 import { copy, getLocale, localPath, otherLocaleOf, tagName, articleCount } from '../i18n';
 import '../styles/tags.css';
@@ -17,7 +18,7 @@ const alternate = tag ? (otherPosts.some(({data}) => data.tags.includes(tag)) ? 
 ---
 <Base title={tag ? `${t.tags}: ${tagName(tag,locale)}` : t.tags} description={tag ? `#${tagName(tag,locale)} · ${articleCount(selected.length,locale)}` : t.tagsIntro} alternate={alternate}>
   <div class="shell page-content">
-    {tag && <a class="back-link" href={localPath('/tags/',locale)}>← {t.allTags}</a>}
+    {tag && <a class="btn back-link" href={localPath('/tags/',locale)}><Icon name="chevron-left" size={14} />{t.allTags}</a>}
     <header class:list={['page-heading', {'compact-heading':tag}]}>
       <p class="eyebrow">{tag ? t.topic : t.tagsEyebrow}</p><h1>{tag ? `#${tagName(tag,locale)}` : t.tags}</h1>
       <p>{tag ? articleCount(selected.length,locale) : t.tagsIntro}</p>

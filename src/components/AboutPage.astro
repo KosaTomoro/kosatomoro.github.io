@@ -42,14 +42,14 @@ const [firstName, ...lastName] = site.name.split(' ');
     </article>
     <div class="home-journal">
       {recent.length > 0 && <section class="home-section" aria-labelledby="recent-title">
-        <div class="section-heading"><h2 id="recent-title">{t.recent}</h2><a class="text-link" href={localPath('/blog/', locale)}>{t.allPosts} <span aria-hidden="true">↗</span></a></div>
+        <div class="section-heading"><h2 id="recent-title">{t.recent}</h2><a class="text-link chev" href={localPath('/blog/', locale)}>{t.allPosts}</a></div>
         <PostList posts={recent} headingLevel="h3" />
       </section>}
       <a class="home-progress" href={localPath('/list-100/', locale)}>
         <div class="home-progress-heading"><span class="home-progress-title">List100</span><Icon name="sunrise" size={25} /></div>
         <p class="home-progress-intro">{t.listIntro}</p>
         <ListProgress />
-        <div class="home-progress-bottom"><span class="home-progress-value"><strong>{String(completed).padStart(2, '0')}</strong><span> / 100 · {t.done}</span></span><span class="home-progress-arrow" aria-hidden="true">↗</span></div>
+        <div class="home-progress-bottom"><span class="home-progress-value"><strong>{String(completed).padStart(2, '0')}</strong><span> / 100 · {t.done}</span></span><span class="home-progress-arrow" aria-hidden="true"></span></div>
       </a>
     </div>
   </div>

@@ -25,12 +25,12 @@ const statuses: Record<LifeStatus,string> = {todo:t.todo,doing:t.doing,done:t.do
       <p class="progress-note">{t.future}</p>
     </div>
     <ListProgress numbered label={locale === 'zh' ? `100 个位置中，${completed} 项已完成` : `${completed} completed out of 100 possible entries`} />
-    <ol class="life-list">{items.map((item, index) => <li class="life-item" data-status={item.status}>
+    <ol class="life-list group">{items.map((item, index) => <li class="life-item" data-status={item.status}>
       <span class="life-number">{String(index + 1).padStart(2,'0')}</span><span class="status-mark" aria-hidden="true">{item.status==='done'?'✓':item.status==='doing'?'–':'×'}</span>
       <div><h2>{item.title[locale]}<span class="sr-only"> — {statuses[item.status]}</span></h2>
         {item.description && <p>{item.description[locale]}</p>}
         {item.completed && <time datetime={item.completed}>{item.completed}</time>}
-        {item.post && articles.has(item.post) && <a class="text-link" href={articles.get(item.post)}>{t.listArticle} →</a>}
+        {item.post && articles.has(item.post) && <a class="text-link chev" href={articles.get(item.post)}>{t.listArticle}</a>}
       </div>
     </li>)}</ol>
   </div>

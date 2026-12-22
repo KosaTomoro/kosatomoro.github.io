@@ -1,20 +1,31 @@
-/* The archive. Imported by ArchivePage.astro; the shared rules stay in global.css. */
-.archive-year { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--s-6); padding: var(--s-6) 0; border-bottom: 1px solid var(--line); }
+/* The archive: each year's posts on a grouped card, with the year beside it (above it on phones). Imported by
+   ArchivePage.astro; the shared rules stay in global.css. */
+.archive-year { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); gap: var(--s-6); padding: var(--s-4) 0; }
 .archive-year:first-child { padding-top: 0; }
+.archive-year-label { padding-top: 7px; }
 .archive-year-label h2 { font: 700 var(--fs-2xl)/1.2 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
 .archive-year-label > span { display: block; margin-top: var(--s-1); font-size: var(--fs-sm); color: var(--muted); }
 .archive-year ul { list-style: none; margin: 0; padding: 0; }
-.archive-year li a { display: flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2) 0; font-size: 17px; line-height: 1.6; }
-.archive-year li a span { order: 1; min-width: 0; overflow-wrap: anywhere; }
-.archive-year li a::after { content: ''; order: 2; flex: 1; min-width: var(--s-5); border-bottom: 1px dotted var(--line-strong); transform: translateY(-.3em); }
-.archive-year li time { order: 3; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
-.archive-year li a:hover time { color: var(--accent); }
+/* A row opens its post: the title, its date, then the chevron. Hover lights the row and pressing darkens it; the
+   focus ring is drawn inside the row, since the card clips its corners. */
+.archive-year li a { display: flex; align-items: center; gap: var(--s-3); padding: 11px 16px; font-size: 17px; line-height: 1.6; transition: background-color var(--lg-dur) var(--lg-ease); }
+.archive-year li a:hover { color: inherit; }
+.archive-year li a:focus-visible { outline-offset: -2px; }
+.archive-year li a span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.archive-year li time { order: 1; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.archive-year li a::after { content: ''; order: 2; flex: none; width: 8px; height: 14px; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; transition: background-color var(--lg-dur) var(--lg-ease); }
+@media (hover: hover) {
+  .archive-year li a:hover { background-color: var(--fill); }
+  .archive-year li a:hover::after { background-color: var(--accent); }
+  .archive-year li:hover::before, .archive-year li:hover + li::before { opacity: 0; }
+}
+.archive-year li a:active { background-color: var(--fill-press); transition-duration: 0s; }
 @media (prefers-reduced-motion: no-preference) {
   .archive-year { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
 }
 @media (max-width: 620px) {
-  .archive-year { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-5) 0; }
-  .archive-year-label { display: flex; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-1); }
+  .archive-year { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+  .archive-year-label { display: flex; align-items: baseline; gap: var(--s-3); margin-bottom: var(--s-1); padding-top: 0; }
   .archive-year-label > span { margin-top: 0; }
   .archive-year li a { font-size: var(--fs-base); }
 }

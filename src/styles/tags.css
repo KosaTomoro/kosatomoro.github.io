@@ -1,8 +1,13 @@
 /* The tag cloud and the single tag page. Imported by TagsPage.astro; the shared rules stay in global.css. */
-.back-link { display: inline-block; font-size: var(--fs-md); color: var(--muted); }
 .compact-heading { margin-top: var(--s-5); }
 .tag-cloud { display: flex; flex-wrap: wrap; gap: var(--s-3); }
-.tag-cloud a { display: inline-flex; align-items: baseline; gap: var(--s-3); padding: var(--s-2) 14px; border: 1px solid var(--line-strong); font-size: var(--fs-md); line-height: 1.6; }
-.tag-cloud a:hover { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }
-.tag-count { font: 400 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
-.tag-cloud a:hover .tag-count { color: inherit; }
+/* Each tag is a thin glass capsule (the recipe in liquid-glass.css) with its count on a small filled badge. */
+.tag-cloud a { --lg-press: 1; display: inline-flex; align-items: center; gap: var(--s-2); height: var(--lg-h); padding: 0 7px 0 14px; border: var(--lg-border); border-radius: 999px; background: var(--lg-light, none), var(--lg-thin); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge); isolation: isolate; font: 500 var(--fs-md)/1 var(--sans); color: var(--lg-text); white-space: nowrap; transition: var(--lg-transition); }
+.tag-cloud a:focus-visible { outline-color: var(--lg-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .tag-cloud a:hover { background-color: var(--lg-fill-hover); box-shadow: var(--lg-edge), var(--lg-shadow); color: var(--lg-text); }
+}
+@supports not (backdrop-filter: none) {
+  .tag-cloud a { -webkit-backdrop-filter: blur(20px) saturate(150%); }
+}
+.tag-count { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 999px; background: var(--fill-press); font: 500 var(--fs-xs)/22px var(--sans); text-align: center; color: var(--secondary); font-variant-numeric: tabular-nums; }

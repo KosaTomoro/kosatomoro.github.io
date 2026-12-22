@@ -5,13 +5,16 @@
 .progress-count > span { display: grid; font-size: var(--fs-lg); font-weight: 600; line-height: 1.5; }
 .progress-count small { font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
 .progress-note { font-size: var(--fs-sm); color: var(--muted); }
-.life-list { list-style: none; margin: var(--s-7) 0 0; padding: 0; border-top: 1px solid var(--line); }
-.life-item { display: grid; grid-template-columns: 28px 18px minmax(0, 1fr); gap: var(--s-4); align-items: start; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.life-list { list-style: none; margin: var(--s-7) 0 0; padding: 0; }
+/* One row per goal, as in a Reminders list: its position, a check circle (empty, half filled while under way, or
+   filled with a check) and the title, where the hairline starts. The status characters stay in the markup for the
+   tests and screen readers' sake, at font-size 0. */
+.life-item { --sep: calc(16px + 28px + 20px + 2 * var(--s-4)); display: grid; grid-template-columns: 28px 20px minmax(0, 1fr); gap: var(--s-4); align-items: start; padding: 14px 16px; }
 .life-number { font: var(--meta); line-height: 28px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.status-mark { position: relative; width: 18px; height: 18px; margin-top: 5px; border: 1px solid var(--line-strong); font-size: 0; }
-.life-item[data-status='doing'] .status-mark { border-color: var(--gold); background: linear-gradient(135deg, var(--gold) 50%, transparent 0); }
+.status-mark { position: relative; width: 20px; height: 20px; margin-top: 4px; border: 1.5px solid var(--line-strong); border-radius: 50%; font-size: 0; }
+.life-item[data-status='doing'] .status-mark { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 0); }
 .life-item[data-status='done'] .status-mark { border-color: var(--gold); background: var(--gold); }
-.life-item[data-status='done'] .status-mark::after { content: ''; position: absolute; left: 5px; top: 1px; width: 6px; height: 11px; border: solid var(--on-gold); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.life-item[data-status='done'] .status-mark::after { content: ''; position: absolute; left: 6px; top: 3px; width: 5px; height: 9px; border: solid var(--on-gold); border-width: 0 1.8px 1.8px 0; rotate: 45deg; }
 .life-item h2 { font-size: 17px; font-weight: 400; line-height: 28px; color: var(--prose); overflow-wrap: anywhere; }
 .life-item[data-status='done'] h2 { font-weight: 600; color: var(--text); }
 .life-item p { margin-top: var(--s-1); font-size: var(--fs-md); line-height: 1.7; color: var(--muted); }
@@ -22,5 +25,5 @@
 @media (max-width: 620px) {
   .progress-count strong { font-size: 56px; }
   .life-list { margin-top: var(--s-6); }
-  .life-item { gap: var(--s-3); padding: 14px 0; }
+  .life-item { --sep: calc(16px + 28px + 20px + 2 * var(--s-3)); gap: var(--s-3); padding: 12px 16px; }
 }
