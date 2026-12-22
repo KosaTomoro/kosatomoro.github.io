@@ -179,7 +179,7 @@ values ('替换为自己的 Supabase User UID');
 
 ## 发布到 GitHub Pages
 
-仓库 **Settings → Pages → Build and deployment → Source** 应选择 **GitHub Actions**。推送到 `main` 后，`Check and deploy blog` 工作流会检查、构建并部署，部署后再由 `sign-in-check` 任务核对 Supabase 的登录设置；Pull Request 只检查，不发布。`main` 上已经开始的运行不会被新的推送取消，正在进行的部署不会被中途打断；排在它后面的旧运行会被更新的推送替换，最终部署的总是最新的提交。
+仓库 **Settings → Pages → Build and deployment → Source** 应选择 **GitHub Actions**。改动通过 Pull Request 合并进 `main`；合并即推送到 `main`，之后 `Check and deploy blog` 工作流会检查、构建并部署，部署后再由 `sign-in-check` 任务核对 Supabase 的登录设置；Pull Request 只检查，不发布。`main` 上已经开始的运行不会被新的推送取消，正在进行的部署不会被中途打断；排在它后面的旧运行会被更新的推送替换，最终部署的总是最新的提交。
 
 Dependabot（配置在 `.github/dependabot.yml`）每周为 npm 依赖提交更新的 Pull Request，次要版本和补丁更新合并成一个；每月为 GitHub Actions 提交一次。它不升级 TypeScript 和 `@types/node` 的主版本，`@types/node` 跟随 Node 停在 24。这些 Pull Request 同样只检查，不发布。
 
@@ -187,20 +187,23 @@ Dependabot（配置在 `.github/dependabot.yml`）每周为 npm 依赖提交更�
 
 ```sh
 npm run verify
+git switch -c my-first-post
 git status --short
 git add README.md src/content/blog/my-first-post.md src/content/en/my-first-post.md
 git diff --cached --check
 git commit -m "Publish my first post"
-git push origin main
+git push -u origin my-first-post
 ```
 
 请显式暂存本次需要的文件，不要习惯性使用 `git add .`，以免把本地草稿、截图或临时文件一起发布。依赖发生变化时记得提交 `package-lock.json`。
 
-部署完成后检查首页、一个文章深层链接、中文与英文搜索、`/rss.xml`、`/en/rss.xml`、站点地图，以及 Actions 中 `sign-in-check` 的结果。
+推送后在 GitHub 上为这个分支打开指向 `main` 的 Pull Request（推送输出里有链接），等它的检查通过，再由仓库所有者合并。`main` 受规则集 protect-main 保护：合并需要一个批准，而作者账号不能批准自己的 Pull Request；是否以管理员身份绕过这条审核规则，每次都由所有者决定。规则细节见 [AGENTS.md](AGENTS.md) 的 Publishing 一节。
+
+合并后先确认 `main` 上这次 `Check and deploy blog` 运行成功，包括 `deploy` 和 `sign-in-check`：Pull Request 的检查通过不代表已经部署，检查失败时部署会被跳过，线上仍是旧版本，需要按日志修复。之后检查首页、一个文章深层链接、中文与英文搜索、`/rss.xml`、`/en/rss.xml` 和站点地图。
 
 ### 回滚
 
-找到需要撤回的提交，执行 `git revert <commit-sha>` 并推送 `main`；工作流会重新构建和部署。不要使用强制推送或 `git reset --hard` 改写线上历史。
+找到需要撤回的提交，在新分支上执行 `git revert <commit-sha>`，再按上面的方式提交 Pull Request；合并后工作流会重新构建和部署。不要使用强制推送或 `git reset --hard` 改写线上历史。
 
 ### 更换域名
 
