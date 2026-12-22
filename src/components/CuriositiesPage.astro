@@ -1,16 +1,20 @@
 ---
 import Base from '../layouts/Base.astro';
+import Icon from './Icon.astro';
 import { orderedCuriosities } from '../data/curiosities';
+import { isoDuration, orderedVideos } from '../data/videos';
 import { dateLabel } from '../lib/posts';
-import { copy, getLocale, localPath } from '../i18n';
+import { copy, curiosityCount, getLocale, htmlLanguage, localPath, videoCount } from '../i18n';
 import '../styles/curiosities.css';
 
 const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const entries = orderedCuriosities;
-const count = locale === 'zh'
-  ? `${entries.length} 条收藏`
-  : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`;
+const videos = orderedVideos;
+const titled = (text: string, title: string) => text.replace('{title}', title);
+// The page itself never contacts YouTube: the script builds the player from this address only after a click.
+// youtube-nocookie.com keeps no cookies until the video plays, and hl sets the player's language.
+const embed = (id: string) => `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&playsinline=1&rel=0&hl=${htmlLanguage(locale)}`;
 ---
 <Base title={t.curiosities} description={t.curiositiesIntro}>
   <section class="shell page-content curiosities-page">
@@ -18,21 +22,78 @@ const count = locale === 'zh'
       <p class="eyebrow">{t.curiositiesEyebrow}</p>
       <h1>{t.curiosities}</h1>
       <p>{t.curiositiesIntro}</p>
-      <p class="curiosities-count">{count}</p>
     </header>
-    {entries.length
-      ? <ol class="curiosity-list group">{entries.map((entry, index) => {
-        const text = entry[locale];
-        return <li class="curiosity-item">
-          <span class="curiosity-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-          <div class="curiosity-body">
-            <p class="curiosity-meta"><span class="curiosity-topic">{text.topic}</span><time datetime={entry.date}>{dateLabel(entry.date)}</time></p>
-            <h2>{text.title}</h2>
-            {text.body.split(/\n{2,}/).map((paragraph) => <p>{paragraph}</p>)}
+    {videos.length > 0 && <section class="curiosities-section" aria-labelledby="videos-title">
+      <div class="curiosities-section-heading"><h2 id="videos-title">{t.videos}</h2><p>{videoCount(videos.length, locale)}</p></div>
+      <ul class="video-list">{videos.map((video) => {
+        const text = video[locale];
+        return <li class="video-card">
+          {/* The script shows the cover's button; without scripts the cover stays a picture and the link below opens YouTube. */}
+          <div class="video-media" data-embed={embed(video.youtube)} data-title={titled(t.videoPlayer, text.title)}>
+            <img src={video.cover} alt="" />
+            <time class="video-duration" datetime={isoDuration(video.duration)}><span class="sr-only">{t.videoDuration} </span>{video.duration}</time>
+            <button class="video-cover" type="button" hidden><span class="video-play" aria-hidden="true"></span><span class="sr-only">{titled(t.playVideo, text.title)}</span></button>
+          </div>
+          <div class="video-body">
+            <p class="curiosity-meta"><span class="curiosity-topic">{text.tag}</span><time datetime={video.date}>{dateLabel(video.date)}</time></p>
+            <h3>{text.title}</h3>
+            <a class="text-link video-link" href={`https://www.youtube.com/watch?v=${video.youtube}`} target="_blank" rel="noopener noreferrer">{t.watchOnYouTube}<Icon name="arrow-up-right" size={12} /><span class="sr-only">{t.newWindow}</span></a>
           </div>
         </li>;
-      })}</ol>
-      : <div class="empty-state"><p>{t.curiositiesEmpty}</p></div>}
+      })}</ul>
+    </section>}
+    <section class="curiosities-section" aria-labelledby="facts-title">
+      <div class="curiosities-section-heading"><h2 id="facts-title">{t.facts}</h2><p>{curiosityCount(entries.length, locale)}</p></div>
+      {entries.length
+        ? <ol class="curiosity-list group">{entries.map((entry, index) => {
+          const text = entry[locale];
+          return <li class="curiosity-item">
+            <span class="curiosity-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+            <div class="curiosity-body">
+              <p class="curiosity-meta"><span class="curiosity-topic">{text.topic}</span><time datetime={entry.date}>{dateLabel(entry.date)}</time></p>
+              <h3>{text.title}</h3>
+              {text.body.split(/\n{2,}/).map((paragraph) => <p>{paragraph}</p>)}
+            </div>
+          </li>;
+        })}</ol>
+        : <div class="empty-state"><p>{t.curiositiesEmpty}</p></div>}
+    </section>
     <div class="browse-note"><a class="btn" href={localPath('/blog/', locale)}>{t.blog}</a></div>
   </section>
 </Base>
+<script>
+  // A cover plays its video in place: the click puts YouTube's player into the cover's 16:9 box and starts it.
+  // Starting another video puts the first one's cover back, so only one plays at a time.
+  let playing: HTMLElement | undefined;
+  const cover = (media: HTMLElement, shown: boolean) => {
+    for (const part of media.querySelectorAll<HTMLElement>('.video-cover, .video-duration')) part.hidden = !shown;
+  };
+  for (const media of document.querySelectorAll<HTMLElement>('.video-media')) {
+    const button = media.querySelector<HTMLButtonElement>('.video-cover');
+    if (!button) continue;
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      if (playing) {
+        playing.querySelector('iframe')?.remove();
+        cover(playing, true);
+      }
+      playing = media;
+      const player = document.createElement('iframe');
+      player.src = media.dataset.embed!;
+      player.title = media.dataset.title!;
+      // YouTube refuses to play an embed whose request carries no referrer.
+      player.referrerPolicy = 'strict-origin-when-cross-origin';
+      player.allow = 'autoplay; encrypted-media; picture-in-picture; web-share';
+      player.allowFullscreen = true;
+      cover(media, false);
+      media.append(player);
+      // Focus moves to the player, so its own keys (K, L, F…) reach it instead of the site's shortcuts. A frame
+      // focused before YouTube's page arrives does not pass the keys on, so it is focused again once it loads,
+      // unless the reader has moved on meanwhile.
+      player.focus();
+      player.addEventListener('load', () => {
+        if (document.activeElement === player) { player.blur(); player.focus(); }
+      });
+    });
+  }
+</script>

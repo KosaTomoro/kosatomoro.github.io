@@ -181,6 +181,12 @@ try {
   }, /Move src\/content\/blog\/nested\/deep\.md to the top level/);
   refuses('A curiosity on a day that does not exist', () => edit(join(work, 'src/data/curiosities.ts'), /date: '\d{4}-\d{2}-\d{2}'/, "date: '2026-02-30'"),
     /needs a real YYYY-MM-DD date, got "2026-02-30"/);
+  // A whole link pasted where the video's ID belongs would embed a player that cannot load.
+  const videoFile = join(work, 'src/data/videos.ts');
+  if (/youtube: '[\w-]{11}'/.test(readFileSync(videoFile, 'utf8'))) {
+    refuses('A video without its YouTube ID', () => edit(videoFile, /youtube: '([\w-]{11})'/, "youtube: 'https://youtu.be/$1'"),
+      /needs the 11-character YouTube ID from its link/);
+  }
   refuses('A List100 link to a missing article', () => edit(listFile, "post: 'fixture-life'", "post: 'no-such-post'"),
     /List100 #1 links to "no-such-post", which is not a published post/);
   // A tag on a translated post needs an English address of its own that keeps every character.
@@ -193,7 +199,7 @@ try {
     /The tag "C\+\+" needs an English name and URL slug/);
   refuses('Two tags that share an English address', () => translatedPost('fixture-shared-tag', 'Fixture Tag'),
     /share the English address \/en\/tags\/fixture-tag\//);
-  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, and refused tags, subfolders, impossible dates, missing List100 articles and tags without a usable English address.');
+  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, and refused tags, subfolders, impossible dates, videos without a YouTube ID, missing List100 articles and tags without a usable English address.');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

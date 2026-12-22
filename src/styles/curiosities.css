@@ -1,6 +1,40 @@
-/* The curiosities page. Imported by CuriositiesPage.astro; the shared rules stay in global.css. */
-.curiosities-heading { padding-bottom: var(--s-6); }
-.page-heading .curiosities-count { margin-top: var(--s-4); max-width: none; font-size: var(--fs-sm); font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The curiosities page: the videos, then the small facts. Imported by CuriositiesPage.astro; the shared rules stay in global.css. */
+.curiosities-section + .curiosities-section { margin-top: var(--s-7); }
+/* Each section opens with its title and, at the trailing end, how many it holds. */
+.curiosities-section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-bottom: var(--s-4); }
+.curiosities-section-heading h2 { font: 600 var(--fs-2xl)/1.3 var(--serif); letter-spacing: -.01em; }
+.curiosities-section-heading p { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Videos: each on a card of its own, two to a row and one on phones. The row keeps to the column, on the same edges
+   as the facts card below, the section headings and the header. */
+.video-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); margin: 0; padding: 0; list-style: none; }
+.video-card { border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); outline: 1px solid transparent; outline-offset: -1px; }
+/* The cover fills the top of the card, and the player takes its place in the same 16:9 box. The box does not clip,
+   so the cover's focus ring stands outside it as everywhere else; the picture and the player round their own corners. */
+.video-media { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-lg) var(--r-lg) 0 0; background: var(--soft); }
+.video-media > img, .video-media > iframe, .video-cover { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; }
+.video-media > img { object-fit: cover; }
+.video-media > iframe { border: 0; }
+.video-cover { padding: 0; border: 0; background: none; }
+/* The play button is dark glass over the picture in both themes. When the cover is hovered or focused it turns gold,
+   the prominent tier, and it swells while pressed. The triangle is a mask in the button's ink. */
+.video-play { position: absolute; left: 16px; bottom: 16px; display: grid; place-items: center; width: 56px; height: 40px; border: var(--lg-border); border-radius: 999px; background: var(--scrim); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge), var(--lg-shadow); color: var(--on-scrim); transition: var(--lg-transition); }
+.video-play::before { content: ''; width: 20px; height: 20px; margin-left: 2px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5.5v13l10.5-6.5z' stroke='%23000' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+.video-cover:focus-visible .video-play { background-color: var(--gold); color: var(--on-gold); }
+@media (hover: hover) {
+  .video-cover:hover .video-play { background-color: var(--gold); color: var(--on-gold); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .video-cover:active .video-play { scale: 1.04; }
+}
+@supports not (backdrop-filter: none) {
+  .video-play { -webkit-backdrop-filter: blur(20px) saturate(150%); }
+}
+/* The duration is a label on the picture: the veil and its ink, level with the play button. */
+.video-duration { position: absolute; right: 16px; bottom: 25px; display: flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--scrim); font: 500 var(--fs-xs)/1 var(--sans); color: var(--on-scrim); font-variant-numeric: tabular-nums; }
+.video-body { padding: var(--s-4) 16px var(--s-5); }
+.video-link { display: inline-flex; align-items: center; gap: 2px; margin-top: var(--s-2); }
+
 .curiosity-list { list-style: none; margin: 0; padding: 0; }
 /* Read-only rows on a grouped card: no chevron and no press. The hairline starts at the text after the number. */
 .curiosity-item { --sep: calc(16px + 64px + var(--s-5)); display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-6) 16px; }
@@ -9,13 +43,19 @@
 /* The topic is a tinted capsule: accent text on 14% of the accent over the card (5.1:1 light, 6.6:1 dark). */
 .curiosity-topic { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); font: 600 var(--fs-xs)/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
 .curiosity-meta time { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
-.curiosity-body h2 { font: 500 26px/1.45 var(--serif); letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
+.curiosity-body h3, .video-body h3 { font: 500 26px/1.45 var(--serif); letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
 .curiosity-body > p:not(.curiosity-meta) { max-width: 44em; margin-top: var(--s-2); font-size: var(--fs-md); line-height: 1.9; color: var(--secondary); }
 @media (max-width: 620px) {
+  .video-list { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
   .curiosity-item { --sep: calc(16px + 32px + var(--s-3)); grid-template-columns: 32px minmax(0, 1fr); gap: var(--s-3); padding: var(--s-5) 16px; }
   .curiosity-number { font-size: var(--fs-xs); }
-  .curiosity-body h2 { font-size: 22px; }
+  .curiosity-body h3, .video-body h3 { font-size: 22px; }
+}
+@media print {
+  .video-cover { display: none; }
 }
 @media (forced-colors: active) {
   .curiosity-topic { outline: 1px solid; outline-offset: -1px; }
+  /* What sits on the picture keeps its own colours, which are chosen for the picture. */
+  .video-play, .video-duration { forced-color-adjust: none; }
 }
