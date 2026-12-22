@@ -1,6 +1,8 @@
+/* The two Ideas pages: the public timeline and the owner's editor. Imported by IdeasPage.astro and IdeasEditorPage.astro. */
 .ideas-page h1 { font: 700 var(--fs-3xl)/1.2 var(--serif); letter-spacing: -.01em; }
-.ideas-page h2, .ideas-compose label { font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.ideas-heading, .ideas-actions, .ideas-auth { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+/* Small headings over a list or a field, set like the header of an iOS group. */
+.ideas-page h2, .ideas-compose label { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.ideas-heading, .ideas-actions, .ideas-auth { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .ideas-heading { justify-content: space-between; }
 /* The timeline arrives after first paint. Holding a screen of room until the first page has loaded keeps
    the footer below the fold, so it does not jump when the ideas appear; afterwards the list sets the height. */
@@ -9,38 +11,83 @@
 .ideas-meta, .ideas-status { font-size: var(--fs-sm); color: var(--muted); }
 .ideas-status:not(:empty) { margin-block: var(--s-3); }
 .ideas-status:empty { display: none; }
+/* Retry carries arrow.clockwise; an activity indicator turns before the status while the first page loads, and inside
+   the button while it loads more (it is disabled meanwhile, and this rule comes last so it wins over Retry's glyph). */
+.ideas-more[data-retry]::before { content: ''; width: 15px; height: 15px; margin-left: -2px; background: var(--lg-text-2); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.88 6.29A7.75 7.75 0 1 1 12 5.25M10 2.75l2.75 2.5L10 7.75'/%3E%3C/svg%3E") center / contain no-repeat; }
+.ideas-timeline[data-loading] .ideas-status::before, .ideas-more:disabled::before { content: ''; display: inline-block; flex: none; width: 16px; height: 16px; margin: 0 var(--s-2) 0 0; vertical-align: -3px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2.8v4.4'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(45 12 12)' opacity='.16'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(90 12 12)' opacity='.2'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(135 12 12)' opacity='.28'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(180 12 12)' opacity='.38'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(225 12 12)' opacity='.5'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(270 12 12)' opacity='.64'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(315 12 12)' opacity='.8'/%3E%3C/svg%3E") center / contain no-repeat; animation: spin 1s steps(8) infinite; }
+.ideas-more:disabled::before { margin: 0 0 0 -2px; }
+@keyframes spin { to { rotate: 1turn; } }
+.ideas-more { margin-top: var(--s-4); }
+
+/* The timeline: a hairline with a dot for every idea, and each text on a bubble under its date, as in Journal. */
+[data-ideas-timeline] .ideas-list { list-style: none; margin: var(--s-4) 0 0 3px; padding: 0; border-left: 1px solid var(--line); }
+.ideas-list:empty { display: none; }
+[data-ideas-timeline] .ideas-list li { position: relative; padding: 0 0 var(--s-6) var(--s-5); overflow-wrap: anywhere; }
+[data-ideas-timeline] .ideas-list li:last-child { padding-bottom: var(--s-2); }
+[data-ideas-timeline] .ideas-list li::before { content: ''; position: absolute; left: -4px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--bg); }
+[data-ideas-timeline] .ideas-list time { display: block; margin-bottom: 6px; font: var(--meta); color: var(--secondary); font-variant-numeric: tabular-nums; }
+[data-ideas-timeline] .ideas-list p { width: fit-content; max-width: min(100%, 40em); padding: var(--s-3) var(--s-4); border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); font-size: 17px; line-height: 1.85; white-space: pre-wrap; color: var(--prose); }
+/* An English page shows an untranslated idea as the Chinese original, labelled by a small filled capsule. */
+.ideas-original { display: inline-flex; align-items: center; height: 22px; margin-top: var(--s-2); padding: 0 9px; border-radius: 999px; background: var(--fill); font: 500 var(--fs-xs)/1 var(--sans); color: var(--secondary); }
+
+/* The editor */
 .ideas-workspace { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: var(--s-7); }
 .ideas-field { display: block; margin: var(--s-4) 0 0; }
-.ideas-optional { font-weight: 400; letter-spacing: 0; text-transform: none; }
-.ideas-compose textarea { display: block; width: 100%; min-height: 136px; margin: var(--s-2) 0 var(--s-3); padding: var(--s-3) var(--s-4); resize: vertical; border: 1px solid var(--line-strong); border-radius: 0; background: var(--surface); color: var(--text); font: inherit; line-height: 1.8; transition: border-color var(--ease), box-shadow var(--ease); }
+.ideas-optional { font-weight: 400; }
+/* Text fields are solid, with a border that keeps 3:1, like the search field. */
+.ideas-compose textarea { display: block; width: 100%; min-height: 136px; margin: var(--s-2) 0 var(--s-3); padding: var(--s-3) var(--s-4); resize: vertical; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--card); color: var(--text); font: inherit; line-height: 1.8; transition: border-color var(--ease), box-shadow var(--ease); }
 .ideas-compose textarea:focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .ideas-compose textarea::placeholder { color: var(--muted); }
 .ideas-compose textarea[readonly] { background: var(--bg); color: var(--muted); }
-.ideas-button { min-height: 36px; padding: var(--s-1) var(--s-4); border: 1px solid var(--line-strong); border-radius: 0; background: transparent; color: var(--text); font-size: var(--fs-sm); }
-.ideas-button:hover { border-color: var(--text); background: var(--text); color: var(--bg); }
-.ideas-button.ideas-primary { border-color: var(--gold); background: var(--gold); color: var(--on-gold); font-weight: 600; }
-.ideas-button.ideas-primary:hover { color: var(--on-gold); box-shadow: inset 0 0 0 99px rgb(255 255 255 / .16); }
-.ideas-button:disabled { opacity: .55; cursor: default; }
-.ideas-edit { min-height: 44px; padding: var(--s-1) 0; border: 0; background: transparent; color: var(--accent); font-size: var(--fs-sm); text-decoration: underline; text-underline-offset: 4px; }
-.ideas-edit + .ideas-edit { margin-left: var(--s-4); }
-.ideas-list { list-style: none; margin: var(--s-4) 0 0 2px; padding: 0; border-left: 1px solid var(--line-strong); }
-.ideas-list:empty { display: none; }
-.ideas-list li { position: relative; padding: 0 0 var(--s-6) var(--s-5); overflow-wrap: anywhere; }
-.ideas-list li:last-child { padding-bottom: var(--s-2); }
-.ideas-list li::before { content: ''; position: absolute; left: -3px; top: 8px; width: 5px; height: 5px; background: var(--accent); }
-.ideas-list time { display: block; margin-bottom: var(--s-1); font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
-.ideas-list p { max-width: 40em; font-size: 17px; line-height: 1.85; white-space: pre-wrap; color: var(--prose); }
-.ideas-list .ideas-en { margin-top: var(--s-2); padding-left: var(--s-3); border-left: 1px solid var(--line); font-size: var(--fs-sm); line-height: 1.75; color: var(--muted); }
-.ideas-list .ideas-en.is-empty { font-style: italic; }
-.ideas-list li[aria-current]::before { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
-.ideas-current { display: inline-block; margin-right: var(--s-4); font: var(--meta); letter-spacing: .06em; color: var(--accent); }
-.ideas-original { display: inline-block; margin-top: var(--s-2); font: var(--meta); letter-spacing: .06em; color: var(--muted); }
-.ideas-more { margin-top: var(--s-4); }
-.ideas-recent { margin-top: var(--s-7); padding-top: var(--s-6); border-top: 1px solid var(--line); }
-.ideas-dialog { width: min(400px, calc(100% - 32px)); padding: var(--s-5); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
-.ideas-dialog .ideas-actions { margin-top: var(--s-5); justify-content: flex-end; }
-.ideas-dialog::backdrop { background: rgb(0 0 0 / .55); }
+/* Drafts and recent ideas are grouped cards. A row holds the Chinese text, its English preview and bordered actions;
+   the row whose text is in the fields is tinted and says so. */
+[data-ideas-editor] .ideas-list { margin-top: var(--s-3); padding: 0; list-style: none; }
+[data-ideas-editor] .ideas-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: 14px 16px; overflow-wrap: anywhere; }
+[data-ideas-editor] .ideas-list li > :is(time, p) { flex-basis: 100%; }
+[data-ideas-editor] .ideas-list time { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+[data-ideas-editor] .ideas-list p { font-size: var(--fs-md); line-height: 1.75; white-space: pre-wrap; color: var(--prose); }
+.ideas-list .ideas-en { padding-left: var(--s-3); border-left: 1px solid var(--line); font-size: var(--fs-sm); line-height: 1.75; color: var(--secondary); }
+.ideas-list .ideas-en.is-empty { font-style: italic; color: var(--muted); }
+.ideas-list li[aria-current] { background-color: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ideas-current { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 14%, var(--card)); font: 600 var(--fs-xs)/1 var(--sans); color: var(--accent); }
+/* Row actions are small bordered capsules, each answering 8px above and below itself on touch screens. */
+.ideas-edit { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--fill); color: var(--accent); font: 500 var(--fs-sm)/1 var(--sans); transition: background-color var(--lg-dur) var(--lg-ease); }
+.ideas-edit:hover { color: var(--accent); }
+@media (hover: hover) {
+  .ideas-edit:hover { background-color: var(--fill-press); }
+}
+.ideas-edit:active { background-color: var(--fill-press); }
+.ideas-edit:disabled { opacity: .55; pointer-events: none; }
+@media (pointer: coarse) {
+  .ideas-edit::after { content: ''; position: absolute; inset: -8px 0; }
+}
+/* Deleting is destructive: red, with trash. */
+.ideas-delete, .ideas-delete:hover { color: var(--danger); }
+.ideas-delete::before { content: ''; width: 13px; height: 13px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.25 6.25h15.5M9.25 6.25v-1.5a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.5 1.5v1.5M6.25 6.25l.85 12.4a2 2 0 0 0 2 1.85h5.8a2 2 0 0 0 2-1.85l.85-12.4M10.25 10.25v6.5M13.75 10.25v6.5'/%3E%3C/svg%3E") center / contain no-repeat; }
+.ideas-recent { margin-top: var(--s-7); padding-top: var(--s-6); border-top: .5px solid var(--line); }
+/* The question before a deletion is an iOS alert: regular glass, more opaque than a control so the question reads,
+   and two equal bordered capsules, the destructive one red. It springs in from 96%. */
+.ideas-dialog { width: min(320px, 100% - 32px); padding: var(--s-5); border: var(--lg-border); border-radius: var(--r-xl); background: var(--lg-light, none), color-mix(in srgb, var(--card) 86%, transparent); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge), 0 24px 60px -12px rgb(0 0 0 / .45); color: var(--text); text-align: center; }
+.ideas-dialog p { font: 600 17px/1.45 var(--sans); text-wrap: balance; }
+.ideas-dialog .ideas-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2); margin-top: var(--s-5); }
+.ideas-dialog .btn-fill { height: 44px; }
+.ideas-dialog [data-confirm-cancel], .ideas-dialog [data-confirm-cancel]:hover { color: var(--text); }
+.ideas-dialog [data-confirm-action], .ideas-dialog [data-confirm-action]:hover { color: var(--danger); }
+.ideas-dialog::backdrop { background: rgb(0 0 0 / .4); }
+@supports not (backdrop-filter: none) {
+  .ideas-dialog { -webkit-backdrop-filter: blur(20px) saturate(150%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ideas-dialog[open] { animation: alert-in var(--lg-dur-spring) var(--lg-spring); }
+  .ideas-dialog[open]::backdrop { animation: alert-fade var(--lg-dur) var(--lg-ease); }
+}
+@keyframes alert-in { from { opacity: 0; scale: .96; } }
+@keyframes alert-fade { from { opacity: 0; } }
 @media (max-width: 620px) {
   .ideas-workspace { grid-template-columns: minmax(0, 1fr); gap: var(--s-6); }
-  .ideas-list p { font-size: var(--fs-base); }
+  [data-ideas-timeline] .ideas-list p { font-size: var(--fs-base); }
+}
+/* Forced colours drop fills and shadows, so bubbles, capsules and row actions keep a rim. */
+@media (forced-colors: active) {
+  [data-ideas-timeline] .ideas-list p, .ideas-original, .ideas-current, .ideas-edit:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; }
 }

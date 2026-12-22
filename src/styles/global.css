@@ -9,7 +9,7 @@
   /* The content layer, as in an iOS grouped list: cards a shade lighter than the paper, system-style fills for
      chips and pressed rows, and red for destructive actions. */
   --card: #fdfaf4; --card-edge: 0 0 0 .5px rgba(60, 40, 20, .08);
-  --fill: rgba(60, 40, 20, .06); --fill-press: rgba(60, 40, 20, .09); --danger: #c0392b;
+  --fill: rgba(60, 40, 20, .06); --fill-press: rgba(60, 40, 20, .09); --danger: #b3261e;
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .2 0 0 0 0 .08 .1 0 0 0 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23n)'/%3E%3C/svg%3E");
   /* Syntax colours, read by the `css-variables` code theme set in astro.config.mjs. */
   --astro-code-background: var(--code); --astro-code-foreground: var(--prose); --astro-code-token-comment: var(--muted); --astro-code-token-punctuation: var(--secondary);
@@ -172,6 +172,7 @@ a.language-switch:hover { color: var(--lg-text); }
 .shortcut-toggle:active::after { width: 26px; }
 .shortcut-toggle[aria-pressed='false']:active::after { translate: -10px; }
 @media (forced-colors: active) {
+  .post-tags a:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; }
   .shortcut-toggle::before, .shortcut-toggle::after { forced-color-adjust: none; border: 1px solid ButtonText; background: Canvas; }
   .shortcut-toggle[aria-pressed='true']::before { background: Highlight; }
   .shortcut-toggle::after { background: ButtonText; }
@@ -222,7 +223,9 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 
 /* One cell per List100 slot: blank, written down, tinted while under way (its number stays legible), or done. */
 .list-progress { display: grid; grid-template-columns: repeat(25, minmax(0, 1fr)); gap: 6px; }
-.list-progress > span { display: grid; place-items: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 22%; font: 500 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* place-content too: Safari 17 sizes the track before the cell takes its height from aspect-ratio, and would leave
+   the number at the top. */
+.list-progress > span { display: grid; place-items: center; place-content: center; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 22%; font: 500 var(--fs-xs)/1 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
 .list-progress > .todo, .list-progress > .doing { border-color: var(--line-strong); }
 .list-progress > .doing { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 35%, transparent); color: var(--text); }
 .list-progress > .done { border-color: var(--gold); background: var(--gold); color: var(--on-gold); }

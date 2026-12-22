@@ -285,3 +285,7 @@
   .prose pre, .prose blockquote, .prose img, .prose table, .code-block { break-inside: avoid; }
   .prose a[href^='http']::after { content: ' (' attr(href) ')'; font-size: .85em; color: var(--muted); }
 }
+/* Forced colours drop fills and shadows, so the table card, the Copy button and the quote keep a rim. */
+@media (forced-colors: active) {
+  .prose table, .prose blockquote, .copy-code:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; }
+}

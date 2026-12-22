@@ -14,7 +14,7 @@ const t = copy(locale);
       <div class="search-field"><span class="search-prompt"><Icon name="search" size={18} /></span><input id="search-input" name="q" type="search" placeholder={t.searchPlaceholder} /><button class="btn-prominent" type="submit">{t.search} <span aria-hidden="true">↵</span></button></div>
     </form>
     <p id="search-status" class="search-status" role="status" aria-live="polite">{t.searchStart}</p>
-    <div id="search-results" class="search-results group" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
+    <div id="search-results" class="search-results" data-start={t.searchStart} data-searching={t.searching} data-failure={t.searchFailure} data-dev={t.searchDev} data-retry={t.retry} data-read-post={t.readPost} data-none={t.searchNone} data-one={t.searchOne} data-many={t.searchMany} data-capped={t.searchCapped}></div>
     <noscript><p>{t.noScript}</p></noscript>
     <div class="browse-note"><a class="btn" href={localPath('/archive/',locale)}><Icon name="calendar" size={16} />{t.archive}</a><a class="btn" href={localPath('/tags/',locale)}><Icon name="tag" size={16} />{t.tags}</a></div>
   </div>

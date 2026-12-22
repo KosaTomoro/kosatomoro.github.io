@@ -7,16 +7,18 @@
 .search-field input { min-width: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--text); font-size: 17px; appearance: none; }
 .search-field input::placeholder { color: var(--muted); opacity: 1; }
 /* The browser's own clear button, drawn as xmark.circle.fill; it only shows while the field holds text. */
-.search-field input::-webkit-search-cancel-button { appearance: none; flex: none; width: 18px; height: 18px; margin: 0 2px 0 var(--s-2); background: var(--muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23fff'/%3E%3Cpath d='M8.75 8.75l6.5 6.5m0-6.5-6.5 6.5' stroke='%23000' stroke-width='2' stroke-linecap='round'/%3E%3C/mask%3E%3Ccircle cx='12' cy='12' r='10' mask='url(%23m)'/%3E%3C/svg%3E") center / contain no-repeat; cursor: pointer; }
+.search-field input::-webkit-search-cancel-button { appearance: none; flex: none; align-self: center; width: 18px; height: 18px; margin: 0 2px 0 var(--s-2); background: var(--muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Ccircle cx='12' cy='12' r='10' fill='%23fff'/%3E%3Cpath d='M8.75 8.75l6.5 6.5m0-6.5-6.5 6.5' stroke='%23000' stroke-width='2' stroke-linecap='round'/%3E%3C/mask%3E%3Ccircle cx='12' cy='12' r='10' mask='url(%23m)'/%3E%3C/svg%3E") center / contain no-repeat; cursor: pointer; }
 .search-field .btn-prominent { flex: none; height: 44px; padding: 0 18px; font-size: var(--fs-md); }
 .search-status { margin: var(--s-5) 0 var(--s-2); font-size: var(--fs-md); color: var(--muted); }
 /* While a search runs, an iOS activity indicator turns before the status, one spoke at a time. */
 .search-status[data-busy]::before { content: ''; display: inline-block; width: 16px; height: 16px; margin-right: var(--s-2); vertical-align: -3px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2.8v4.4'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(45 12 12)' opacity='.16'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(90 12 12)' opacity='.2'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(135 12 12)' opacity='.28'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(180 12 12)' opacity='.38'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(225 12 12)' opacity='.5'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(270 12 12)' opacity='.64'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(315 12 12)' opacity='.8'/%3E%3C/svg%3E") center / contain no-repeat; animation: spin 1s steps(8) infinite; }
 @keyframes spin { to { rotate: 1turn; } }
-/* Results sit on a grouped card, one row per post, each opening it like a post row. Without results (a failure and
-   its Retry button) the container is plain. */
-.search-results:not(:has(article)) { margin-inline: 0; overflow: visible; background: none; box-shadow: none; outline: 0; }
-.search-results article { padding: var(--s-5) calc(16px + var(--s-5)) var(--s-5) 16px; transition: background-color var(--lg-dur) var(--lg-ease); }
+/* Results sit on a grouped card (the .group recipe), one row per post, each opening it like a post row. The card
+   appears only once there are results, since the container also holds Retry after a failure; it is keyed on a
+   positive :has(), because Safari 17 does not restyle :not(:has()) when the script adds the results. */
+.search-results:has(> article) { margin-inline: -16px; overflow: clip; border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); outline: 1px solid transparent; outline-offset: -1px; }
+.search-results > article { position: relative; padding: var(--s-5) calc(16px + var(--s-5)) var(--s-5) 16px; transition: background-color var(--lg-dur) var(--lg-ease); }
+.search-results > article + article::before { content: ''; position: absolute; inset: 0 0 auto 16px; border-top: .5px solid var(--line); }
 .search-results article::after { content: ''; position: absolute; top: calc(var(--s-5) + 9px); right: 16px; width: 8px; height: 14px; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; transition: background-color var(--lg-dur) var(--lg-ease); }
 .search-results h2 { font: 700 var(--fs-xl)/1.4 var(--serif); text-wrap: balance; overflow-wrap: anywhere; }
 .search-results h2 a::after { content: ''; position: absolute; inset: 0; }
@@ -31,6 +33,7 @@
 /* Retry is a glass button with arrow.clockwise. */
 .btn-retry::before { content: ''; width: 15px; height: 15px; margin-left: -2px; background: var(--lg-text-2); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.88 6.29A7.75 7.75 0 1 1 12 5.25M10 2.75l2.75 2.5L10 7.75'/%3E%3C/svg%3E") center / contain no-repeat; }
 @media (max-width: 620px) {
+  .search-results:has(> article) { margin-inline: 0; }
   .search-field { height: 52px; padding-left: 14px; gap: var(--s-2); }
   .search-field .btn-prominent { height: 40px; padding: 0 14px; }
   .search-field button span { display: none; }

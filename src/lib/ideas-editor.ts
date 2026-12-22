@@ -161,6 +161,8 @@ export function initializeIdeasEditor(root: HTMLElement) {
       const question = draft ? t.confirmDeleteDraft : t.confirmDelete;
       if (await confirm(question, t.confirmDeleteAction, t.cancelDelete)) void deleteIdea(idea, button);
     });
+    // Destructive: red, with a trash glyph (ideas.css).
+    button.classList.add('ideas-delete');
     button.disabled = deleting.has(idea.id);
     return button;
   }

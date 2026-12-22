@@ -17,7 +17,7 @@ const t = ideasCopy(locale);
     <div class="ideas-timeline" data-loading={ideasConfig ? '' : undefined}>
       <p class="ideas-status" data-status role="status">{ideasConfig ? t.loading : t.unavailable}</p>
       <ul class="ideas-list" data-feed></ul>
-      <button class="ideas-button ideas-more" type="button" data-more hidden>{t.more}</button>
+      <button class="btn ideas-more" type="button" data-more hidden>{t.more}</button>
       <noscript><p class="ideas-status">{t.noScript}</p></noscript>
     </div>
   </section>
@@ -51,9 +51,12 @@ const t = ideasCopy(locale);
       status.textContent = feed.childElementCount === 0 ? t.empty : '';
       more.textContent = t.more;
       more.hidden = rows.length <= pageSize;
+      delete more.dataset.retry;
     } catch {
       status.textContent = t.loadError;
       more.textContent = t.retry;
+      // data-retry gives the button arrow.clockwise (ideas.css).
+      more.dataset.retry = '';
       more.hidden = false;
     } finally {
       more.disabled = false;

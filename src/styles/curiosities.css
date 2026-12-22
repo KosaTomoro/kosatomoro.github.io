@@ -16,3 +16,6 @@
   .curiosity-number { font-size: var(--fs-xs); }
   .curiosity-body h2 { font-size: 22px; }
 }
+@media (forced-colors: active) {
+  .curiosity-topic { outline: 1px solid; outline-offset: -1px; }
+}

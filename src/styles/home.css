@@ -97,3 +97,7 @@
   .home-progress .list-progress { gap: 4px; }
   .home-section .post-summary h3 { font-size: 22px; }
 }
+/* Forced colours drop the cards' fills and shadows, so they keep a rim. */
+@media (forced-colors: active) {
+  .profile-portrait, .birth, .experience ol, .home-progress:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; }
+}

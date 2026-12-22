@@ -27,7 +27,8 @@
    stays legible and the border keeps 3:1.
 
    TOKENS (light values on :root, dark on :root[data-theme='dark'])
-   Regular glass: floating controls (nav capsule, search, theme, Copy link)
+   Regular glass: floating controls (nav capsule, search, theme, Copy link, the
+     glass buttons) and two panels: the article contents and the Ideas alert
      --lg-fill          warm-white fill (light .62, dark .07)
      --lg-fill-hover    the fill a little brighter, for hover
      --lg-blur          backdrop-filter value: blur(20px) saturate(150%)
@@ -43,7 +44,7 @@
      --lg-knob          knob fill; never blurred (no glass on glass)
      --lg-knob-edge     knob rim plus its short, close shadow (box-shadow list)
      --lg-knob-ghost    faint knob fill under a hovered, unselected item
-   Thin glass: small chips (article tags); casts no shadow
+   Thin glass: small chips (article tags, the tag cloud); casts no shadow
      --lg-thin          fill
    Tint: lightly stained glass for a success state ("Copied")
      --lg-tint          fill, replacing --lg-fill: the accent stains the glass

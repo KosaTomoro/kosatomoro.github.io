@@ -22,6 +22,6 @@ const headScript = locale === 'zh'
     <div class="error-number" aria-hidden="true">404</div>
     <h1>{t.lost}</h1>
     <p>{t.lostIntro}</p>
-    <div class="not-found-links"><a class="text-link" href={localPath('/', locale)}>{t.home} →</a><a class="text-link" href={localPath('/blog/', locale)}>{t.viewBlog} →</a></div>
+    <div class="not-found-links"><a class="btn-prominent" href={localPath('/', locale)}>{t.home}</a><a class="btn" href={localPath('/blog/', locale)}>{t.viewBlog}</a></div>
   </div>
 </Base>
