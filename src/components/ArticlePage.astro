@@ -21,7 +21,7 @@ const readingTime = readingLabel(readingMinutes(post), locale);
     <article data-pagefind-body>
       <div class:list={['article-content', { 'has-toc': toc.length > 0 }]}>
         <header class="article-header">
-          <a class="article-back text-link" href={localPath('/blog/', locale)} data-pagefind-ignore>← {t.allPosts}</a>
+          <a class="article-back btn" href={localPath('/blog/', locale)} data-pagefind-ignore><Icon name="chevron-left" size={14} />{t.allPosts}</a>
           <p class="eyebrow" data-pagefind-ignore>{categoryName(post.data.category, locale)}</p>
           <h1 data-pagefind-meta="title">{post.data.title}</h1>
           <p class="article-description" data-pagefind-meta="description">{post.data.description}</p>
@@ -52,7 +52,7 @@ const readingTime = readingLabel(readingMinutes(post), locale);
           <div class="prose" data-copy={t.copy} data-copy-label={t.copyLabel} data-code-scroll={t.codeScroll} data-copied={t.copied} data-copied-status={t.copiedStatus} data-manual-copy={t.manualCopy} data-manual-copy-status={t.manualCopyStatus}><Content /></div>
           <div class="article-bottom" data-pagefind-ignore>
             <span class="article-ornament" aria-hidden="true"><Icon name="sunrise" size={22} /></span>
-            <a class="text-link" href={localPath('/blog/',locale)}>← {t.returnBlog}</a>
+            <a class="btn" href={localPath('/blog/',locale)}><Icon name="chevron-left" size={14} />{t.returnBlog}</a>
             {post.data.tags.length > 0 && <div class="post-tags">{post.data.tags.map((tag) => <a href={tagUrl(tag, locale)}><span class="tag-hash">#</span>{tagName(tag, locale)}</a>)}</div>}
           </div>
         </div>
@@ -191,14 +191,16 @@ const readingTime = readingLabel(readingMinutes(post), locale);
     button.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(pre.querySelector('code')?.textContent ?? '');
-        button.textContent = t.copied!; status.textContent = t.copiedStatus!;
+        // data-copied swaps the glyph for a check and tints the button while it says Copied (article.css).
+        button.textContent = t.copied!; button.dataset.copied = ''; status.textContent = t.copiedStatus!;
       } catch {
+        delete button.dataset.copied;
         const range = document.createRange(); range.selectNodeContents(pre);
         const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range);
         button.textContent = t.manualCopy!; status.textContent = t.manualCopyStatus!;
       }
       clearTimeout(timer);
-      timer = window.setTimeout(() => { button.textContent = t.copy!; status.textContent = ''; }, 2400);
+      timer = window.setTimeout(() => { button.textContent = t.copy!; delete button.dataset.copied; status.textContent = ''; }, 2400);
     });
   });
 </script>

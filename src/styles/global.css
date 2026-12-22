@@ -331,7 +331,8 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
 @media (prefers-contrast: more) {
   :root, :root[data-theme] { --card-edge: 0 0 0 1px var(--line-strong); }
 }
+/* Pseudo-elements too: they draw the switch knob, the chevrons and the activity indicators. */
 @media (prefers-reduced-motion: reduce) {
-  * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+  *, ::before, ::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }

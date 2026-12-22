@@ -12,31 +12,41 @@
 .article-reading { grid-area: reading; min-width: 0; padding-bottom: var(--s-9); }
 
 /* Header */
-.article-header { margin-bottom: var(--s-7); padding-bottom: var(--s-6); border-bottom: 1px solid var(--line); }
-.article-back { display: inline-flex; align-items: center; min-height: 32px; margin-bottom: var(--s-5); color: var(--muted); }
+.article-header { margin-bottom: var(--s-7); padding-bottom: var(--s-6); border-bottom: .5px solid var(--line); }
+/* Back to the list is a glass button with chevron.left, like the back button of an iOS navigation bar. */
+.article-back { margin-bottom: var(--s-5); }
 .article-header .eyebrow { margin-bottom: var(--s-3); color: var(--accent); }
 .article-header h1 { font: 700 var(--fs-3xl)/1.22 var(--serif); letter-spacing: -.012em; text-wrap: balance; overflow-wrap: anywhere; }
 .article-description { margin-top: var(--s-4); font-size: var(--fs-lg); line-height: 1.75; color: var(--secondary); }
-.article-meta { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-7); margin: var(--s-6) 0 0; }
-.article-meta dt { font: var(--label); font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.article-meta dd { margin: 2px 0 0; font-size: var(--fs-md); line-height: 1.6; color: var(--text); font-variant-numeric: tabular-nums; }
+/* The facts read like the strip under an App Store title: small capitals over a value, columns parted by hairlines.
+   The row starts 25px to the left and is clipped by 1px, so the line in front of each row's first column falls
+   outside it, however the columns wrap. */
+.article-meta { display: flex; flex-wrap: wrap; row-gap: var(--s-3); margin: var(--s-6) 0 0 -25px; clip-path: inset(0 0 0 1px); }
+.article-meta > div { padding: 0 var(--s-5); border-left: 1px solid var(--line); }
+.article-meta dt { font: 600 var(--fs-xs)/1.5 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--secondary); }
+.article-meta dd { margin: 2px 0 0; font: 600 var(--fs-md)/1.5 var(--sans); color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* Rail */
 .article-sidebar { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; font-size: var(--fs-sm); }
-.article-toc { min-height: 0; margin: -2px; padding: 2px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.article-toc summary { display: flex; align-items: center; justify-content: space-between; list-style: none; font: var(--label); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+/* The contents are an iPadOS sidebar: a regular glass panel (the recipe in liquid-glass.css) whose current section
+   floats on a knob, as the current page does in the navigation. On phones the panel folds above the text. */
+.article-toc { min-height: 0; padding: var(--s-2); border: var(--lg-border); border-radius: var(--r-lg); background: var(--lg-light, none), var(--lg-fill); backdrop-filter: var(--lg-blur); box-shadow: var(--lg-edge), var(--lg-shadow); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.article-toc summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 6px 10px; list-style: none; font: 600 var(--fs-sm)/1.4 var(--sans); color: var(--lg-text-2); cursor: pointer; }
 .article-toc summary::-webkit-details-marker { display: none; }
-.article-toc ol { list-style: none; margin: var(--s-3) 0 0; padding: 0; border-left: 1px solid var(--line); }
-.article-toc li a { display: block; margin-left: -1px; padding: 5px 0 5px var(--s-4); border-left: 1px solid transparent; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
-.article-toc .toc-nested a { padding-left: var(--s-6); }
-.article-toc li a:hover { color: var(--text); }
-.article-toc li a[aria-current='location'] { border-left-color: var(--accent); color: var(--accent); }
+.article-toc ol { list-style: none; margin: 2px 0 0; padding: 0; }
+.article-toc li a { display: flex; align-items: center; min-height: 32px; padding: 5px 10px; border-radius: calc(var(--r-lg) - var(--s-2)); line-height: 1.45; color: var(--lg-text-2); overflow-wrap: anywhere; transition: background-color var(--lg-dur) var(--lg-ease), color var(--lg-dur) var(--lg-ease); }
+.article-toc .toc-nested a { padding-left: 22px; }
+.article-toc li a[aria-current='location'] { background: var(--lg-knob); box-shadow: var(--lg-knob-edge); font-weight: 600; color: var(--lg-accent-text); }
+@media (hover: hover) {
+  .article-toc li a:not([aria-current]):hover { background-color: var(--lg-knob-ghost); color: var(--lg-text); }
+}
 .article-progress { flex: none; display: grid; grid-template-columns: 1fr auto; gap: var(--s-2); font: var(--label); font-weight: 400; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .article-progress-value { letter-spacing: 0; color: var(--secondary); font-variant-numeric: tabular-nums; }
-.article-progress progress { grid-column: 1 / -1; display: block; width: 100%; height: 2px; border: 0; background: var(--line); appearance: none; }
-.article-progress progress::-webkit-progress-bar { background: var(--line); }
-.article-progress progress::-webkit-progress-value { background: var(--accent); }
-.article-progress progress::-moz-progress-bar { background: var(--accent); }
+/* Reading progress is a 4px capsule: the accent on a filled track. */
+.article-progress progress { grid-column: 1 / -1; display: block; width: 100%; height: 4px; border: 0; border-radius: 999px; overflow: hidden; background: var(--fill-press); appearance: none; }
+.article-progress progress::-webkit-progress-bar { border-radius: 999px; background: var(--fill-press); }
+.article-progress progress::-webkit-progress-value { border-radius: 999px; background: var(--accent); }
+.article-progress progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .article-share { flex: none; }
 .share-copy {
   --lg-press: 1;
@@ -82,7 +92,7 @@
 .share-copy-label { display: inline-block; }
 .share-copy-label.is-materializing { animation: lg-materialize var(--lg-dur) var(--lg-ease) both; }
 
-/* Prose */
+/* Prose stays on the paper, as Books and News set their text; only code, tables and quotes get a surface. */
 .prose { font: 17px/1.9 var(--sans); color: var(--prose); overflow-wrap: break-word; }
 :lang(en) .prose { line-height: 1.75; }
 .prose > :first-child { margin-top: 0; }
@@ -90,7 +100,7 @@
 .prose p { margin: 0 0 1.5em; text-wrap: pretty; }
 .prose h2, .prose h3, .prose h4 { color: var(--text); text-wrap: balance; }
 .prose h2 { margin: 2.6em 0 .9em; font: 700 26px/1.4 var(--serif); letter-spacing: -.005em; }
-.prose h2::before { content: ''; display: block; width: 32px; height: 2px; margin-bottom: var(--s-4); background: var(--accent); }
+.prose h2::before { content: ''; display: block; width: 24px; height: 4px; margin-bottom: var(--s-4); border-radius: 999px; background: var(--accent); }
 .prose > h2:first-child::before { display: none; }
 .prose h3 { margin: 2.1em 0 .7em; font: 700 20px/1.5 var(--serif); }
 .prose h4 { margin: 1.8em 0 .6em; font: 600 17px/1.6 var(--sans); }
@@ -102,34 +112,57 @@
 .prose li > ul, .prose li > ol { margin-bottom: 0; }
 .prose ul { list-style: none; }
 .prose ul > li { position: relative; }
-.prose ul > li::before { content: ''; position: absolute; left: -1.05em; top: .82em; width: 5px; height: 5px; background: var(--accent); }
-.prose ol > li::marker { font: 500 .88em var(--mono); color: var(--accent); }
+.prose ul > li::before { content: ''; position: absolute; left: -1.05em; top: calc(.82em - .5px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.prose ol > li::marker { font: 600 .88em var(--sans); font-variant-numeric: tabular-nums; color: var(--accent); }
 .prose .contains-task-list { padding-left: 0; }
 .prose .task-list-item::before { content: none; }
-.prose .task-list-item input { margin: 0 .6em 0 .1em; accent-color: var(--gold); }
-.prose blockquote { margin: 2em 0; padding: var(--s-1) 0 var(--s-1) var(--s-5); border-left: 2px solid var(--accent); font: 19px/1.8 var(--serif); color: var(--text); }
+/* Task boxes are Reminders circles: an empty ring, or gold with a check (on-gold, the same in both themes). */
+.prose .task-list-item input { appearance: none; width: 18px; height: 18px; margin: 0 .55em 0 0; vertical-align: -3px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+.prose .task-list-item input:checked { border-color: var(--gold); background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2320190e' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4L18 8'/%3E%3C/svg%3E") center / 12px no-repeat; }
+/* A quote is a tinted callout with a rounded accent bar. */
+.prose blockquote { position: relative; margin: 2em 0; padding: var(--s-4) var(--s-5) var(--s-4) calc(var(--s-5) + 6px); border-radius: var(--r-md); background: color-mix(in srgb, var(--accent) 6%, transparent); font: 19px/1.8 var(--serif); color: var(--text); }
+.prose blockquote::before { content: ''; position: absolute; left: 12px; top: 14px; bottom: 14px; width: 3px; border-radius: 999px; background: var(--accent); }
 .prose blockquote p { margin-bottom: .8em; }
 .prose blockquote p:last-child { margin-bottom: 0; }
-.prose hr { width: 41px; height: 5px; margin: 3em auto; border: 0; background: linear-gradient(90deg, var(--accent) 5px, transparent 5px 18px, var(--accent) 18px 23px, transparent 23px 36px, var(--accent) 36px); }
-.prose img { display: block; height: auto; margin: 2em auto; border: 1px solid var(--line); }
-.prose table { display: block; max-width: 100%; width: max-content; overflow-x: auto; margin-block: 2em; border-collapse: collapse; font-size: var(--fs-md); line-height: 1.7; }
-.prose th, .prose td { min-width: 96px; padding: 10px var(--s-5) 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.prose th { border-bottom-color: var(--line-strong); font-size: var(--fs-sm); font-weight: 600; color: var(--text); white-space: nowrap; }
-.prose kbd { padding: 2px 6px; border: 1px solid var(--line-strong); border-bottom-width: 2px; background: var(--surface); font: .8em/1.4 var(--mono); color: var(--text); }
-.prose :not(pre) > code { padding: .12em .4em; border: 1px solid var(--line); background: var(--code); font: .86em/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
-.prose pre { max-width: 100%; overflow-x: auto; margin: 2em 0; padding: var(--s-4) var(--s-5); border: 1px solid var(--line); font: 13.5px/1.75 var(--mono); tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+/* The section break is three dots, the middle one in the accent, like a page control. */
+.prose hr { width: 42px; height: 6px; margin: 3em auto; border: 0; background: radial-gradient(circle 3px at 3px 3px, var(--line-strong) 90%, transparent), radial-gradient(circle 3px at 21px 3px, var(--accent) 90%, transparent), radial-gradient(circle 3px at 39px 3px, var(--line-strong) 90%, transparent); }
+/* Images get rounded corners and a faint inner rim, drawn as an outline so it stays above the picture. */
+.prose img { display: block; height: auto; margin: 2em auto; border-radius: var(--r-md); outline: 1px solid color-mix(in srgb, var(--text) 10%, transparent); outline-offset: -1px; }
+/* A table is a card of its own, scrolling inside its corners when it is wider than the text. */
+.prose table { display: block; max-width: 100%; width: max-content; overflow-x: auto; margin-block: 2em; padding: 0 var(--s-4); border-collapse: collapse; border-radius: var(--r-md); background: var(--grain), var(--card); box-shadow: var(--card-edge); font-size: var(--fs-md); line-height: 1.7; }
+.prose th, .prose td { min-width: 96px; padding: 10px var(--s-5) 10px 0; border-bottom: .5px solid var(--line); text-align: left; vertical-align: top; }
+.prose th:last-child, .prose td:last-child { padding-right: 0; }
+.prose tr:last-child td { border-bottom: 0; }
+.prose th { font-size: var(--fs-sm); font-weight: 600; color: var(--secondary); white-space: nowrap; }
+.prose kbd { padding: 2px 6px; border-radius: var(--r-xs); background: var(--card); box-shadow: inset 0 -1px 0 var(--line-strong), 0 0 0 .5px var(--line-strong); font: .8em/1.4 var(--mono); color: var(--text); }
+.prose :not(pre) > code { padding: .12em .4em; border-radius: var(--r-xs); background: var(--fill); font: .86em/1.5 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.prose pre { max-width: 100%; overflow-x: auto; margin: 2em 0; padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r-md); font: 13.5px/1.75 var(--mono); tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.prose pre:focus-visible { outline-offset: -2px; }
 .prose pre code { display: block; width: max-content; min-width: 100%; }
-.code-block { min-width: 0; margin: 2em 0; border: 1px solid var(--line); background: var(--code); }
-.code-block pre { margin: 0; border: 0; }
-.code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding-left: var(--s-5); border-bottom: 1px solid var(--line); font: 400 var(--fs-xs)/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.copy-code { min-height: 34px; padding: 0 var(--s-4); border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--secondary); font: 400 var(--fs-xs)/1 var(--sans); letter-spacing: 0; text-transform: none; }
-.copy-code:hover { background: var(--gold); color: var(--on-gold); }
+/* A code block is a card: the language and a bordered Copy button in a strip on top. The article script marks the
+   button data-copied while it says Copied, which swaps doc.on.doc for a check and tints it. */
+.code-block { min-width: 0; margin: 2em 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--code); overflow: hidden; }
+.code-block pre { margin: 0; border: 0; border-radius: 0; }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 5px 5px 5px var(--s-5); border-bottom: 1px solid var(--line); font: 400 var(--fs-xs)/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.copy-code { position: relative; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--fill); color: var(--accent); font: 500 var(--fs-xs)/1 var(--sans); letter-spacing: 0; text-transform: none; transition: background-color var(--lg-dur) var(--lg-ease); }
+.copy-code::before { content: ''; flex: none; width: 13px; height: 13px; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.75 8.25V5.25a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2h3.5M11.25 8.25h7a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-8.5a2 2 0 0 1 2-2Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.copy-code:active { background-color: var(--fill-press); }
+@media (hover: hover) {
+  .copy-code:hover { background-color: var(--fill-press); color: var(--accent); }
+}
+.copy-code[data-copied], .copy-code[data-copied]:hover { background-color: color-mix(in srgb, var(--accent) 14%, var(--code)); }
+.copy-code[data-copied]::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.75l4.25 4.25L19 7.25'/%3E%3C/svg%3E"); }
+/* On touch screens the button answers 9px above and below itself. */
+@media (pointer: coarse) {
+  .copy-code::after { content: ''; position: absolute; inset: -9px 0; }
+}
 .prose sup a { padding-inline: 2px; font: 500 .85em var(--mono); text-decoration: none; }
-.prose .footnotes { margin-top: 3.5em; padding-top: var(--s-5); border-top: 1px solid var(--line); font-size: var(--fs-md); line-height: 1.8; color: var(--secondary); }
+.prose .footnotes { margin-top: 3.5em; padding-top: var(--s-5); border-top: .5px solid var(--line); font-size: var(--fs-md); line-height: 1.8; color: var(--secondary); }
 .prose .footnotes p { margin-bottom: .5em; }
 
 /* End of article */
 .article-bottom { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s-5) var(--s-4); margin-top: var(--s-8); }
+.article-bottom > .btn { justify-self: start; }
 .article-ornament { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s-4); color: var(--accent); }
 .article-ornament::before, .article-ornament::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 .article-bottom .post-tags { justify-content: flex-end; gap: var(--s-2); margin-top: 0; }
@@ -163,7 +196,7 @@
 }
 .article-bottom .post-tags a:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 2px; }
 @supports not (backdrop-filter: none) {
-  .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: blur(20px) saturate(150%); }
+  .article-toc, .share-copy, .article-bottom .post-tags a { -webkit-backdrop-filter: blur(20px) saturate(150%); }
 }
 
 @media (min-width: 621px) {
@@ -171,15 +204,22 @@
   .article-sidebar { position: sticky; top: calc(var(--article-offset) + var(--s-6)); align-self: start; max-height: calc(100dvh - var(--article-offset) - var(--s-6) - var(--s-9)); }
 }
 @media (min-width: 1001px) {
-  /* The header follows the reader only while it fits on one row (it wraps at 1000px). Every in-page
-     target, footnotes included, then lands below it. The text scrolls under a frosted bar, not a solid one;
-     its grain and unsaturated blur match the paper around it, so the bar only shows over text. */
-  .article-page .site-header { position: sticky; top: 0; z-index: 10; background: var(--grain), color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(16px); }
+  /* The header follows the reader only while it fits on one row (it wraps at 1000px), and every in-page target,
+     footnotes included, lands below it. As iOS 27 does with its scroll edge, the bar turns frosted only once text
+     scrolls under it: a layer behind the header with the paper's grain over translucent paper and a plain 16px blur,
+     fading in over the first 32px of scrolling. Without scroll-driven animations, or with reduced motion, the layer
+     simply stays. */
+  .article-page .site-header { position: sticky; top: 0; z-index: 10; }
+  .article-page .site-header::after { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--grain), color-mix(in srgb, var(--bg) 72%, transparent); backdrop-filter: blur(16px); box-shadow: inset 0 -.5px 0 var(--line); pointer-events: none; }
   /* The build keeps one spelling of backdrop-filter per rule, so Safari (WebKit 26 too) gets its prefix here. */
-  @supports not (backdrop-filter: none) { .article-page .site-header { -webkit-backdrop-filter: blur(16px); } }
+  @supports not (backdrop-filter: none) { .article-page .site-header::after { -webkit-backdrop-filter: blur(16px); } }
+  @supports (animation-timeline: scroll()) {
+    .article-page .site-header::after { animation-name: lg-scroll-edge; animation-duration: auto; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: scroll(root); animation-range: 0 var(--s-6); }
+  }
   .article-shell { --article-offset: var(--header-h); }
   html:has(> body.article-page) { scroll-padding-top: calc(var(--header-h) + var(--s-6)); }
 }
+@keyframes lg-scroll-edge { from { opacity: 0; } }
 @media (max-width: 940px) {
   .article-shell { --article-rail: 176px; --article-gap: var(--s-6); }
 }
@@ -189,30 +229,35 @@
   .article-header { margin-bottom: var(--s-5); padding-bottom: var(--s-5); }
   .article-back { margin-bottom: var(--s-4); }
   .article-description { font-size: var(--fs-base); }
-  .article-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3) var(--s-5); margin-top: var(--s-5); }
+  .article-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3) var(--s-5); margin: var(--s-5) 0 0; clip-path: none; }
+  .article-meta > div { padding: 0; border: 0; }
   .article-sidebar { margin-bottom: var(--s-6); }
   /* On small screens the progress becomes a hairline pinned to the top edge. */
   .article-progress { position: fixed; inset: 0 0 auto; z-index: 30; display: block; }
   .article-progress > span { display: none; }
-  .article-progress progress { height: 3px; background: transparent; }
-  .article-progress progress::-webkit-progress-bar { background: transparent; }
-  /* The whole box toggles: the padding belongs to the summary, not to the panel around it. */
-  .article-toc { max-height: 55dvh; margin: 0; padding: 0; border: 1px solid var(--line); background: var(--surface); }
-  .article-toc summary { padding: var(--s-3) var(--s-4); }
-  .article-toc nav { padding: 0 var(--s-4) var(--s-3); }
+  .article-progress progress { height: 3px; border-radius: 0; background: transparent; }
+  .article-progress progress::-webkit-progress-bar { border-radius: 0; background: transparent; }
+  /* The contents fold: the whole panel toggles, and its chevron turns down when open. */
+  .article-toc { max-height: 55dvh; padding: 0; }
+  .article-toc summary { min-height: 48px; padding: var(--s-3) var(--s-4); font-size: var(--fs-md); color: var(--lg-text); }
+  .article-toc summary::after { content: ''; flex: none; width: 8px; height: 14px; background: var(--lg-text-2); mask: var(--chevron) center / contain no-repeat; transition: rotate var(--lg-dur-spring) var(--lg-spring); }
+  .article-toc[open] summary::after { rotate: 90deg; }
+  .article-toc nav { padding: 0 var(--s-2) var(--s-2); }
   .article-toc ol { margin-top: 0; }
-  .article-toc summary::after { content: '+'; font: 400 var(--fs-lg)/1 var(--mono); color: var(--secondary); }
-  .article-toc[open] summary::after { content: '−'; }
   .article-share { display: none; }
   .prose { font-size: var(--fs-base); }
   .prose h2 { margin-top: 2.4em; font-size: 22px; }
   .prose h3 { font-size: var(--fs-lg); }
-  .prose blockquote { padding-left: var(--s-4); font-size: 17px; }
+  .prose blockquote { padding: var(--s-3) var(--s-4) var(--s-3) calc(var(--s-4) + 6px); font-size: 17px; }
+  .prose blockquote::before { left: 9px; top: 12px; bottom: 12px; }
   .prose pre { padding-inline: var(--s-4); font-size: 12.5px; }
   .code-head { padding-left: var(--s-4); }
   .article-reading { padding-bottom: var(--s-8); }
   .article-bottom { grid-template-columns: minmax(0, 1fr); margin-top: var(--s-7); }
   .article-bottom .post-tags { justify-content: flex-start; }
+}
+@media (max-width: 620px) and (prefers-reduced-motion: no-preference) {
+  .article-toc[open] nav { animation: lg-materialize var(--lg-dur) var(--lg-ease); }
 }
 @media (prefers-reduced-motion: reduce) {
   .share-copy,
@@ -231,7 +276,7 @@
 }
 @media print {
   .article-content.has-toc { display: block; }
-  .article-sidebar, .article-back, .article-bottom .text-link, .article-bottom .post-tags, .code-head { display: none !important; }
+  .article-sidebar, .article-back, .article-bottom .btn, .article-bottom .post-tags, .code-head, .article-page .site-header::after { display: none !important; }
   .article-page .site-header { position: static; background: none; }
   .article-reading { max-width: none; padding-bottom: 0; }
   .article-header { margin-bottom: var(--s-5); }

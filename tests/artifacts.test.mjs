@@ -31,7 +31,7 @@ test('reflection essay is published with its source link and closing line', () =
   assert.match(html, /<body class="article-page">/);
   assert.ok(html.indexOf('class="article-toc"') < html.indexOf('class="article-reading"'), 'Table of contents should precede the reading column');
   assert.doesNotMatch(html, /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
-  assert.equal((html.match(/← 返回文章列表/g) ?? []).length, 1);
+  assert.equal((html.match(/返回文章列表/g) ?? []).length, 1);
   assert.match(read('blog/index.html'), /href="\/blog\/what-i-learned-under-pressure\/"/);
   assert.match(read('rss.xml'), /https:\/\/kosatomoro\.space\/blog\/what-i-learned-under-pressure\//);
 });
@@ -212,7 +212,7 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   assert.match(english, /Think inward. Express freely./);
   assert.match(english, /datetime="2026-09-10"/);
   assert.doesNotMatch(english, /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/);
-  assert.equal((english.match(/← Back to all posts/g) ?? []).length, 1);
+  assert.equal((english.match(/Back to all posts/g) ?? []).length, 1);
   for (const prefix of ['', 'en/']) {
     assert.ok(!existsSync(join(dist, `${prefix}blog/short-link-sharding/index.html`)));
     for (const path of [`${prefix}blog/index.html`, `${prefix}archive/index.html`, `${prefix}tags/index.html`, `${prefix}rss.xml`]) {

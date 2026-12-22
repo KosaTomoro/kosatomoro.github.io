@@ -99,7 +99,7 @@ try {
   for (const path of ['zh/index.html', 'blog/index.html', 'archive/index.html', 'tags/index.html', 'rss.xml', 'sitemap-0.xml']) assert.doesNotMatch(read(path), /draft-never-publish|draft-only-tag/);
   const article = read('blog/fixture-tech-11/index.html');
   assert.doesNotMatch(article, /fixture-life|fixture-tech-10|class="post-navigation"/);
-  assert.equal((article.match(/← 返回文章列表/g) ?? []).length, 1);
+  assert.equal((article.match(/返回文章列表/g) ?? []).length, 1);
   assert.equal(rowCount(read('en/blog/index.html')), 3);
   assert.equal(rowCount(read('en/blog/category/tech/index.html')), 1);
   assert.equal(rowCount(read('en/blog/category/life/index.html')), 1);
@@ -121,7 +121,7 @@ try {
   assert.match(read('blog/fixture-tech-11/index.html'), /暂时没有英文版本/);
   const englishArticle = read('en/blog/fixture-life/index.html');
   assert.doesNotMatch(englishArticle, /fixture-baseline|class="post-navigation"/);
-  assert.equal((englishArticle.match(/← Back to all posts/g) ?? []).length, 1);
+  assert.equal((englishArticle.match(/Back to all posts/g) ?? []).length, 1);
   // Attributes are read quote-aware, so a tag broken by a '>' in its alt text cannot pass.
   const images = Object.fromEntries([...read('blog/fixture-life/index.html').matchAll(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/g)]
     .map(([tag]) => Object.fromEntries([...tag.matchAll(/\s([\w-]+)="([^"]*)"/g)].map(([, name, value]) => [name, value])))
