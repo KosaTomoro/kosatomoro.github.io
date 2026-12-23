@@ -3,10 +3,13 @@
 // joins, optically centred. They are flat and take currentColor; the glass belongs to the control around them.
 // variant="app" is the brand mark instead, the one material object on the site: the app icon in
 // public/brand-mark.svg, light icon on the left and dark on the right, with the half chosen by the site theme.
-// Only the header and the 404 page use it; content, such as the article ornament, keeps the flat glyph.
+// Only the header, the 404 page and the owner's console use it; content, such as the article ornament, keeps the flat glyph.
 interface Props {
   name: 'search' | 'sun' | 'moon' | 'sunrise' | 'link' | 'checkmark' | 'arrow-up-right' | 'chevron-right' | 'chevron-left'
-    | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash';
+    | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash'
+    // The console's sections and states.
+    | 'square-grid' | 'doc' | 'lightbulb' | 'sparkles' | 'checklist' | 'person-circle' | 'ellipsis' | 'checkmark-circle'
+    | 'clock' | 'exclamation-triangle' | 'cylinder';
   size?: number;
   variant?: 'glyph' | 'app';
 }
@@ -31,6 +34,21 @@ const paths = {
   tag: 'M12.37 4.59L18.73 10.95A2 2 0 0 1 18.73 13.78L13.78 18.73A2 2 0 0 1 10.95 18.73L4.59 12.37L4.59 4.59ZM9.2 7.95a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Z',
   'arrow-clockwise': 'M15.88 6.29A7.75 7.75 0 1 1 12 5.25M10 2.75l2.75 2.5L10 7.75',
   trash: 'M4.25 6.25h15.5M9.25 6.25v-1.5a1.5 1.5 0 0 1 1.5-1.5h2.5a1.5 1.5 0 0 1 1.5 1.5v1.5M6.25 6.25l.85 12.4a2 2 0 0 0 2 1.85h5.8a2 2 0 0 0 2-1.85l.85-12.4M10.25 10.25v6.5M13.75 10.25v6.5',
+  // square.grid.2x2: the console's overview.
+  'square-grid': 'M5.85 4.25h3.3a1.6 1.6 0 0 1 1.6 1.6v3.3a1.6 1.6 0 0 1-1.6 1.6h-3.3a1.6 1.6 0 0 1-1.6-1.6v-3.3a1.6 1.6 0 0 1 1.6-1.6ZM14.85 4.25h3.3a1.6 1.6 0 0 1 1.6 1.6v3.3a1.6 1.6 0 0 1-1.6 1.6h-3.3a1.6 1.6 0 0 1-1.6-1.6v-3.3a1.6 1.6 0 0 1 1.6-1.6ZM5.85 13.25h3.3a1.6 1.6 0 0 1 1.6 1.6v3.3a1.6 1.6 0 0 1-1.6 1.6h-3.3a1.6 1.6 0 0 1-1.6-1.6v-3.3a1.6 1.6 0 0 1 1.6-1.6ZM14.85 13.25h3.3a1.6 1.6 0 0 1 1.6 1.6v3.3a1.6 1.6 0 0 1-1.6 1.6h-3.3a1.6 1.6 0 0 1-1.6-1.6v-3.3a1.6 1.6 0 0 1 1.6-1.6Z',
+  // doc.text: a page with a folded corner and two lines.
+  doc: 'M7 3.75h7.25l4 4V19A1.25 1.25 0 0 1 17 20.25H7A1.25 1.25 0 0 1 5.75 19V5A1.25 1.25 0 0 1 7 3.75ZM14 3.75V8h4.25M8.75 12h6.5M8.75 15.5h6.5',
+  lightbulb: 'M9.25 17.25h5.5M10 20.25h4M12 3.75a5.75 5.75 0 0 0-3.4 10.38c.42.31.65.8.65 1.32v.3h5.5v-.3c0-.52.23-1.01.65-1.32A5.75 5.75 0 0 0 12 3.75Z',
+  sparkles: 'M11 3.75l1.55 4.45L17 9.75l-4.45 1.55L11 15.75l-1.55-4.45L5 9.75l4.45-1.55ZM17.5 14.25l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z',
+  // checklist: one ticked row and two open ones.
+  checklist: 'M10.75 7h8.5M10.75 12h8.5M10.75 17h8.5M4.25 7.1l1.4 1.4 2.6-2.75M7.75 12a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0M7.75 17a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0',
+  'person-circle': 'M20.25 12a8.25 8.25 0 1 1-16.5 0 8.25 8.25 0 0 1 16.5 0ZM14.9 10a2.9 2.9 0 1 1-5.8 0 2.9 2.9 0 0 1 5.8 0M6.7 17.75a6.2 6.2 0 0 1 10.6 0',
+  ellipsis: 'M7.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0M13.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0M19.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0',
+  'checkmark-circle': 'M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM8.25 12.25l2.5 2.5 5-5.25',
+  clock: 'M20.25 12a8.25 8.25 0 1 1-16.5 0 8.25 8.25 0 0 1 16.5 0ZM12 7.5V12l3 1.85',
+  'exclamation-triangle': 'M10.7 4.6a1.5 1.5 0 0 1 2.6 0l7.2 12.65a1.5 1.5 0 0 1-1.3 2.25H4.8a1.5 1.5 0 0 1-1.3-2.25ZM12 9.5v4M12 16.6v.15',
+  // cylinder: a database.
+  cylinder: 'M18.75 6.5c0 1.52-3.02 2.75-6.75 2.75S5.25 8.02 5.25 6.5 8.27 3.75 12 3.75s6.75 1.23 6.75 2.75ZM5.25 6.5v11c0 1.52 3.02 2.75 6.75 2.75s6.75-1.23 6.75-2.75v-11M5.25 12c0 1.52 3.02 2.75 6.75 2.75s6.75-1.23 6.75-2.75',
 };
 ---
 {variant === 'app'

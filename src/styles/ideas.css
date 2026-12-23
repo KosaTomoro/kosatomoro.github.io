@@ -1,4 +1,4 @@
-/* The two Ideas pages: the public timeline and the owner's editor. Imported by IdeasPage.astro and IdeasEditorPage.astro. */
+/* The two Ideas pages: the public timeline and the owner's editor, now the Ideas section of the console. Imported by IdeasPage.astro and ConsolePage.astro. */
 .ideas-page h1 { font: 700 var(--fs-3xl)/1.2 var(--serif); letter-spacing: -.01em; }
 /* Small headings over a list or a field, set like the header of an iOS group. */
 .ideas-page h2, .ideas-compose label { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }

@@ -1,0 +1,46 @@
+---
+// 没用的小玩意, read-only until its phase: the videos and small facts that are live, in the page's order.
+import Icon from '../Icon.astro';
+import { consoleCopy as c } from '../../lib/console-copy';
+import { dateLabel } from '../../lib/posts';
+import { orderedVideos } from '../../data/videos';
+import { orderedCuriosities } from '../../data/curiosities';
+---
+<section class="console-section" id="curiosities" data-section="curiosities" aria-labelledby="console-title" hidden>
+  <p class="console-later">{c.readOnly}</p>
+  <div class="console-section-h">
+    <h2>影像 · {orderedVideos.length} 支</h2>
+    <a class="text-link chev" href="/curiosities/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+  </div>
+  {orderedVideos.length ? (
+    <ul class="group console-list">
+      {orderedVideos.map((video) => (
+        <li class="console-row console-video">
+          <img src={video.cover} alt="" width="128" height="72" loading="lazy" decoding="async" />
+          <div class="console-row-main">
+            <h3>{video.zh.title}</h3>
+            <p class="console-meta"><time datetime={video.date}>{dateLabel(video.date)}</time><span>{video.zh.tag}</span><span>{video.duration}</span></p>
+            <p class="console-meta" lang="en">{video.en.title}</p>
+          </div>
+          <a class="console-chip" href={`https://www.youtube.com/watch?v=${video.youtube}`} target="_blank" rel="noopener noreferrer">YouTube<Icon name="arrow-up-right" size={11} /><span class="sr-only">{c.newWindow}</span></a>
+        </li>
+      ))}
+    </ul>
+  ) : <div class="empty-state"><p>还没有上线的视频。</p></div>}
+
+  <div class="console-section-h"><h2>小知识 · {orderedCuriosities.length} 条</h2></div>
+  {orderedCuriosities.length ? (
+    <ol class="group console-list">
+      {orderedCuriosities.map((fact, index) => (
+        <li class="console-row">
+          <span class="console-index" aria-hidden="true">{index + 1}</span>
+          <div class="console-row-main">
+            <h3>{fact.zh.title}</h3>
+            <p class="console-meta"><time datetime={fact.date}>{dateLabel(fact.date)}</time><span>{fact.zh.topic}</span><span>#{fact.id}</span></p>
+            <p class="console-meta" lang="en">{fact.en.title}</p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  ) : <div class="empty-state"><p>还没有上线的小知识。</p></div>}
+</section>

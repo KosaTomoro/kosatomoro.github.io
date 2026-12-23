@@ -1,0 +1,18 @@
+---
+// 更多, the phone's fifth tab: the sections the tab bar has no room for, and the account. On wider screens the
+// sidebar shows both, so this section is reached only from the tab bar.
+import Icon from '../Icon.astro';
+import { consoleCopy as c, sectionCopy } from '../../lib/console-copy';
+---
+<section class="console-section" id="more" data-section="more" aria-labelledby="console-title" hidden>
+  <ul class="group console-more">
+    <li><a href="#list100"><Icon name="checklist" size={20} />{sectionCopy.list100.name}</a></li>
+    <li><a href="#about"><Icon name="person-circle" size={20} />{sectionCopy.about.name}</a></li>
+  </ul>
+  <div class="console-section-h"><h2>账号</h2></div>
+  <div class="group console-account-card">
+    <p><span data-account-name>{c.account.owner}</span><small>{c.account.signedIn} · {c.account.owner}</small></p>
+    <p class="console-fine">{c.account.logoutAllHint}</p>
+    <button class="btn-fill" type="button" data-logout-all>{c.account.logoutAll}</button>
+  </div>
+</section>

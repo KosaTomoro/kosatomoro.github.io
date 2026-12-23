@@ -12,7 +12,12 @@
 // editor is where the author signs in: the path from "Sign in with GitHub" to the owner
 // panel, reopening it while signed in, sign-out, a sign-in cancelled on GitHub or failing
 // at the code exchange, an account without editing access, a failed load, and saving,
-// switching and deleting drafts, with the question asked before unsaved text is dropped.
+// switching and deleting drafts, with the question asked before unsaved text is dropped, and
+// publishing, translating and deleting published ideas.
+// The editor is now the Ideas section of the owner's console, so then the console itself: its
+// sections, unsaved idea text when leaving Ideas, the overview against a stand-in for GitHub's
+// API (Chrome hands api.github.com requests to this script) in each state it can be in, its
+// policy refusing injected scripts, its refusal to run framed, and signing out everywhere.
 // Pages restored from the back/forward cache are checked where Chrome restores them.
 // Whether the real Supabase project allows the production addresses is checked by
 // check-ideas-auth.mjs.
@@ -65,7 +70,7 @@ const ideas = [];
 const code = 'test-auth-code';
 const user = {
   id: '00000000-0000-4000-8000-000000000001', aud: 'authenticated', role: 'authenticated',
-  email: 'author@example.com', app_metadata: { provider: 'github' }, user_metadata: {},
+  email: 'author@example.com', app_metadata: { provider: 'github' }, user_metadata: { user_name: 'fixture-owner' },
   created_at: '2026-01-01T00:00:00Z',
 };
 const base64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -87,6 +92,8 @@ function selectIdeas(params) {
   const published = params.get('published_at') === 'not.is.null';
   const newest = published ? newestPublished : (a, b) => b.updated_at.localeCompare(a.updated_at);
   let rows = ideas.filter((idea) => !idea.deleted_at && (idea.published_at !== null) === published);
+  // The console's counts: published ideas with an English version.
+  if (params.get('body_en') === 'not.is.null') rows = rows.filter((idea) => idea.body_en);
   if (params.has('or')) {
     const after = params.get('or').match(/^\(published_at\.lt\.([^,()]+),and\(published_at\.eq\.\1,id\.lt\.([^,()]+)\)\)$/);
     if (!after) return null;
@@ -114,7 +121,9 @@ const supabase = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   const body = await readBody(request);
   response.setHeader('Access-Control-Allow-Origin', '*');
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  response.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, DELETE, OPTIONS');
+  // PostgREST reports a count in Content-Range, which supabase-js reads.
+  response.setHeader('Access-Control-Expose-Headers', 'Content-Range');
   response.setHeader('Access-Control-Allow-Headers', request.headers['access-control-request-headers'] ?? '*');
   if (request.method === 'OPTIONS') return response.writeHead(204).end();
   requests.push({
@@ -148,6 +157,21 @@ const supabase = createServer(async (request, response) => {
       return json(200, session());
     }
     case '/auth/v1/logout': return response.writeHead(204).end();
+    // Mirrors translate_idea: the English text of a published idea, its Chinese text unchanged.
+    case '/rest/v1/rpc/translate_idea': {
+      const { p_id, p_body_en } = JSON.parse(body);
+      const idea = ideas.find((item) => item.id === p_id && item.published_at && !item.deleted_at);
+      if (!idea) return json(409, { code: '40001', message: 'The idea is not published' });
+      Object.assign(idea, { body_en: p_body_en, revision: idea.revision + 1 });
+      return json(200, idea);
+    }
+    // Mirrors delete_published_idea: the idea stays in the table, hidden from everyone.
+    case '/rest/v1/rpc/delete_published_idea': {
+      const { p_id } = JSON.parse(body);
+      const idea = ideas.find((item) => item.id === p_id && item.published_at);
+      if (idea) idea.deleted_at = new Date().toISOString();
+      return response.writeHead(204).end();
+    }
     case '/auth/v1/user': return json(200, user);
     case '/rest/v1/rpc/is_ideas_owner': return json(200, auth.owner);
     case '/rest/v1/rpc/write_idea': {
@@ -169,12 +193,73 @@ const supabase = createServer(async (request, response) => {
         return json(400, { code: '42703', details: null, hint: null, message: 'column ideas.body_en does not exist' });
       }
       const rows = selectIdeas(url.searchParams);
-      return rows ? json(200, rows) : json(400, { code: 'PGRST100', message: `Unexpected filter ${url.searchParams.get('or')}` });
+      if (!rows) return json(400, { code: 'PGRST100', message: `Unexpected filter ${url.searchParams.get('or')}` });
+      // A count (the console's overview) is a HEAD request asking for count=exact.
+      if (request.method === 'HEAD' && /count=exact/.test(request.headers.prefer ?? '')) {
+        return response.writeHead(200, { 'Content-Range': rows.length ? `0-${rows.length - 1}/${rows.length}` : `*/0` }).end();
+      }
+      return json(200, rows);
     }
     default: return json(404, { message: `Unexpected request ${request.method} ${url.pathname}` });
   }
 });
 const supabaseUrl = await listen(supabase);
+
+// --- Stand-in for GitHub's API ---------------------------------------------------------
+// The console reads its deploy runs from api.github.com. Chrome hands those requests to this script instead (the
+// DevTools Fetch domain), so the page keeps its real address and policy and nothing reaches GitHub. Scenarios: main
+// live after a successful run, a newer commit whose checks failed, no network, and the anonymous hour's allowance
+// used up. Each read is logged, to check that the console stays well inside that allowance.
+const github = { scenario: 'live', reads: [] };
+const repository = 'KosaTomoro/kosatomoro.github.io';
+const sha = (digit) => digit.repeat(40);
+const later = (iso, seconds) => new Date(Date.parse(iso) + seconds * 1000).toISOString();
+const githubRun = (id, head, title, created, seconds, conclusion = 'success') => ({
+  id, display_title: title, head_sha: head, event: 'push', status: 'completed', conclusion,
+  created_at: created, updated_at: later(created, seconds), html_url: `https://github.com/${repository}/actions/runs/${id}`,
+});
+const githubJob = (name, started, seconds, conclusion = 'success', failedStep = null) => ({
+  name, status: 'completed', conclusion, started_at: started, completed_at: later(started, seconds),
+  steps: [{ name: 'Set up job', conclusion: 'success' }, { name: failedStep ?? 'Run npm run verify', conclusion: failedStep ? 'failure' : conclusion }],
+});
+const liveRuns = [
+  githubRun(103, sha('a'), 'Open the console with the deploy state', '2026-12-23T13:22:36Z', 117),
+  githubRun(102, sha('b'), 'Keep site content in checked data files', '2026-12-23T12:42:35Z', 106),
+];
+const liveJobs = [githubJob('build', '2026-12-23T13:22:43Z', 53), githubJob('deploy', '2026-12-23T13:23:40Z', 32), githubJob('sign-in-check', '2026-12-23T13:24:15Z', 10)];
+const scenarios = {
+  live: { main: sha('a'), runs: liveRuns, jobs: { 103: liveJobs }, keepAlive: githubRun(201, sha('a'), 'Keep Supabase awake', '2026-12-23T02:23:05Z', 9) },
+  failed: {
+    main: sha('c'),
+    runs: [githubRun(104, sha('c'), 'Change something the checks refuse', '2026-12-23T14:02:10Z', 81, 'failure'), ...liveRuns],
+    jobs: {
+      104: [githubJob('build', '2026-12-23T14:02:16Z', 70, 'failure', 'Run npm run verify'),
+        { name: 'deploy', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] },
+        { name: 'sign-in-check', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] }],
+      103: liveJobs,
+    },
+    keepAlive: null,
+  },
+};
+function githubAnswer(url) {
+  const reset = Math.floor(Date.now() / 1000) + 30 * 60;
+  const headers = {
+    'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'ETag, Link, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset',
+    'X-RateLimit-Limit': '60', 'X-RateLimit-Remaining': github.scenario === 'limited' ? '0' : '52', 'X-RateLimit-Reset': String(reset),
+    'Content-Type': 'application/json; charset=utf-8',
+  };
+  if (github.scenario === 'limited') return { status: 403, headers, body: { message: 'API rate limit exceeded for 127.0.0.1.' } };
+  const scenario = scenarios[github.scenario];
+  const path = url.pathname.replace(`/repos/${repository}`, '');
+  if (path === '/actions/workflows/deploy.yml/runs') return { status: 200, headers, body: { total_count: scenario.runs.length, workflow_runs: scenario.runs } };
+  if (path === '/commits/main') return { status: 200, headers: { ...headers, 'Content-Type': 'application/vnd.github.sha' }, body: scenario.main };
+  const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
+  if (jobs) return { status: 200, headers, body: { total_count: 3, jobs: scenario.jobs[jobs[1]] ?? [] } };
+  if (path === '/actions/workflows/keep-supabase-awake.yml/runs') {
+    return scenario.keepAlive ? { status: 200, headers, body: { total_count: 1, workflow_runs: [scenario.keepAlive] } } : { status: 404, headers, body: { message: 'Not Found' } };
+  }
+  return { status: 404, headers, body: { message: `Unexpected request ${url.pathname}` } };
+}
 
 // --- Build an isolated copy against the stand-in ---------------------------------------
 const root = resolve('.');
@@ -195,7 +280,7 @@ const pages = createServer((request, response) => {
 let browser;
 let socket;
 try {
-  for (const file of ['src', 'public', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
+  for (const file of ['src', 'public', 'scripts', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
   // The packages, but not the checkout's Astro cache (see link-node-modules.mjs).
   linkNodeModules(root, work);
   // Fixture content only, so these checks never depend on the real posts or videos: one article with a code block
@@ -243,6 +328,20 @@ try {
   const notCached = [];
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
+    if (message.method === 'Fetch.requestPaused') {
+      const { requestId, request } = message.params;
+      const url = new URL(request.url);
+      github.reads.push(url.pathname + url.search);
+      if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
+      else {
+        const { status, headers, body } = githubAnswer(url);
+        void send('Fetch.fulfillRequest', {
+          requestId, responseCode: status, responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
+          body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64'),
+        });
+      }
+      return;
+    }
     if (message.method === 'Page.backForwardCacheNotUsed') {
       notCached.push(message.params.notRestoredExplanations.map((reason) => reason.reason).join(', '));
     }
@@ -259,6 +358,7 @@ try {
   });
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] });
   async function evaluate(expression) {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -279,6 +379,9 @@ try {
   }
   // Waits until the new document has replaced the old one, so a check never reads the page being left.
   async function open(path) {
+    // Only the hash differing would be a same-document navigation, which keeps the old document: go through a blank
+    // page first, so the console loads afresh.
+    if (path.includes('#')) await send('Page.navigate', { url: 'about:blank' });
     await evaluate('window.leaving = true').catch(() => {});
     await send('Page.navigate', { url: site + path });
     await until('window.leaving !== true', `${path} to replace the previous page`);
@@ -430,12 +533,13 @@ try {
     return question;
   }
 
-  // 1. Signed out in the editor: the button signs in and comes back to the editor, which has one
-  //    address for both languages and both text fields.
-  await open('/ideas/admin/');
+  // 1. Signed out in the editor, now the console's Ideas section: the button signs in and comes back to the editor,
+  //    which has one address for both languages and both text fields. The console returns to the section the
+  //    sign-in started from, since GitHub sends the author back to /ideas/admin/ itself.
+  await open('/ideas/admin/#ideas');
   await until(`${shown('[data-login]')} && ${text('[data-auth-status]')} === '请用作者账号登录。'`, 'the sign-in prompt');
   await click('[data-login]');
-  await until(`location.pathname === '/ideas/admin/' && ${shown('[data-owner-panel]')}`, 'the owner panel after signing in');
+  await until(`location.pathname === '/ideas/admin/' && ${shown('[data-owner-panel]')} && ${shown('#ideas')}`, 'the owner panel after signing in');
   const signIn = last('/auth/v1/authorize');
   assert.equal(signIn.query.provider, 'github');
   assert.equal(signIn.query.redirect_to, `${site}/ideas/admin/`, 'sign-in must return to the editor');
@@ -513,8 +617,10 @@ try {
   }
   auth.stay = false;
 
-  // 7. A GitHub account that is not the owner signs in from the Chinese editor and gets no editor.
+  // 7. A GitHub account that is not the owner signs in from the Chinese editor and gets no editor, and the console
+  //    reads nothing from GitHub for it.
   auth.owner = false;
+  const readsBeforeStranger = github.reads.length;
   await open('/ideas/admin/');
   await until(`location.search === '' && ${shown('[data-login]')}`, 'the Chinese sign-in button');
   await click('[data-login]');
@@ -522,6 +628,8 @@ try {
   assert.equal(last('/auth/v1/authorize').query.redirect_to, `${site}/ideas/admin/`, 'sign-in must return to the Chinese editor');
   assert.equal(await evaluate(shown('[data-owner-panel]')), false);
   assert.equal(await evaluate(shown('[data-logout]')), true);
+  assert.equal(await evaluate(`[...document.querySelectorAll('[data-owner-only]')].every((element) => element.hidden)`), true, 'no sidebar or tab bar for an account without access');
+  assert.equal(github.reads.length, readsBeforeStranger, 'an account without access never starts the overview');
 
   // The same account becomes the owner, with one draft and one published idea.
   auth.owner = true;
@@ -624,8 +732,8 @@ try {
     await until(`${text('[data-feedback]')} === '已暂存，仅自己可见。' && ${draftsAre(expected)}`, `the drafts ${expected.join(' / ')} after saving`);
     return JSON.parse(last('/rest/v1/rpc/write_idea').body);
   };
-  await open('/ideas/admin/');
-  await until(`${shown('[data-owner-panel]')} && ${draftsAre(['较早的草稿'])}`, 'the drafts list');
+  await open('/ideas/admin/#ideas');
+  await until(`${shown('[data-owner-panel]')} && ${shown('#ideas-body')} && ${draftsAre(['较早的草稿'])}`, 'the drafts list');
   await type('#ideas-body', '新的草稿');
   let write = await saveDraft(['新的草稿', '较早的草稿']);
   assert.equal(write.p_revision, null);
@@ -675,7 +783,215 @@ try {
   write = await saveDraft(['较早的草稿，改过']);
   assert.equal(write.p_revision, 2, 'a listed draft should carry the revision it was saved with');
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, and saving, switching and deleting drafts.');
+  // 11. Publishing, adding English to a published idea and deleting one, which the checks above leave out.
+  const feedTexts10 = `[...document.querySelectorAll('[data-feed] li')].map((row) => row.querySelector('p').textContent)`;
+  const feedButton = (body, label) => evaluate(`(() => {
+    const row = [...document.querySelectorAll('[data-feed] li')].find((item) => item.querySelector('p').textContent === ${JSON.stringify(body)});
+    const button = [...(row?.querySelectorAll('button') ?? [])].find((item) => item.textContent === ${JSON.stringify(label)});
+    if (!button) throw new Error(${JSON.stringify(`No ${label} button for the published idea ${body}`)});
+    button.click();
+  })()`);
+  await click('[data-new]');
+  await until(`document.querySelector('#ideas-body').value === ''`, 'empty fields for a new idea');
+  await type('#ideas-body', '刚发布的想法');
+  await type('#ideas-body-en', 'An idea just published');
+  const publishes = count('/rest/v1/rpc/write_idea');
+  await click('[data-publish]');
+  await arrived('/rest/v1/rpc/write_idea', publishes + 1, 'the publish request');
+  await until(`${text('[data-feedback]')} === '已发布，所有人可见。' && ${feedTexts10}[0] === '刚发布的想法'`, 'the published idea first among the recent ones');
+  const publishWrite = JSON.parse(last('/rest/v1/rpc/write_idea').body);
+  assert.deepEqual([publishWrite.p_publish, publishWrite.p_revision, publishWrite.p_body_en], [true, null, 'An idea just published']);
+  assert.deepEqual([await value('#ideas-body'), await value('#ideas-body-en')], ['', ''], 'publishing empties the fields');
+  await feedButton('公开的想法', '编辑英文');
+  await until(`document.querySelector('#ideas-body-en').value === 'A public idea' && document.querySelector('#ideas-body').readOnly && ${shown('[data-save-translation]')}`, 'the English version of a published idea in the fields');
+  await type('#ideas-body-en', 'A public idea, put another way');
+  await click('[data-save-translation]');
+  await until(`${text('[data-feedback]')} === '英文版本已保存。'`, 'the saved English version');
+  assert.deepEqual(JSON.parse(last('/rest/v1/rpc/translate_idea').body), { p_id: '20000000-0000-4000-8000-000000000002', p_body_en: 'A public idea, put another way' });
+  await feedButton('刚发布的想法', '删除');
+  assert.equal(await answer('yes', 'deleting a published idea'), '删除这条灵感？它会从公开时间线移除。');
+  await until(`${text('[data-delete-status]')} === '已删除，公开时间线已更新。' && !${feedTexts10}.includes('刚发布的想法')`, 'the recent ideas after deleting one');
+  assert.ok(ideas.find((idea) => idea.body === '刚发布的想法').deleted_at, 'a deleted published idea stays in the table, hidden');
+
+  // --- The console -------------------------------------------------------------------------
+  const visibleSections = `[...document.querySelectorAll('[data-section]')].filter((section) => !section.hidden).map((section) => section.dataset.section).join()`;
+  const lit = (bar) => `[...document.querySelectorAll('${bar} [aria-current]')].map((link) => link.dataset.nav).join()`;
+  const forget = () => evaluate(`localStorage.removeItem('console:github'), localStorage.removeItem('console:github-blocked'), true`);
+  const deployTitle = text('[data-deploy-title]');
+
+  // 12. The overview, from real readings: main is live after a successful run. One reading is four requests to
+  //     GitHub; a reload within the minute asks nothing, and nothing polls while no run is under way.
+  github.scenario = 'live';
+  await forget();
+  const liveStart = github.reads.length;
+  await open('/ideas/admin/#overview');
+  await until(`${shown('#overview')} && ${deployTitle} === '网站与 main 一致' && ${text('[data-ideas-published]')} !== '–'`, 'the overview with main live');
+  assert.deepEqual(github.reads.slice(liveStart).map((path) => path.replace(`/repos/${repository}`, '').split('?')[0]).sort(),
+    ['/actions/runs/103/jobs', '/actions/workflows/deploy.yml/runs', '/actions/workflows/keep-supabase-awake.yml/runs', '/commits/main'], 'one reading, four requests');
+  assert.equal(await evaluate(`document.querySelector('[data-deploy-state]').dataset.tone`), 'ok');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-deploy-jobs] li')].map((job) => job.textContent)`), ['检查与构建53秒', '部署到 GitHub Pages32秒', '登录设置检查10秒']);
+  assert.match(await evaluate(text('[data-deploy-commit]')), /^线上：aaaaaaa Open the console with the deploy state$/);
+  assert.match(await evaluate(text('[data-deploy-detail]')), /^上次部署 12月23日 21:24，从推送到上线 1分36秒$/);
+  assert.match(await evaluate(text('[data-deploy-time]')), /^读取于 \d\d:\d\d:\d\d · 数据来自 GitHub Actions$/);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-runs] .console-run')].map((row) => [row.querySelector('p').textContent, row.querySelector('small').textContent, row.getAttribute('href')])`), [
+    ['Open the console with the deploy state', '12月23日 21:22 · aaaaaaa · 部署成功', `https://github.com/${repository}/actions/runs/103`],
+    ['Keep site content in checked data files', '12月23日 20:42 · bbbbbbb · 部署成功', `https://github.com/${repository}/actions/runs/102`],
+  ]);
+  assert.match(await evaluate(text('[data-keepalive]')), /^上次运行 12月23日 10:23，成功读到一条灵感。/);
+  // The counts: the build's own content, and the ideas read with the owner's session.
+  const publishedIdeas = ideas.filter((idea) => idea.published_at && !idea.deleted_at);
+  assert.equal(await evaluate(text('[data-ideas-published]')), String(publishedIdeas.length));
+  assert.equal(await evaluate(text('[data-ideas-tile-note]')), `${publishedIdeas.filter((idea) => idea.body_en).length} 条有英文版 · ${ideas.filter((idea) => !idea.published_at).length} 份私人草稿`);
+  assert.equal(await evaluate(`document.querySelector('.console-tile strong').firstChild.textContent`), '1', 'the copy holds one article');
+  assert.match(await evaluate(text('[data-counts-note]')), /^按本页面构建时的内容统计（本地构建）$/);
+  const afterLive = github.reads.length;
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === '网站与 main 一致'`, 'the overview from the stored reading');
+  await wait(1_500);
+  assert.equal(github.reads.length, afterLive, 'a reading less than a minute old is reused, and nothing polls');
+
+  // 13. A newer commit whose checks failed: the site is still the previous version, and the card says which step.
+  github.scenario = 'failed';
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === '最新的提交没有通过检查，网站还是上一版'`, 'the failed run');
+  assert.equal(await evaluate(`document.querySelector('[data-deploy-state]').dataset.tone`), 'bad');
+  assert.match(await evaluate(text('[data-deploy-detail]')), /^网站还是 aaaaaaa，main 已经是 ccccccc。上次部署 12月23日 21:24/);
+  assert.match(await evaluate(text('[data-deploy-commit]')), /^线上：aaaaaaa /, 'the commit shown is the live one');
+  assert.match(await evaluate(text('[data-deploy-note]')), /^检查与构建 · Run npm run verify 没有通过。 在 GitHub 上查看这次运行$/);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-deploy-jobs] li')].map((job) => job.dataset.tone)`), ['bad', 'off', 'off']);
+  assert.equal(await evaluate(`document.querySelector('[data-runs] .console-run small').textContent`), '12月23日 22:02 · ccccccc · 检查没有通过，没有部署');
+  assert.equal(await evaluate(text('[data-keepalive]')), '还没有上线：合并到 main 以后，每天运行一次。');
+
+  // 14. No network: the card says GitHub cannot be reached; the last reading shows only as that, with its time.
+  await evaluate(`(() => { const reading = JSON.parse(localStorage.getItem('console:github')); reading.at -= 120_000; localStorage.setItem('console:github', JSON.stringify(reading)); })()`);
+  github.scenario = 'offline';
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === '连不上 GitHub'`, 'the offline state');
+  assert.equal(await evaluate(text('[data-deploy-detail]')), '现在看不到部署状态。网络恢复后点「刷新」。');
+  assert.match(await evaluate(text('[data-deploy-note]')), /^上次读到的状态（\d\d:\d\d:\d\d，可能已经过时）：最新的提交没有通过检查，网站还是上一版。$/);
+  assert.match(await evaluate(text('[data-runs-heading]')), /^最近部署（\d\d:\d\d:\d\d 读到，可能已经过时）$/);
+  assert.deepEqual(await evaluate(`[${shown('[data-deploy-jobs]')}, ${shown('[data-deploy-commit]')}, ${text('[data-deploy-time]')}]`), [false, false, ''], 'nothing old is shown as current');
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === '连不上 GitHub'`, 'the offline state without an earlier reading');
+  assert.equal(await evaluate(text('[data-runs]')), '暂时看不到部署记录。');
+
+  // 15. The hour's allowance used up: the card says when it resets, and until then nothing asks GitHub again.
+  github.scenario = 'limited';
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === 'GitHub 的查询次数用完了'`, 'the rate-limited state');
+  assert.match(await evaluate(text('[data-deploy-detail]')), /^不登录时，GitHub 每小时只回答 60 次查询，\d\d:\d\d:\d\d 后恢复。$/);
+  const limitedReads = github.reads.length;
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === 'GitHub 的查询次数用完了'`, 'the rate-limited state after a reload');
+  assert.equal(github.reads.length, limitedReads, 'a reload asks GitHub nothing before the reset');
+
+  // 16. Moving between sections: the sidebar, the address, the title and the focus, Back, and on a phone the tab bar,
+  //     whose 更多 holds List100 and About.
+  github.scenario = 'live';
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until(`${deployTitle} === '网站与 main 一致'`, 'the overview');
+  assert.equal(await evaluate(lit('.console-sidebar')), 'overview');
+  await click('.console-sidebar a[data-nav="list100"]');
+  await until(`${visibleSections} === 'list100' && location.hash === '#list100'`, 'List100 from the sidebar');
+  assert.deepEqual(await evaluate(`[${lit('.console-sidebar')}, ${text('#console-title')}, document.activeElement.id, document.title.startsWith('List100 · 控制台 · ')]`), ['list100', 'List100', 'console-title', true]);
+  await click('.console-sidebar a[data-nav="articles"]');
+  await until(`${visibleSections} === 'articles'`, 'Articles from the sidebar');
+  await evaluate('history.back()');
+  await until(`${visibleSections} === 'list100' && location.hash === '#list100'`, 'List100 again after Back');
+  const ownWidth = await evaluate('innerWidth');
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await until('innerWidth === 390', 'the phone width');
+  assert.deepEqual(await evaluate(`['.console-sidebar', '.console-tabbar'].map((bar) => getComputedStyle(document.querySelector(bar)).display)`), ['none', 'grid'], 'a phone has the tab bar instead of the sidebar');
+  assert.equal(await evaluate(lit('.console-tabbar')), 'more', '更多 stays lit while List100 shows');
+  await click('.console-tabbar a[data-nav="more"]');
+  await until(`${visibleSections} === 'more'`, '更多');
+  await click('#more a[href="#about"]');
+  await until(`${visibleSections} === 'about' && ${lit('.console-tabbar')} === 'more'`, 'About from 更多');
+  await click('.console-tabbar a[data-nav="ideas"]');
+  await until(`${visibleSections} === 'ideas' && ${lit('.console-tabbar')} === 'ideas'`, 'Ideas from the tab bar');
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true, 'no sideways scrolling on a phone');
+  await send('Emulation.clearDeviceMetricsOverride');
+  await until(`innerWidth === ${ownWidth}`, 'the window\'s own width again');
+
+  // 17. Unsaved idea text survives moving to another section: moving asks nothing, the Ideas entries say the text is
+  //     there, and leaving the page while it is asks the browser's own question.
+  const unsavedMarks = `[...document.querySelectorAll('[data-unsaved-mark]')].map((mark) => !mark.hidden).join()`;
+  const leavingAsks = `(() => { const event = new Event('beforeunload', { cancelable: true }); dispatchEvent(event); return event.defaultPrevented; })()`;
+  await open('/ideas/admin/#ideas');
+  await until(`${shown('#ideas-body')} && ${draftsAre(['较早的草稿，改过'])}`, 'the Ideas section');
+  assert.deepEqual(await evaluate(`[${unsavedMarks}, ${leavingAsks}]`), ['false,false', false]);
+  await type('#ideas-body', '切换分区前没保存的文字');
+  assert.deepEqual(await evaluate(`[${unsavedMarks}, ${leavingAsks}]`), ['true,true', true], 'unsaved text is marked, and leaving the page asks');
+  await click('.console-sidebar a[data-nav="overview"]');
+  await until(`${visibleSections} === 'overview'`, 'the overview with unsaved idea text');
+  assert.equal(await evaluate(dialogOpen), false, 'moving to another section asks nothing');
+  assert.equal(await evaluate(unsavedMarks), 'true,true');
+  await click('.console-sidebar a[data-nav="ideas"]');
+  await until(`${visibleSections} === 'ideas'`, 'Ideas again');
+  assert.equal(await value('#ideas-body'), '切换分区前没保存的文字', 'the text is still there');
+  await saveDraft(['切换分区前没保存的文字', '较早的草稿，改过']);
+  assert.deepEqual(await evaluate(`[${unsavedMarks}, ${leavingAsks}]`), ['false,false', false], 'saved text needs no mark and no question');
+
+  // 18. The policy refuses any script that is not the page's own: an inline one and one from another site.
+  const refused = await evaluate(`new Promise((done) => {
+    const violations = [];
+    document.addEventListener('securitypolicyviolation', (event) => violations.push([event.effectiveDirective, event.blockedURI]));
+    const inline = document.createElement('script');
+    inline.textContent = 'window.injected = true;';
+    document.head.append(inline);
+    const remote = document.createElement('script');
+    remote.src = 'https://third-party.invalid/tracker.js';
+    document.head.append(remote);
+    setTimeout(() => done({ violations, ran: window.injected === true }), 500);
+  })`);
+  assert.equal(refused.ran, false, 'an injected inline script must not run');
+  assert.deepEqual(refused.violations.toSorted(), [['script-src-elem', 'https://third-party.invalid/tracker.js'], ['script-src-elem', 'inline']], 'the policy refuses both scripts');
+
+  // 19. Framed by another page, the console only says it cannot open there and starts nothing.
+  await open('/curiosities/');
+  const framed = await evaluate(`new Promise((done) => {
+    const frame = document.createElement('iframe');
+    frame.src = '/ideas/admin/';
+    frame.addEventListener('load', () => setTimeout(() => {
+      const page = frame.contentDocument;
+      done([!page.querySelector('[data-framed]').hidden, page.querySelector('.console-column').hidden, page.querySelector('[data-login]').hidden,
+        page.querySelector('[data-auth-status]').textContent]);
+    }, 800));
+    document.body.append(frame);
+  })`);
+  assert.deepEqual(framed, [true, true, true, '正在加载…'], 'a framed console shows its note and never starts');
+
+  // 20. Signing out of every device asks first, revokes every session, and leaves only the sign-in state.
+  await open('/ideas/admin/#overview');
+  await until(`${shown('[data-owner-panel]')} && ${deployTitle} === '网站与 main 一致'`, 'the console');
+  assert.equal(await evaluate(text('.console-sidebar [data-account-name]')), 'fixture-owner', 'the account is named by its GitHub login');
+  const everywhere = () => requests.filter((entry) => entry.path === '/auth/v1/logout' && entry.query.scope === 'global').length;
+  const revoked = everywhere();
+  await click('.console-sidebar [data-logout-all]');
+  assert.equal(await answer('no', 'signing out everywhere'), '退出所有设备？包括这台在内，所有设备上的登录都会失效，之后需要重新用 GitHub 登录。');
+  await wait(300);
+  assert.equal(everywhere(), revoked, 'keeping the session should not sign out');
+  await click('.console-sidebar [data-logout-all]');
+  await answer('yes', 'signing out everywhere');
+  await until(`${shown('[data-login]')} && !${shown('[data-owner-panel]')} && ${text('[data-auth-status]')} === '请用作者账号登录。'`, 'the sign-in state after signing out everywhere');
+  assert.equal(everywhere(), revoked + 1, 'one request revokes every session');
+  assert.deepEqual(await evaluate(`[[...document.querySelectorAll('[data-owner-only]')].every((element) => element.hidden), ${text('#console-title')}, ${text('[data-ideas-tile-note]')}]`), [true, '控制台', ''],
+    'no sidebar, no section title and no private count after signing out');
+
+  // 21. Signed out, the console shows only the sign-in state and reads nothing from GitHub or the ideas table.
+  const quietGitHub = github.reads.length;
+  const quietDatabase = requests.length;
+  await open('/ideas/admin/#overview');
+  await until(`${shown('[data-login]')} && ${text('[data-auth-status]')} === '请用作者账号登录。'`, 'the signed-out console');
+  await wait(500);
+  assert.equal(github.reads.length, quietGitHub, 'nothing is read from GitHub before sign-in');
+  assert.deepEqual(requests.slice(quietDatabase).map((entry) => entry.path).filter((path) => path.startsWith('/rest/')), [], 'nothing is read from the ideas table before sign-in');
+  assert.deepEqual(await evaluate(`[${shown('[data-owner-panel]')}, [...document.querySelectorAll('[data-owner-only]')].every((element) => element.hidden), ${text('#console-title')}]`), [false, true, '控制台']);
+
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

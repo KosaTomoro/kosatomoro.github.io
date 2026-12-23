@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
+import { completePolicy } from './scripts/csp.mjs';
 // Also loaded at config time, so src/config.ts must stay plain data (no astro:* imports, no import.meta.env).
 import { site } from './src/config.ts';
 
@@ -33,7 +36,22 @@ export default defineConfig({
         ?? html.match(/property="article:published_time" content="([^"]+)"/)?.[1];
       return changed ? { ...item, lastmod: changed } : item;
     },
-  })],
+  }), {
+    // A page with a Content-Security-Policy (the owner's console) lists the hashes of its inline scripts and
+    // styles, which are only known once it is built. Pages without one are left as they are.
+    name: 'inline-hashes',
+    hooks: {
+      'astro:build:done': ({ dir }) => {
+        const pages = (folder) => readdirSync(folder, { withFileTypes: true })
+          .flatMap((entry) => entry.isDirectory() ? pages(join(folder, entry.name)) : entry.name.endsWith('.html') ? [join(folder, entry.name)] : []);
+        for (const page of pages(fileURLToPath(dir))) {
+          const html = readFileSync(page, 'utf8');
+          const completed = completePolicy(html);
+          if (completed !== html) writeFileSync(page, completed);
+        }
+      },
+    },
+  }],
   markdown: {
     // Syntax colours come from the --astro-code-* tokens in src/styles/global.css,
     // so code blocks follow the light and dark themes like everything else.

@@ -1,0 +1,228 @@
+/* The owner's console at /ideas/admin/ (ConsolePage.astro and src/components/console/). Controls are glass: the
+   sidebar, an iPadOS sidebar in regular glass with content corners; the tab bar that replaces it on narrow screens;
+   the buttons. What is read sits on cards. The Ideas section keeps ideas.css. States set by the script (a run's
+   outcome, the deploy state) draw their glyphs as CSS masks, so the script builds no SVG. */
+.console {
+  --console-side: 252px;
+  /* Glyphs for states: checkmark.circle, xmark.circle, exclamationmark.triangle, minus.circle, clock, and the
+     activity indicator that turns while something is under way. */
+  --g-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM8.25 12.25l2.5 2.5 5-5.25'/%3E%3C/svg%3E");
+  --g-bad: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM9.25 9.25l5.5 5.5M14.75 9.25l-5.5 5.5'/%3E%3C/svg%3E");
+  --g-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 4.6a1.5 1.5 0 0 1 2.6 0l7.2 12.65a1.5 1.5 0 0 1-1.3 2.25H4.8a1.5 1.5 0 0 1-1.3-2.25ZM12 9.5v4M12 16.6v.15'/%3E%3C/svg%3E");
+  --g-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM8.25 12h7.5'/%3E%3C/svg%3E");
+  --g-wait: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.25 12a8.25 8.25 0 1 1-16.5 0 8.25 8.25 0 0 1 16.5 0ZM12 7.5V12l3 1.85'/%3E%3C/svg%3E");
+  --g-busy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M12 2.8v4.4'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(45 12 12)' opacity='.16'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(90 12 12)' opacity='.2'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(135 12 12)' opacity='.28'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(180 12 12)' opacity='.38'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(225 12 12)' opacity='.5'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(270 12 12)' opacity='.64'/%3E%3Cpath d='M12 2.8v4.4' transform='rotate(315 12 12)' opacity='.8'/%3E%3C/svg%3E");
+  display: flex; align-items: flex-start; width: 100%; max-width: 1440px; margin-inline: auto;
+}
+.console-column { flex: 1; min-width: 0; padding: var(--s-5) var(--gutter) var(--s-8); }
+/* The site's main element is padded for the public pages' header and footer, which the console does not have. */
+.console-main { flex: none; padding: 0; }
+
+/* The sidebar: brand, sections, and the account at its foot. */
+.console-sidebar { position: sticky; top: var(--s-4); flex: none; display: flex; flex-direction: column; width: var(--console-side); height: calc(100dvh - 2 * var(--s-4)); max-height: 860px; margin: var(--s-4) 0 var(--s-4) var(--s-4); padding: 10px 8px; overflow-y: auto; border: var(--lg-border); border-radius: var(--r-xl); background: var(--lg-light, none), var(--lg-fill); box-shadow: var(--lg-edge), var(--lg-shadow); isolation: isolate; backdrop-filter: var(--lg-blur); }
+.console-brand { display: flex; align-items: center; gap: 10px; padding: 6px 10px 16px; }
+.console-brand b { display: block; font: 600 19px/1.15 var(--serif); letter-spacing: -.02em; }
+.console-brand small { display: block; margin-top: 2px; font: 400 var(--fs-xs)/1.4 var(--sans); color: var(--lg-text-2); }
+.console-nav { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+/* Each section floats on a knob when it is the one showing, like an iPadOS sidebar. */
+.console-nav a { --lg-press: 1; display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 12px; border: var(--lg-border); border-radius: 20px; font: var(--lg-font); color: var(--lg-text-2); transition: var(--lg-transition); }
+.console-nav a svg { flex: none; }
+.console-nav a[aria-current] { background: var(--lg-light, none), var(--lg-knob); box-shadow: var(--lg-knob-edge); font-weight: 600; color: var(--lg-accent-text); }
+@media (hover: hover) {
+  .console-nav a:not([aria-current]):hover { background-color: var(--lg-knob-ghost); color: var(--lg-text); }
+}
+.console-count { margin-left: auto; font: 500 var(--fs-xs)/1 var(--sans); color: var(--lg-text-2); font-variant-numeric: tabular-nums; }
+.console-nav a[aria-current] .console-count { color: var(--lg-text); }
+.console-unsaved { margin-left: auto; padding: 4px 8px; border-radius: 999px; background: color-mix(in srgb, var(--gold) 30%, transparent); font: 600 var(--fs-xs)/1 var(--sans); color: var(--lg-text); }
+.console-unsaved:not([hidden]) + .console-count { margin-left: var(--s-2); }
+.console-account { display: grid; justify-items: start; gap: 2px; margin-top: auto; padding: 14px 12px 6px; box-shadow: inset 0 .5px 0 var(--line); font-size: var(--fs-sm); line-height: 1.4; }
+.console-account small, .console-account-card small { display: block; font-size: var(--fs-xs); color: var(--lg-text-2); }
+.console-account .text-link { padding: 4px 0; font-size: var(--fs-sm); }
+
+/* The top bar: the section's title, the theme and signing out. */
+.console-top { display: flex; align-items: center; gap: var(--s-4); min-height: 56px; margin-bottom: var(--s-5); }
+.console-title { min-width: 0; }
+.console-title h1 { font: 700 30px/1.2 var(--serif); letter-spacing: -.01em; }
+/* The title takes the focus when another section opens, so a screen reader announces it; it draws no ring. */
+.console-title h1:focus { outline: none; }
+.console-title p { margin-top: 3px; font-size: var(--fs-md); color: var(--secondary); }
+.console-tools { display: flex; align-items: center; gap: var(--s-2); margin-left: auto; }
+/* The brand mark heads the sign-in view; once the owner is in, the sidebar carries it. */
+.console-top-mark { display: none; }
+.console[data-view='gate'] .console-top-mark { display: block; }
+
+/* Before the owner is signed in: the title, the status and one card with the way in. */
+.console[data-view='gate'] .console-column { max-width: 560px; margin-inline: auto; padding-top: var(--s-8); }
+.console[data-view='gate'] .console-main { display: grid; gap: var(--s-4); padding: var(--s-6) var(--s-5); border-radius: var(--r-xl); background: var(--grain), var(--card); box-shadow: var(--card-edge); }
+.console[data-view='gate'] .console-status { margin: 0; font: 600 var(--fs-lg)/1.5 var(--sans); color: var(--text); }
+.console-gate { display: grid; justify-items: start; gap: var(--s-5); color: var(--secondary); }
+.console-gate p { font-size: var(--fs-md); line-height: 1.7; }
+.console-gate noscript p { color: var(--text); }
+/* Framed by another page, the console shows only this. */
+.console-framed { margin: var(--s-8) auto; padding: 0 var(--s-5); font-size: var(--fs-md); color: var(--text); }
+.console-framed a { color: var(--accent); }
+
+/* Sections */
+.console-later { margin-bottom: var(--s-5); padding: 10px 14px; border-radius: var(--r-md); background: var(--fill); font-size: var(--fs-sm); line-height: 1.6; color: var(--secondary); }
+.console-section-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-4); margin: var(--s-6) 0 10px; }
+.console-section > .console-section-h:first-child, .console-later + .console-section-h { margin-top: 0; }
+.console-section-h h2 { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-section-h .text-link { font-size: var(--fs-sm); }
+.console-links { display: flex; flex-wrap: wrap; gap: var(--s-4); }
+.console-fine { font-size: var(--fs-sm); line-height: 1.6; color: var(--muted); }
+.console-foot { margin-top: var(--s-3); }
+.console-muted { font-weight: 400; color: var(--muted); }
+.console-card { padding: 20px; border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); }
+.console-card-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); }
+.console-card-h h2 { display: flex; align-items: center; gap: var(--s-2); font: 600 17px/1.4 var(--sans); }
+.console-card-h svg { color: var(--accent); }
+.console-sections .empty-state p { font-size: var(--fs-md); }
+.console .ideas-meta .text-link { font-size: inherit; }
+
+/* Overview: the deploy card and the database card side by side, the content tiles, the recent runs. */
+.console-overview-top { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 20px; margin-bottom: var(--s-6); }
+.console-deploy-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; }
+.console-state { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--gold) 22%, transparent); color: var(--accent); }
+.console-state::before, .console-jobs b::before, .console-run-icon::before { content: ''; width: 24px; height: 24px; background: currentColor; mask: var(--glyph, var(--g-busy)) center / contain no-repeat; }
+[data-tone='ok'] { --glyph: var(--g-ok); }
+[data-tone='bad'] { --glyph: var(--g-bad); }
+[data-tone='warn'] { --glyph: var(--g-warn); }
+[data-tone='off'] { --glyph: var(--g-off); }
+[data-tone='wait'] { --glyph: var(--g-wait); }
+[data-tone='busy'] { --glyph: var(--g-busy); }
+[data-tone='busy']::before, [data-tone='busy'] > b::before { animation: spin 1s steps(8) infinite; }
+.console-state[data-tone='bad'], .console-state[data-tone='warn'] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.console-state[data-tone='off'] { background: var(--fill); color: var(--muted); }
+.console-deploy h2 { font: 600 22px/1.3 var(--serif); text-wrap: balance; }
+.console-deploy-text p { margin-top: 4px; font-size: var(--fs-sm); line-height: 1.6; color: var(--secondary); overflow-wrap: anywhere; }
+.console-commit a { color: var(--accent); }
+.console-commit code, .console-run code { padding: 1px 6px; border-radius: var(--r-xs); background: var(--fill); font: 500 var(--fs-xs)/1.6 var(--mono); color: var(--secondary); }
+.console-jobs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); margin: 18px 0 0; padding: 0; list-style: none; }
+.console-jobs li { display: grid; align-content: start; gap: 2px; padding: 10px 12px; border-radius: var(--r-md); background: var(--fill); font-size: var(--fs-xs); line-height: 1.5; color: var(--muted); }
+.console-jobs b { display: flex; align-items: center; gap: 6px; font: 600 var(--fs-md)/1.4 var(--sans); color: var(--text); font-variant-numeric: tabular-nums; }
+.console-jobs b::before { width: 15px; height: 15px; color: var(--accent); }
+.console-jobs [data-tone='bad'] b::before, .console-jobs [data-tone='warn'] b::before { color: var(--danger); }
+.console-jobs [data-tone='off'] b::before, .console-jobs [data-tone='wait'] b::before { color: var(--muted); }
+.console-note { margin-top: var(--s-4); padding: 10px 14px; border-radius: var(--r-md); background: var(--fill); font-size: var(--fs-sm); line-height: 1.6; color: var(--secondary); }
+.console-note[data-tone='bad'] { background: color-mix(in srgb, var(--danger) 12%, var(--card)); color: var(--text); }
+.console-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-top: var(--s-5); }
+.console-actions .btn-fill svg { color: currentColor; }
+.console-kv { display: grid; gap: var(--s-3); margin: var(--s-4) 0 0; }
+.console-kv > div { display: grid; gap: 2px; }
+.console-kv dt { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-kv dd { margin: 0; font-size: var(--fs-md); line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+.console-kv dd a { color: var(--accent); }
+.console-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
+/* A tile opens its section: it ends in a chevron and is tinted on hover and while pressed, without moving. */
+.console-tile { position: relative; display: grid; align-content: start; gap: 4px; height: 100%; padding: 18px 40px 18px 20px; border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); color: var(--text); transition: box-shadow var(--lg-dur) var(--lg-ease); }
+.console-tile::after { content: ''; position: absolute; top: 22px; right: 18px; width: 8px; height: 14px; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; }
+.console-tile:active { box-shadow: inset 0 0 0 100vmax var(--fill-press), var(--card-edge); transition-duration: 0s; }
+@media (hover: hover) {
+  .console-tile:hover { box-shadow: inset 0 0 0 100vmax var(--fill), var(--card-edge); color: var(--text); }
+  .console-tile:hover::after { background: var(--accent); }
+}
+.console-tile-h { display: flex; align-items: center; gap: var(--s-2); font: 600 var(--fs-md)/1.4 var(--sans); }
+.console-tile-h svg { color: var(--accent); }
+.console-tile strong { margin-top: 6px; font: 500 34px/1.1 var(--serif); letter-spacing: -.02em; font-variant-numeric: lining-nums; }
+.console-unit { margin-left: 6px; font: 400 var(--fs-sm)/1 var(--sans); letter-spacing: 0; color: var(--secondary); }
+.console-tile small { font-size: var(--fs-sm); line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+
+/* Rows: recent runs open on GitHub, so they end in a chevron and light up; the read-only lists do not. */
+.console-runs, .console-list, .console-more { margin: 0; padding: 0; list-style: none; }
+.console-runs > li { --sep: 52px; }
+.console-runs > li.console-empty-row { padding: 14px 16px; font-size: var(--fs-md); color: var(--muted); }
+.console-run { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 40px 12px 16px; color: var(--text); transition: background-color var(--lg-dur) var(--lg-ease); }
+.console-run::after, .console-more a::after { content: ''; position: absolute; top: 50%; right: 16px; width: 8px; height: 14px; margin-top: -7px; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; }
+.console-run:active, .console-more a:active { background-color: var(--fill-press); transition-duration: 0s; }
+@media (hover: hover) {
+  .console-run:hover, .console-more a:hover { background-color: var(--fill); color: var(--text); }
+  .console-run:hover::after, .console-more a:hover::after { background: var(--accent); }
+}
+.console-run-icon { display: grid; place-items: center; width: 24px; height: 22px; color: var(--accent); }
+.console-run-icon::before { width: 18px; height: 18px; }
+.console-run-icon[data-tone='bad'], .console-run-icon[data-tone='warn'] { color: var(--danger); }
+.console-run-icon[data-tone='off'], .console-run-icon[data-tone='wait'] { color: var(--muted); }
+.console-run p { font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere; }
+.console-run small { display: block; margin-top: 2px; font-size: var(--fs-xs); line-height: 1.6; color: var(--muted); font-variant-numeric: tabular-nums; }
+.console-run code { padding: 0 4px; }
+.console-dur { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.console-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3); align-items: center; padding: 14px 16px; }
+.console-row-main { min-width: 0; }
+.console-row h3 { font: 500 var(--fs-base)/1.5 var(--sans); color: var(--text); overflow-wrap: anywhere; }
+.console-row h3 a:hover { color: var(--accent); }
+.console-meta { display: flex; flex-wrap: wrap; gap: 0 6px; margin-top: 2px; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.console-meta > * + *::before { content: '·'; margin-right: 6px; }
+.console-meta .text-link { font-size: inherit; }
+.console-chip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border-radius: 999px; background: var(--fill); font: 500 var(--fs-sm)/1 var(--sans); color: var(--accent); white-space: nowrap; }
+.console-chip:active { background-color: var(--fill-press); }
+@media (hover: hover) {
+  .console-chip:hover { background-color: var(--fill-press); }
+}
+.console-index { font: 500 var(--fs-sm)/1.5 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.console-list > li:has(> .console-index) { --sep: 56px; grid-template-columns: 24px minmax(0, 1fr); align-items: start; }
+.console-video { --sep: 160px; grid-template-columns: 128px minmax(0, 1fr) auto; }
+.console-video img { width: 128px; height: 72px; object-fit: cover; border-radius: var(--r-xs); background: var(--fill); }
+/* A goal's Reminders circle, as on the List100 page: empty, half filled while under way, gold with a check when done. */
+.console-list > li.console-goal { --sep: 92px; grid-template-columns: 24px 20px minmax(0, 1fr); }
+.console-check { position: relative; width: 20px; height: 20px; margin-top: 2px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
+[data-goal-status='doing'] .console-check { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 0); }
+[data-goal-status='done'] .console-check { border-color: var(--gold); background: var(--gold); }
+[data-goal-status='done'] .console-check::after { content: ''; position: absolute; left: 6px; top: 3px; width: 5px; height: 9px; border: solid var(--on-gold); border-width: 0 1.8px 1.8px 0; rotate: 45deg; }
+.console-fields { margin: 0; }
+.console-fields > div { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: var(--s-3); padding: 14px 16px; }
+.console-fields dt { font: 600 var(--fs-sm)/1.7 var(--sans); color: var(--secondary); }
+.console-fields dd { display: grid; gap: 6px; margin: 0; font-size: var(--fs-md); line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
+.console-more a { position: relative; display: flex; align-items: center; gap: var(--s-3); min-height: 52px; padding: 0 40px 0 16px; font-size: var(--fs-md); color: var(--text); transition: background-color var(--lg-dur) var(--lg-ease); }
+.console-more svg { color: var(--accent); }
+.console-account-card { display: grid; justify-items: start; gap: var(--s-2); padding: 16px; font-size: var(--fs-md); line-height: 1.5; }
+
+/* The phone's tab bar is off until the sidebar gives way to it. */
+.console-tabbar { display: none; }
+@supports not (backdrop-filter: none) {
+  .console-sidebar, .console-tabbar { -webkit-backdrop-filter: blur(20px) saturate(150%); }
+}
+
+@media (max-width: 1100px) {
+  .console-column { padding-inline: 32px; }
+}
+@media (max-width: 1000px) {
+  .console-overview-top { grid-template-columns: minmax(0, 1fr); }
+}
+/* From 940px down the sidebar becomes a tab bar at the bottom: four sections and 更多. */
+@media (max-width: 940px) {
+  .console-sidebar { display: none; }
+  .console-column { padding: 18px 16px 120px; }
+  .console[data-view='gate'] .console-column { padding: var(--s-6) 16px var(--s-7); }
+  .console-top { min-height: 0; margin-bottom: 18px; }
+  .console-title h1 { font-size: 26px; }
+  .console-title p { font-size: var(--fs-sm); }
+  .console-tabbar:not([hidden]) { position: fixed; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 30; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); height: 64px; padding: 5px; border: var(--lg-border); border-radius: 32px; background: var(--lg-light, none), var(--lg-fill); box-shadow: var(--lg-edge), var(--lg-shadow); isolation: isolate; backdrop-filter: var(--lg-blur); }
+  .console-tabbar a { --lg-press: 1; display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 0; border-radius: 27px; font: 500 var(--fs-xs)/1.1 var(--sans); color: var(--lg-text-2); transition: var(--lg-transition); }
+  .console-tabbar a[aria-current] { background: var(--lg-light, none), var(--lg-knob); box-shadow: var(--lg-knob-edge); font-weight: 600; color: var(--lg-accent-text); }
+  .console-tab-icon { position: relative; }
+  .console-tab-dot { position: absolute; top: -2px; right: -5px; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--card); }
+}
+@media (max-width: 620px) {
+  .console-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+  .console-tile { padding: 14px 32px 14px 14px; }
+  .console-tile::after { top: 18px; right: 14px; }
+  .console-tile strong { font-size: 28px; }
+  .console-unit { display: block; margin: 6px 0 0; }
+  .console-tile small { font-size: var(--fs-xs); }
+  .console-card { padding: 16px; }
+  .console-deploy h2 { font-size: 20px; }
+  .console-jobs { grid-template-columns: minmax(0, 1fr); }
+  .console-jobs li { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .console-run { grid-template-columns: auto minmax(0, 1fr); }
+  .console-run .console-dur { grid-column: 2; }
+  .console-video { --sep: 16px; grid-template-columns: 96px minmax(0, 1fr); }
+  .console-video img { width: 96px; height: 54px; }
+  .console-video .console-chip { grid-column: 2; justify-self: start; }
+  .console-row:has(> .console-chip) { grid-template-columns: minmax(0, 1fr); }
+  .console-video:has(> .console-chip) { grid-template-columns: 96px minmax(0, 1fr); }
+  .console-row > .console-chip { justify-self: start; }
+  .console-fields > div { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
+}
+@media (forced-colors: active) {
+  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved { outline: 1px solid; outline-offset: -1px; }
+}

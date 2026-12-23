@@ -1,7 +1,9 @@
 // Proves that a change leaves the built site as it was: builds two versions with `npm run build`, each in its own
 // temporary directory, with its own empty Astro cache and the same environment, then compares every HTML, XML, TXT and
 // JSON file. The names of hashed assets (/_astro/…) are replaced by a placeholder first, since a changed script or
-// stylesheet renames them. Exits 1 on any difference.
+// stylesheet renames them; each page whose text is the same then also has to load the same scripts and stylesheets,
+// including the chunks its scripts import, so a page cannot pass while running changed code. Exits 1 on any
+// difference.
 //
 // Usage: node scripts/compare-dist.mjs [base] [head] [--keep]
 //   base  a Git ref, origin/main by default
@@ -66,6 +68,20 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) 
 const compared = /\.(?:html|xml|txt|json)$/;
 const normalize = (text) => text.replace(/\/_astro\/[^"'\s()<>]+?\.(css|js)\b/g, '/_astro/[asset].$1');
 const files = (dist) => new Map(walk(dist).map((file) => [relative(dist, file).split(sep).join('/'), file]));
+// Everything a page loads from /_astro/: its stylesheets and scripts, the chunks those scripts import, and what the
+// stylesheets refer to. The names carry a hash of the content, so the same names mean the same files.
+function loaded(dist, html) {
+  const seen = new Set();
+  const visit = (name) => {
+    const file = join(dist, '_astro', name);
+    if (seen.has(name) || !existsSync(file)) return;
+    seen.add(name);
+    if (!/\.(?:js|css)$/.test(name)) return;
+    for (const [, next] of readFileSync(file, 'utf8').matchAll(/(?:\.\/|\/_astro\/|["'`]_astro\/)([\w.-]+\.\w+)/g)) visit(next);
+  };
+  for (const [, name] of html.matchAll(/\/_astro\/([\w.-]+\.\w+)/g)) visit(name);
+  return [...seen].sort();
+}
 
 function firstDifference(a, b) {
   let at = 0;
@@ -85,14 +101,19 @@ try {
   for (const [path, file] of before) {
     if (!compared.test(path)) continue;
     if (!after.has(path)) { problems.push(`only in base: ${path}`); continue; }
-    const a = normalize(readFileSync(file, 'utf8'));
-    const b = normalize(readFileSync(after.get(path), 'utf8'));
-    if (a === b) same++;
-    else problems.push(`differs: ${path} ${firstDifference(a, b)}`);
+    const rawA = readFileSync(file, 'utf8');
+    const rawB = readFileSync(after.get(path), 'utf8');
+    const a = normalize(rawA);
+    const b = normalize(rawB);
+    if (a !== b) { problems.push(`differs: ${path} ${firstDifference(a, b)}`); continue; }
+    const [loadsA, loadsB] = [loaded(baseDist, rawA), loaded(headDist, rawB)];
+    if (loadsA.join() === loadsB.join()) { same++; continue; }
+    const missing = (from, to) => from.filter((name) => !to.includes(name)).join(', ') || 'nothing';
+    problems.push(`differs: ${path} loads changed scripts or stylesheets:\n      base: ${missing(loadsA, loadsB)}\n      head: ${missing(loadsB, loadsA)}`);
   }
   for (const path of after.keys()) if (compared.test(path) && !before.has(path)) problems.push(`only in head: ${path}`);
-  // Everything else (images, fonts, Pagefind's binary index, scripts and stylesheets) is reported for information:
-  // a renamed hashed asset is expected whenever its source changed.
+  // Everything else (images, fonts, Pagefind's binary index) is reported for information, and so are the hashed
+  // assets as a whole: a page that loads a changed one is already listed above.
   const others = (map) => [...map.keys()].filter((path) => !compared.test(path) && !path.startsWith('_astro/'));
   const otherBase = others(before);
   const otherChanged = otherBase.filter((path) => !after.has(path) || !readFileSync(before.get(path)).equals(readFileSync(after.get(path)))).length

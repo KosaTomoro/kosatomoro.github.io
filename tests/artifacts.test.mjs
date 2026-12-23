@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { builtPages, checkLinks } from './links.mjs';
+import { inlineHashes } from '../scripts/csp.mjs';
 import { site } from '../src/config.ts';
 // What each page should show comes from the content itself (tests/content.mjs), so editing content never means
 // editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
@@ -60,7 +61,8 @@ test('every published article shows its own title, date, links and text', () => 
 
 test('primary navigation keeps the same order across pages and languages', () => {
   const ideasEnabled = primaryNav(read('zh/index.html'))?.includes('href="/ideas/"');
-  for (const file of pages) {
+  // Every page but the owner's console, which brings its own navigation (checked with the console below).
+  for (const file of pages.filter((page) => page !== join(dist, 'ideas/admin/index.html'))) {
     const nav = primaryNav(readFileSync(file, 'utf8'));
     assert.ok(nav, `${file}: missing primary navigation`);
     const english = isEnglish(file);
@@ -94,6 +96,46 @@ test('Ideas navigation, page configuration and indexing agree', () => {
   // The editor has no English twin, so it offers no language switch and no alternate address.
   assert.equal(existsSync(join(dist, 'en/ideas/admin')), false, 'the editor has one address, /ideas/admin/');
   assert.doesNotMatch(read('ideas/admin/index.html'), /hreflang="en"|class="language-switch" href=/);
+});
+
+// The owner's console replaced the editor at /ideas/admin/. It is the only page with a Content-Security-Policy: scripts
+// and styles from the site itself plus exactly its own inline ones (by hash), requests only to the Supabase project
+// and GitHub's API. Its markup keeps every hook the Ideas editor and scripts/test-browser.mjs use.
+test('the console keeps one address, its policy and the editor hooks', () => {
+  const html = read('ideas/admin/index.html');
+  const policies = pages.filter((file) => /http-equiv="Content-Security-Policy"/.test(readFileSync(file, 'utf8')));
+  assert.deepEqual(policies.map((file) => file.slice(dist.length + 1)), ['ideas/admin/index.html'], 'only the console sets a policy');
+  assert.match(html, /^<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="/i,
+    'the policy comes first, so it covers everything after it');
+  const directives = new Map(html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1].split(';')
+    .map((directive) => directive.trim().split(/\s+/)).map(([name, ...sources]) => [name, sources]));
+  const { scripts, styles } = inlineHashes(html);
+  assert.ok(scripts.length >= 1, 'the theme check before the styles is an inline script');
+  assert.deepEqual(directives.get('script-src'), ["'self'", ...scripts], 'scripts: the site and exactly the page\'s own inline ones');
+  assert.deepEqual(directives.get('style-src'), ["'self'", ...styles], 'styles: the site and exactly the page\'s own inline ones');
+  const supabase = html.match(/\sdata-url="([^"]+)"/)?.[1];
+  assert.deepEqual(directives.get('connect-src'), [...(supabase ? [supabase] : []), 'https://api.github.com'], 'requests go to Supabase and GitHub only');
+  for (const [name, sources] of [['default-src', "'none'"], ['frame-src', "'none'"], ['object-src', "'none'"], ['base-uri', "'none'"], ['img-src', "'self' data:"]]) {
+    assert.deepEqual(directives.get(name), sources.split(' '), `${name} ${sources}`);
+  }
+  assert.doesNotMatch(html, /'unsafe-(?:inline|eval|hashes)'|\son[a-z]+="|\sstyle="/, 'no inline handlers, inline styles or unsafe sources');
+  // The console brings its own navigation, so the site header and footer stay out.
+  assert.doesNotMatch(html, /class="primary-nav"|class="site-footer/);
+  // Signed out it shows only the sign-in state: the sections, the sidebar and the tab bar start hidden.
+  assert.match(html, /<p class="ideas-status console-status" data-auth-status role="status">/);
+  for (const hidden of ['data-owner-panel', 'data-login', 'data-logout']) {
+    assert.match(html, new RegExp(`<[^>]*\\s${hidden}(?:\\s[^>]*)?\\shidden[\\s>]|<[^>]*\\shidden\\s[^>]*${hidden}`), `${hidden} starts hidden`);
+  }
+  assert.equal(count(html, ' data-owner-only hidden'), 2, 'the sidebar and the tab bar start hidden');
+  for (const hook of ['data-ideas-editor', 'data-login', 'data-logout', 'data-auth-status', 'data-owner-panel', 'data-drafts', 'data-feed',
+    'data-draft-status', 'data-delete-status', 'data-new', 'data-save', 'data-publish', 'data-save-translation', 'data-feedback',
+    'data-confirm-dialog', 'data-confirm-question', 'data-confirm-action', 'data-confirm-cancel', 'data-compose-label',
+    'data-empty-drafts', 'data-empty-feed', 'id="ideas-body"', 'id="ideas-body-en"', 'data-logout-all', 'data-gate']) {
+    assert.ok(html.includes(hook), `the console keeps ${hook}`);
+  }
+  for (const section of ['overview', 'articles', 'ideas', 'curiosities', 'list100', 'about', 'more']) {
+    assert.match(html, new RegExp(`<section class="[^"]*" id="${section}" data-section="${section}"`), `the ${section} section`);
+  }
 });
 
 // CI hands the Supabase variables to every step of `npm run verify`, and the deploy workflow sets
@@ -133,8 +175,8 @@ test('site metadata and feeds use the production origin', () => {
     assert.match(html, /property="og:title"/);
     assert.match(html, /name="description"/);
     // The Ideas pages carry the Supabase origin from the environment, and ideas-config.ts accepts a local one
-    // for tests; the deployed build's origin is checked above.
-    assert.doesNotMatch(html.replace(/\sdata-url="[^"]*"/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
+    // for tests; the deployed build's origin is checked above. The console's policy names the same origin.
+    assert.doesNotMatch(html.replace(/\sdata-url="[^"]*"/, '').replace(/connect-src [^;"]*/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
   }
   assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
   // One item per published article, dated midnight of its day in Shanghai.

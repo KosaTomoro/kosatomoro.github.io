@@ -1,0 +1,36 @@
+---
+// List100, read-only until its phase: every goal in the page's order (done, under way, to do, each by ID), with the
+// position the page shows and the permanent ID the console will edit by.
+import { consoleCopy as c } from '../../lib/console-copy';
+import { dateLabel } from '../../lib/posts';
+import { lifeList, orderedLifeList } from '../../data/list100';
+const label = { done: '已完成', doing: '进行中', todo: '想做' } as const;
+const count = (status: keyof typeof label) => lifeList.filter((item) => item.status === status).length;
+---
+<section class="console-section" id="list100" data-section="list100" aria-labelledby="console-title" hidden>
+  <p class="console-later">{c.readOnly}</p>
+  <div class="console-section-h">
+    <h2>{lifeList.length} 项 · {count('done')} 项已完成 · {count('doing')} 项进行中 · {count('todo')} 项想做</h2>
+    <a class="text-link chev" href="/list-100/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+  </div>
+  {orderedLifeList.length ? (
+    <ol class="group console-list">
+      {orderedLifeList.map((item, index) => (
+        <li class="console-row console-goal" data-goal-status={item.status}>
+          <span class="console-index" aria-hidden="true">{index + 1}</span>
+          <span class="console-check" aria-hidden="true"></span>
+          <div class="console-row-main">
+            <h3>{item.title.zh}</h3>
+            <p class="console-meta">
+              <span>{label[item.status]}</span>
+              <span>#{item.id}</span>
+              {item.completed && <span>完成于 <time datetime={item.completed}>{dateLabel(item.completed)}</time></span>}
+              {item.post && <span>关联文章：<a class="text-link" href={`/blog/${item.post}/`} target="_blank" rel="noopener noreferrer">{item.post}<span class="sr-only">{c.newWindow}</span></a></span>}
+            </p>
+          </div>
+        </li>
+      ))}
+    </ol>
+  ) : <div class="empty-state"><p>还没有目标。</p></div>}
+  <p class="console-fine console-foot">左边的数字是页面上的排列位置，# 后面是永久 ID。还可以再加 {100 - lifeList.length} 项。</p>
+</section>
