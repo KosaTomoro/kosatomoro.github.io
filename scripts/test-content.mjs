@@ -1,10 +1,11 @@
 // Exercise the actual static routes using an isolated copy; never mutate real posts or data.
-import { mkdtempSync, mkdirSync, cpSync, symlinkSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { checkLinks } from '../tests/links.mjs';
+import { linkNodeModules } from './link-node-modules.mjs';
 
 const root = resolve('.');
 const work = mkdtempSync(join(tmpdir(), 'kosa-content-test-'));
@@ -38,7 +39,9 @@ const editJson = (file, change) => {
 const dataFile = (name) => join(work, 'src/data', `${name}.json`);
 try {
   for (const file of ['src', 'public', 'scripts', 'tests', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
-  symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
+  // The packages, but not the checkout's Astro cache: the fixture builds neither read the real site's content
+  // store nor leave theirs behind.
+  linkNodeModules(root, work);
   // Keep these scenarios stable as real articles are added in the future.
   rmSync(join(work, 'src/content/blog'), { recursive: true });
   mkdirSync(join(work, 'src/content/blog'), { recursive: true });

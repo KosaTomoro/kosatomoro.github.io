@@ -1,7 +1,7 @@
 // Proves that a change leaves the built site as it was: builds two versions with `npm run build`, each in its own
-// temporary directory and with the same environment, then compares every HTML, XML, TXT and JSON file. The names of
-// hashed assets (/_astro/…) are replaced by a placeholder first, since a changed script or stylesheet renames them.
-// Exits 1 on any difference.
+// temporary directory, with its own empty Astro cache and the same environment, then compares every HTML, XML, TXT and
+// JSON file. The names of hashed assets (/_astro/…) are replaced by a placeholder first, since a changed script or
+// stylesheet renames them. Exits 1 on any difference.
 //
 // Usage: node scripts/compare-dist.mjs [base] [head] [--keep]
 //   base  a Git ref, origin/main by default
@@ -9,9 +9,10 @@
 //         does not ignore)
 //   --keep  leave the temporary directories for a closer look
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { linkNodeModules } from './link-node-modules.mjs';
 
 const args = process.argv.slice(2);
 const keep = args.includes('--keep');
@@ -24,8 +25,10 @@ const git = (...command) => {
   return result.stdout;
 };
 
-// A copy of the project at a ref (git archive) or of the working tree, sharing this checkout's node_modules when
-// the lockfile is the same and installing its own otherwise.
+// A copy of the project at a ref (git archive) or of the working tree. When its lockfile is the same as this
+// checkout's, it links this checkout's packages into a node_modules folder of its own (link-node-modules.mjs). That
+// works for a ref of any age, and the two builds, which run at once, never share an Astro cache or touch this
+// checkout's. Otherwise it installs its own packages.
 function prepare(label, ref) {
   const dir = join(work, label);
   mkdirSync(dir);
@@ -42,7 +45,7 @@ function prepare(label, ref) {
     }
   }
   const lock = (folder) => existsSync(join(folder, 'package-lock.json')) ? readFileSync(join(folder, 'package-lock.json'), 'utf8') : '';
-  if (lock(dir) === lock(root) && existsSync(join(root, 'node_modules'))) symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
+  if (lock(dir) === lock(root) && existsSync(join(root, 'node_modules'))) linkNodeModules(root, dir);
   else {
     console.log(`${label}: its package-lock.json differs from this checkout's, so it gets its own npm ci.`);
     const install = spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--cache', join(work, 'npm-cache')], { cwd: dir, encoding: 'utf8' });

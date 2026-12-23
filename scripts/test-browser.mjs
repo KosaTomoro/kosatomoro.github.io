@@ -20,12 +20,13 @@
 // Uses an isolated copy of the project, like test-content.mjs, and no extra packages:
 // Chrome is driven over the DevTools protocol with Node's built-in WebSocket.
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, cpSync, symlinkSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, extname, normalize, delimiter, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { linkNodeModules } from './link-node-modules.mjs';
 
 const chrome = [
   process.env.CHROME_PATH,
@@ -195,7 +196,8 @@ let browser;
 let socket;
 try {
   for (const file of ['src', 'public', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
-  symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
+  // The packages, but not the checkout's Astro cache (see link-node-modules.mjs).
+  linkNodeModules(root, work);
   // Fixture content only, so these checks never depend on the real posts or videos: one article with a code block
   // for the copy buttons, and two videos, with covers of their own, for the Curiosities players.
   for (const folder of ['blog', 'en']) {
