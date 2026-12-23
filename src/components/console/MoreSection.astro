@@ -10,7 +10,7 @@ import { consoleCopy as c, sectionCopy } from '../../lib/console-copy';
     <li><a href="#about"><Icon name="person-circle" size={20} />{sectionCopy.about.name}</a></li>
   </ul>
   <div class="console-section-h"><h2>账号</h2></div>
-  <div class="group console-account-card">
+  <div class="console-card console-account-card">
     <p><span data-account-name>{c.account.owner}</span><small>{c.account.signedIn} · {c.account.owner}</small></p>
     <p class="console-fine">{c.account.logoutAllHint}</p>
     <button class="btn-fill" type="button" data-logout-all>{c.account.logoutAll}</button>

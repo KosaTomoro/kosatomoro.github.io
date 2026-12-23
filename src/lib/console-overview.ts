@@ -89,7 +89,7 @@ function errorText(error: ReadError) {
   }
 }
 
-export type Overview = { shown: () => void; stop: () => void };
+export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void };
 
 export function startOverview(root: HTMLElement, client: IdeasClient): Overview {
   const repo = root.dataset.repo ?? '';
@@ -315,9 +315,15 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
     }
   }
 
-  // The published, translated and private counts, read with the owner's session. A count is one HEAD request.
-  async function readCounts() {
-    if (stopped || Date.now() - countsAt < 15_000) return;
+  // The published, translated and private counts, read with the owner's session: three HEAD requests. They are read
+  // when the console opens, again when the overview shows (at most every 15 seconds), and after the Ideas section
+  // changes the table, a burst of writes making one read. Only the newest read's answer is shown, so a slow
+  // earlier one cannot put an old count back.
+  let countsRead = 0;
+  let countsTimer: ReturnType<typeof setTimeout> | undefined;
+  async function readCounts(force = false) {
+    if (stopped || (!force && Date.now() - countsAt < 15_000)) return;
+    const thisRead = ++countsRead;
     countsAt = Date.now();
     const published = root.querySelectorAll<HTMLElement>('[data-ideas-published], [data-ideas-nav-count]');
     const tileNote = $('data-ideas-tile-note');
@@ -333,12 +339,12 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
         count((query) => query.not('published_at', 'is', null).not('body_en', 'is', null)),
         count((query) => query.is('published_at', null)),
       ]);
-      if (stopped) return;
+      if (stopped || thisRead !== countsRead) return;
       published.forEach((element) => { element.textContent = String(total); });
       tileNote.textContent = `${english} 条有英文版 · ${drafts} 份私人草稿`;
       detailLine.textContent = `${total} 条，其中 ${english} 条有英文版（读取于 ${clock.format(countsAt)}）`;
     } catch {
-      if (stopped) return;
+      if (stopped || thisRead !== countsRead) return;
       countsAt = 0;
       published.forEach((element) => { element.textContent = '–'; });
       tileNote.textContent = '暂时读不到';
@@ -349,6 +355,7 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
   refresh.addEventListener('click', () => { autoReads = 0; void read(true); void readCounts(); });
   document.addEventListener('visibilitychange', () => { if (visible()) { void read(); void readCounts(); } else clearTimeout(timer); });
   addEventListener('online', () => { if (lastError?.kind === 'offline' && visible()) void read(true); });
+  void readCounts();
 
   return {
     shown() {
@@ -356,9 +363,15 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
       void read();
       void readCounts();
     },
+    countsChanged() {
+      if (stopped) return;
+      clearTimeout(countsTimer);
+      countsTimer = setTimeout(() => void readCounts(true), 300);
+    },
     stop() {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(countsTimer);
       // Signed out: the private draft count goes with the rest of the owner's view.
       root.querySelectorAll<HTMLElement>('[data-ideas-published], [data-ideas-nav-count]').forEach((element) => { element.textContent = '–'; });
       $('data-ideas-tile-note').textContent = '';

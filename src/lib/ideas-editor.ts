@@ -4,9 +4,10 @@ import { connectIdeas, signInToIdeas, type IdeasClient } from './ideas-client';
 import { fetchPublishedIdeas, ideaColumns, ideaRow, ideasEndpoint, type Idea } from './ideas-timeline';
 
 // The console (src/lib/console.ts) runs the editor as its Ideas section and follows it through these: the owner's
-// panel opening once the owner is signed in and the ideas have loaded, closing on sign-out, and any change to the
-// fields or the editor's state.
-export type EditorHooks = { opened?: (user: User) => void; closed?: () => void; changed?: () => void };
+// panel opening once the owner is signed in and the ideas have loaded, closing on sign-out, any change to the fields
+// or the editor's state, and the ideas table changing through the editor (a draft saved or deleted, an idea published,
+// translated or deleted), after which the console reads its counts again.
+export type EditorHooks = { opened?: (user: User) => void; closed?: () => void; changed?: () => void; written?: () => void };
 export type IdeasEditor = {
   client: IdeasClient;
   /** Whether the fields hold text that has not been saved. */
@@ -229,12 +230,14 @@ export function initializeIdeasEditor(root: HTMLElement, hooks: EditorHooks = {}
         feedback.textContent = '';
       }
       status.textContent = draft ? t.draftDeleted : t.deleted;
+      hooks.written?.();
     } catch (error) {
       if (signedOut) return;
       if (draft && (error as { code?: string } | null)?.code === '40001') {
         // Published from another device in the meantime: it is no longer a draft to delete.
         drafts = drafts.filter(item => item.id !== idea.id);
         status.textContent = t.publishedElsewhere;
+        hooks.written?.();
       } else {
         status.textContent = t.deleteError;
       }
@@ -363,6 +366,7 @@ export function initializeIdeasEditor(root: HTMLElement, hooks: EditorHooks = {}
         recent = recent.map(item => item.id === data.id ? { ...item, body_en: data.body_en } : item);
         resetCompose();
         feedback.textContent = t.translationSaved;
+        hooks.written?.();
         render();
       } catch {
         if (!signedOut) feedback.textContent = t.writeError;
@@ -410,6 +414,7 @@ export function initializeIdeasEditor(root: HTMLElement, hooks: EditorHooks = {}
         fill(saved.body, saved.body_en ?? '');
         feedback.textContent = t.saved;
       }
+      hooks.written?.();
       render();
     } catch {
       if (!signedOut) feedback.textContent = t.writeError;

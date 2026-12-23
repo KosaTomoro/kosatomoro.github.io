@@ -77,6 +77,9 @@
 .console-card-h h2 { display: flex; align-items: center; gap: var(--s-2); font: 600 17px/1.4 var(--sans); }
 .console-card-h svg { color: var(--accent); }
 .console-sections .empty-state p { font-size: var(--fs-md); }
+/* Every card keeps to the console's column at every width, its text inset 16px inside it. The site's lists and empty
+   states reach 16px into the page gutter above 620px; the console has none to reach into. */
+.console-sections .empty-state, .console .ideas-list { margin-inline: 0; }
 .console .ideas-meta .text-link { font-size: inherit; }
 
 /* Overview: the deploy card and the database card side by side, the content tiles, the recent runs. */

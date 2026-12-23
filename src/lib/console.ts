@@ -119,7 +119,7 @@ export function startConsole(root: HTMLElement) {
     syncUnsaved();
   }
 
-  editor = initializeIdeasEditor(root, { opened, closed, changed: syncUnsaved });
+  editor = initializeIdeasEditor(root, { opened, closed, changed: syncUnsaved, written: () => overview?.countsChanged() });
   if (!editor) return;
   const { client, confirm, unsaved } = editor;
 

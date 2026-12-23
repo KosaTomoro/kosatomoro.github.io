@@ -785,16 +785,34 @@ try {
   write = await saveDraft(['较早的草稿，改过']);
   assert.equal(write.p_revision, 2, 'a listed draft should carry the revision it was saved with');
 
-  // 11. Publishing, adding English to a published idea and deleting one, which the checks above leave out.
+  // 11. Publishing, adding English to a published idea and deleting one, which the checks above leave out. The
+  //     console opens straight on Ideas: the sidebar counts the published ideas without the overview having shown,
+  //     and the count follows the publish and the delete, each costing one reading of the counts (three requests).
   const feedTexts10 = `[...document.querySelectorAll('[data-feed] li')].map((row) => row.querySelector('p').textContent)`;
+  const publishedCount = () => ideas.filter((idea) => idea.published_at && !idea.deleted_at).length;
+  const navCount = text('.console-sidebar [data-ideas-nav-count]');
+  const countReads = () => requests.filter((entry) => entry.method === 'HEAD' && entry.path === '/rest/v1/ideas').length;
+  const countsReadSince = async (from, label) => {
+    const deadline = Date.now() + 5_000;
+    while (countReads() < from + 3) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
+      await wait(50);
+    }
+  };
+  // The draft saved last above reads the counts again a moment later; let that finish before counting.
+  for (let seen = -1; seen !== countReads();) { seen = countReads(); await wait(500); }
+  const beforeOpening = countReads();
+  await open('/ideas/admin/#ideas');
+  await until(`${shown('#ideas-body')} && ${navCount} === '${publishedCount()}'`, 'the published count in the sidebar of a console opened on Ideas');
+  assert.equal(countReads() - beforeOpening, 3, 'opening the console reads the counts once');
+  assert.equal(await evaluate(text('[data-ideas-published]')), String(publishedCount()), 'the overview tile has the same count');
   const feedButton = (body, label) => evaluate(`(() => {
     const row = [...document.querySelectorAll('[data-feed] li')].find((item) => item.querySelector('p').textContent === ${JSON.stringify(body)});
     const button = [...(row?.querySelectorAll('button') ?? [])].find((item) => item.textContent === ${JSON.stringify(label)});
     if (!button) throw new Error(${JSON.stringify(`No ${label} button for the published idea ${body}`)});
     button.click();
   })()`);
-  await click('[data-new]');
-  await until(`document.querySelector('#ideas-body').value === ''`, 'empty fields for a new idea');
+  const beforePublishing = countReads();
   await type('#ideas-body', '刚发布的想法');
   await type('#ideas-body-en', 'An idea just published');
   const publishes = count('/rest/v1/rpc/write_idea');
@@ -804,16 +822,23 @@ try {
   const publishWrite = JSON.parse(last('/rest/v1/rpc/write_idea').body);
   assert.deepEqual([publishWrite.p_publish, publishWrite.p_revision, publishWrite.p_body_en], [true, null, 'An idea just published']);
   assert.deepEqual([await value('#ideas-body'), await value('#ideas-body-en')], ['', ''], 'publishing empties the fields');
+  await until(`${navCount} === '${publishedCount()}' && ${text('[data-ideas-published]')} === '${publishedCount()}'`, 'the counts after publishing');
+  assert.equal(countReads() - beforePublishing, 3, 'a publish reads the counts once');
+  const beforeTranslating = countReads();
   await feedButton('公开的想法', '编辑英文');
   await until(`document.querySelector('#ideas-body-en').value === 'A public idea' && document.querySelector('#ideas-body').readOnly && ${shown('[data-save-translation]')}`, 'the English version of a published idea in the fields');
   await type('#ideas-body-en', 'A public idea, put another way');
   await click('[data-save-translation]');
   await until(`${text('[data-feedback]')} === '英文版本已保存。'`, 'the saved English version');
   assert.deepEqual(JSON.parse(last('/rest/v1/rpc/translate_idea').body), { p_id: '20000000-0000-4000-8000-000000000002', p_body_en: 'A public idea, put another way' });
+  await countsReadSince(beforeTranslating, 'the counts read again after adding English');
+  const beforeDeleting = countReads();
   await feedButton('刚发布的想法', '删除');
   assert.equal(await answer('yes', 'deleting a published idea'), '删除这条灵感？它会从公开时间线移除。');
   await until(`${text('[data-delete-status]')} === '已删除，公开时间线已更新。' && !${feedTexts10}.includes('刚发布的想法')`, 'the recent ideas after deleting one');
   assert.ok(ideas.find((idea) => idea.body === '刚发布的想法').deleted_at, 'a deleted published idea stays in the table, hidden');
+  await until(`${navCount} === '${publishedCount()}' && ${text('[data-ideas-published]')} === '${publishedCount()}'`, 'the counts after deleting');
+  assert.equal(countReads() - beforeDeleting, 3, 'a delete reads the counts once');
 
   // --- The console -------------------------------------------------------------------------
   const visibleSections = `[...document.querySelectorAll('[data-section]')].filter((section) => !section.hidden).map((section) => section.dataset.section).join()`;
