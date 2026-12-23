@@ -1164,8 +1164,17 @@ try {
     await until(shown('[data-owner-panel]'), 'the owner panel');
   }
   async function publishAll(count) {
+    const listed = publishSheetOpen + ' && ' + shown('[data-publish-items]') + ' && ' + checklist + '.length === ' + count;
     await click('[data-publish-open]');
-    await until(publishSheetOpen + ' && ' + checklist + '.length === ' + count, 'the checklist with ' + count + ' changes');
+    // On a freshly loaded page the drafts can arrive before the records, and once the records do, the newest publish or
+    // undo is followed again: for that moment the button opens its progress. Let it end, then open the checklist.
+    await until(listed + ' || (' + publishSheetOpen + ' && ' + shown('[data-publish-steps]') + ')', 'the publish sheet');
+    if (!(await evaluate(listed))) {
+      await until(publishLabel + " === '发布 · " + count + "'", 'the publish or undo being followed to end', 60_000);
+      await click('[data-publish-close]');
+      await click('[data-publish-open]');
+    }
+    await until(listed, 'the checklist with ' + count + ' changes');
     await press('[data-publish-actions]', '发布 ' + count + ' 项');
   }
 
