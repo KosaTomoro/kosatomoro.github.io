@@ -126,5 +126,77 @@
       "zh": "跟我爱人求婚并结婚",
       "en": "Propose to my partner and get married"
     }
+  },
+  {
+    "id": 17,
+    "status": "todo",
+    "title": {
+      "zh": "做一个小机器人",
+      "en": "Build a small robot"
+    }
+  },
+  {
+    "id": 18,
+    "status": "done",
+    "title": {
+      "zh": "登顶泰山（2021 年 9 月）",
+      "en": "Reach the summit of Mount Tai (September 2021)"
+    }
+  },
+  {
+    "id": 19,
+    "status": "todo",
+    "title": {
+      "zh": "登顶珠穆朗玛峰",
+      "en": "Reach the summit of Mount Everest"
+    }
+  },
+  {
+    "id": 20,
+    "status": "todo",
+    "title": {
+      "zh": "拥有一辆银色 Porsche 992.2 Targa 4 GTS",
+      "en": "Own a silver Porsche 992.2 Targa 4 GTS"
+    }
+  },
+  {
+    "id": 21,
+    "status": "todo",
+    "title": {
+      "zh": "拥有一辆红色 BMW G80 M3",
+      "en": "Own a red BMW G80 M3"
+    }
+  },
+  {
+    "id": 22,
+    "status": "done",
+    "title": {
+      "zh": "拥有自己的一辆车（白色 BMW F35）",
+      "en": "Have a car of my own (white BMW F35)"
+    }
+  },
+  {
+    "id": 23,
+    "status": "todo",
+    "title": {
+      "zh": "有自己的温馨的小房子",
+      "en": "Have a cozy little home of my own"
+    }
+  },
+  {
+    "id": 24,
+    "status": "todo",
+    "title": {
+      "zh": "将自己房子装修成美式 Style",
+      "en": "Decorate my home in American style"
+    }
+  },
+  {
+    "id": 25,
+    "status": "done",
+    "title": {
+      "zh": "拥有一个纯铝合金键盘（TickType EVO75）",
+      "en": "Own an all-aluminum keyboard (TickType EVO75)"
+    }
   }
 ]
