@@ -22,6 +22,42 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The console guard compares a push with the commit main pointed at before it.
+          fetch-depth: 0
+      # The owner's console publishes as a GitHub App, which may change only the files its publish function writes
+      # (supabase/functions/console-publish/config.ts; tests/console-guard.test.mjs keeps the two lists equal). A run
+      # started by any bot, other than a pull request's, must be a push within that list, checked commit by commit and
+      # as a whole. GitHub sets the actor and the push's range, and an App without the Workflows permission cannot
+      # change this file, so a push cannot switch the guard off; it runs before npm ci, so nothing from the push runs
+      # first. Pull requests and their merges by a person are left as they are.
+      - name: Check that a console push changes only console content
+        if: github.event_name != 'pull_request' && (endsWith(github.actor, '[bot]') || endsWith(github.triggering_actor, '[bot]') || github.event.sender.type == 'Bot')
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # console-guard:start
+          set -euo pipefail
+          allowed=(src/data/list100.json)
+          fail() { echo "::error title=Console guard::$1"; exit 1; }
+          [[ "$EVENT" == push ]] || fail "A bot may only push; this run was started by $EVENT."
+          [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && "$AFTER" =~ ^[0-9a-f]{40}$ && "$BEFORE" != 0000000000000000000000000000000000000000 ]] \
+            || fail "The push has no earlier commit of main to compare with."
+          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || fail "The commit main pointed at before the push is not in its history."
+          git merge-base --is-ancestor "$BEFORE" "$AFTER" || fail "The push does not build on the commit main pointed at."
+          [[ -z "$(git rev-list --min-parents=2 "$BEFORE..$AFTER")" ]] || fail "The push contains a merge commit."
+          changed="$( { git diff --no-renames --name-only "$BEFORE" "$AFTER"
+            for commit in $(git rev-list "$BEFORE..$AFTER"); do git diff-tree --no-commit-id --no-renames --name-only -r "$commit"; done; } | sort -u)"
+          outside="$(printf '%s\n' "$changed" | grep -vxF -f <(printf '%s\n' "${allowed[@]}") | grep . || true)"
+          [[ -z "$outside" ]] || fail "The push changes files outside the console's list: $(echo $outside)"
+          for path in "${allowed[@]}"; do
+            grep -qxF "$path" <<< "$changed" || continue
+            [[ "$(git ls-tree "$AFTER" -- "$path" | cut -d' ' -f1)" == 100644 ]] || fail "$path must stay a plain file."
+          done
+          echo "The push changes only: $(echo $changed)"
+          # console-guard:end
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc

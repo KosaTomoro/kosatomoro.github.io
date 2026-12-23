@@ -3,7 +3,7 @@
 // Ideas timeline shares with the console and change that page's script. The Ideas editor's own strings (status
 // messages the browser test reads) stay in i18n.ts, unchanged.
 
-export const sections = ['overview', 'articles', 'ideas', 'curiosities', 'list100', 'about', 'more'] as const;
+export const sections = ['overview', 'articles', 'ideas', 'curiosities', 'list100', 'about', 'history', 'more'] as const;
 export type Section = (typeof sections)[number];
 export const isSection = (value: string): value is Section => (sections as readonly string[]).includes(value);
 
@@ -14,6 +14,7 @@ export const sectionCopy: Record<Section, { name: string; short?: string; lede: 
   curiosities: { name: '没用的小玩意', short: '小玩意', lede: '影像和小知识' },
   list100: { name: 'List100', lede: '一生想做的 100 件事' },
   about: { name: '关于', lede: '首页上的个人信息' },
+  history: { name: '发布记录', lede: '从控制台发布和撤回的每一次改动' },
   more: { name: '更多', lede: '其他分区和账号' },
 };
 
@@ -58,6 +59,80 @@ export const consoleCopy = {
     database: '灵感数据库',
     keepAlive: '保活任务',
   },
+} as const;
+
+/** What publishing says, in List100, the publish sheet and 发布记录. */
+export const publishCopy = {
+  button: '发布',
+  buttonBusy: '发布中',
+  buttonLabel: (count: number) => `发布 · ${count}`,
+  checking: '正在检查发布设置…',
+  // Why publishing cannot be used yet: List100 shows the site's content read-only meanwhile.
+  off: {
+    migration: 'Supabase 里还没有控制台的数据表：迁移 20261224000000_console_publishing.sql 还没有执行。',
+    function: '连不上发布函数 console-publish：它可能还没有部署，或者暂时不可用。',
+    not_configured: '发布函数还缺 GitHub App 的设置（CONSOLE_GITHUB_APP_ID 和 CONSOLE_GITHUB_PRIVATE_KEY）。',
+    key_invalid: '发布函数读不出 GitHub App 的私钥，请重新设置 CONSOLE_GITHUB_PRIVATE_KEY。',
+    app_refused: 'GitHub 不认这个 App ID 和私钥，请核对 CONSOLE_GITHUB_APP_ID。',
+    not_installed: 'GitHub App 还没有安装到这个仓库。',
+    not_permitted: 'GitHub App 缺少需要的权限（Contents 读写）。',
+    github_unavailable: '暂时连不上 GitHub，稍后再打开这一页。',
+    github_refused: 'GitHub 拒绝了发布函数的请求。',
+    main_invalid: 'main 上的 src/data/list100.json 没有通过网站的规则检查，请先在 GitHub 上修好它。',
+    session: '登录已经过期，请退出后重新登录。',
+    unknown: '发布设置暂时读不出来，稍后再打开这一页。',
+  } as Record<string, string>,
+  offLead: '发布还没有设置好：',
+  offTail: '下面是网站上现在的内容，只能查看。',
+  bypass: 'GitHub App 还不在 protect-main 的绕过名单里，提交会被 GitHub 拒绝。把它加进绕过名单（模式「始终」）以后再发布。',
+  readyNote: '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 2 分钟后上线。',
+  status: { todo: '想做', doing: '进行中', done: '已完成' } as Record<string, string>,
+  marks: { draft: '草稿', changed: '有未发布的修改', offline: '已下线', going: '上线中' },
+  saved: (time: string) => `已自动保存 ${time}`,
+  saving: '正在保存…',
+  editing: '正在编辑…',
+  same: '和网站上一致，没有改动',
+  saveFailed: '保存没有完成，会自动再试。',
+  conflict: '这份草稿在别处更新过（另一个标签页或设备）。',
+  otherTab: '这一项也在另一个标签页里打开着，两边都改会互相冲突。',
+  reloaded: '已载入另一个标签页保存的版本。',
+  loadLatest: '载入最新',
+  copyMine: '复制我的文字',
+  copied: '已复制到剪贴板',
+  // Function-stage failures: nothing was committed, the drafts are still there.
+  failed: {
+    conflict: '有目标在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。',
+    invalid_content: '有目标没有通过检查，请先改好标出的那几项。',
+    drafts_changed: '清单打开以后，草稿又被改过（可能在另一个标签页里）。请重新核对。',
+    no_changes: '这些改动已经在 main 上了，没有需要发布的内容。',
+    path_not_allowed: '发布函数不允许写这个文件。',
+    main_invalid: 'main 上的 src/data/list100.json 没有通过检查，请先在 GitHub 上修好它。',
+    main_busy: 'main 这会儿一直在变，没能提交。稍后再试。',
+    busy: '另一次发布或撤回还没结束，请等它完成。',
+    in_progress: '这次发布已经在进行中。',
+    rule_refused: 'GitHub 按 protect-main 规则拒绝了提交：请把控制台的 GitHub App 加进绕过名单。',
+    not_permitted: 'GitHub App 没有需要的权限。',
+    github_unavailable: '暂时连不上 GitHub，什么都没有提交。可以重试。',
+    github_refused: 'GitHub 拒绝了这次提交，什么都没有提交。',
+    supabase_unavailable: '暂时连不上 Supabase，什么都没有提交。可以重试。',
+    session_expired: '登录已经过期，请退出后重新登录。',
+    not_owner: '这个账号没有发布权限。',
+    not_set_up: '发布还没有设置好。',
+    not_configured: '发布函数还缺 GitHub App 的设置。',
+    record_failed: '已经提交到 main，但发布记录没有写上。稍后重新打开控制台，记录会自动补上。',
+    function_unreachable: '连不上发布函数，什么都没有提交。可以重试。',
+    undo_conflict: '这些目标在这次发布之后又改过，撤回会覆盖后来的改动，所以没有撤回。',
+    not_committed: '这次发布不能撤回。',
+    already_rerun: '这次发布已经重新运行过一次了。',
+    not_failed: '这次运行没有失败，不需要重新运行。',
+    not_latest: 'main 上已经有更新的提交，重新运行会把网站退回旧版本。',
+  } as Record<string, string>,
+  failedFallback: '没有完成，什么都没有提交。',
+  steps: ['提交到仓库', '检查与构建', '部署', '已上线'],
+  liveNote: '访客的浏览器最多会缓存 10 分钟，「查看页面」会绕过缓存。',
+  closeAnytime: '关掉这个窗口也没关系，进度记在发布记录里。',
+  buildFailed: '检查没有通过，网站还是上一版',
+  superseded: (sha: string) => `随 ${sha} 一起上线`,
 } as const;
 
 // Durations as the console writes them: 53秒, 1分57秒, 2小时3分.

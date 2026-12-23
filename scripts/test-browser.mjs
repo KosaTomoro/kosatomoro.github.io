@@ -18,6 +18,11 @@
 // sections, unsaved idea text when leaving Ideas, the overview against a stand-in for GitHub's
 // API (Chrome hands api.github.com requests to this script) in each state it can be in, its
 // policy refusing injected scripts, its refusal to run framed, and signing out everywhere.
+// Last, publishing from the console: List100 before the owner's setup (no migration, no function, no App), then
+// editing with autosave, two tabs, publishing, a failed check undone and run again, a conflict with main, and the
+// overview's warning about a commit from neither a pull request nor the console. The publish function is the real
+// one (supabase/functions/console-publish/handler.ts) behind the Supabase stand-in, with the console's tables and a
+// GitHub of its own from tests/console-stand-ins.mjs; the runs the console reads anonymously follow its commits.
 // Pages restored from the back/forward cache are checked where Chrome restores them.
 // Whether the real Supabase project allows the production addresses is checked by
 // check-ideas-auth.mjs.
@@ -29,9 +34,11 @@ import { mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { resolve, join, extname, normalize, delimiter, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { linkNodeModules } from './link-node-modules.mjs';
+import { createConsoleDatabase, createGitHubStandIn } from '../tests/console-stand-ins.mjs';
+import { createHandler } from '../supabase/functions/console-publish/handler.ts';
 
 const chrome = [
   process.env.CHROME_PATH,
@@ -117,9 +124,46 @@ function writeIdea({ p_id, p_body, p_publish, p_revision, p_body_en }) {
   });
 }
 
+// --- Stand-ins for publishing ----------------------------------------------------------------
+// What the owner has set up: the console's migration, the deployed function, and the App's secrets in it. Until the
+// last part of this test, none of it: the console must behave as it does before the owner's setup.
+const setUp = { migration: false, function: false, app: false };
+const consoleDatabase = createConsoleDatabase();
+const consoleRpcs = new Set(['save_console_draft', 'delete_console_draft', 'restore_console_draft', 'begin_console_publish', 'stage_console_publish',
+  'finish_console_publish', 'fail_console_publish', 'begin_console_undo', 'revert_console_publish', 'cancel_console_undo', 'set_console_rerun']);
+// The App's key exists only in this process, for this run.
+const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+const fixtureGoals = [
+  { id: 1, status: 'done', title: { zh: '第一个目标', en: 'The first goal' }, completed: '2026-01-02' },
+  { id: 2, status: 'todo', title: { zh: '第二个目标', en: 'The second goal' } },
+  { id: 3, status: 'doing', title: { zh: '第三个目标', en: 'The third goal' } },
+  { id: 4, status: 'todo', title: { zh: '下线的目标', en: 'A goal taken offline' }, hidden: true },
+];
+const goalsText = (goals) => `${JSON.stringify(goals, null, 2)}\n`;
+const appGitHub = createGitHubStandIn({
+  repository: 'KosaTomoro/kosatomoro.github.io', appId: '424242', publicKey: appKey.publicKey, first: 'Start the fixture site (#1)',
+  files: {
+    'src/data/list100.json': goalsText(fixtureGoals),
+    'src/content/blog/browser-fixture.md': '---\ntitle: "Browser fixture"\ndraft: false\n---\n',
+  },
+});
+// How the next run of a console commit ends; a run asked to run again succeeds.
+const runPlan = { next: 'success' };
+let consoleFunction = () => new Response(null, { status: 503 });
+
 const supabase = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   const body = await readBody(request);
+  // The publish function as Supabase serves it: before it is deployed, a 404 without CORS headers, which the browser
+  // cannot read; once it is, the real handler, which answers CORS itself.
+  if (url.pathname === '/functions/v1/console-publish') {
+    requests.push({ method: request.method, path: url.pathname, query: {}, body, apikey: request.headers.apikey, authorization: request.headers.authorization });
+    if (!setUp.function) return response.writeHead(404, { 'Content-Type': 'application/json' }).end('{"code":"NOT_FOUND","message":"Requested function was not found"}');
+    const headers = new Headers(Object.entries(request.headers).filter(([, value]) => typeof value === 'string'));
+    const answer = await consoleFunction(new Request(`http://127.0.0.1${request.url}`, { method: request.method, headers, body: request.method === 'POST' ? body : undefined }));
+    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    return response.end(Buffer.from(await answer.arrayBuffer()));
+  }
   response.setHeader('Access-Control-Allow-Origin', '*');
   response.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, DELETE, OPTIONS');
   // PostgREST reports a count in Content-Range, which supabase-js reads.
@@ -174,6 +218,8 @@ const supabase = createServer(async (request, response) => {
     }
     case '/auth/v1/user': return json(200, user);
     case '/rest/v1/rpc/is_ideas_owner': return json(200, auth.owner);
+    case '/rest/v1/rpc/is_site_owner':
+      return setUp.migration ? json(200, auth.owner) : json(404, { code: 'PGRST202', message: 'Could not find the function public.is_site_owner without parameters in the schema cache' });
     case '/rest/v1/rpc/write_idea': {
       const saved = writeIdea(JSON.parse(body));
       return saved ? json(200, saved) : json(409, { code: '40001', message: 'The draft changed or was published' });
@@ -200,7 +246,18 @@ const supabase = createServer(async (request, response) => {
       }
       return json(200, rows);
     }
-    default: return json(404, { message: `Unexpected request ${request.method} ${url.pathname}` });
+    default: {
+      // The console's tables and functions: PostgREST's answers before the migration, and the stand-in's after it.
+      const call = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/)?.[1];
+      const table = url.pathname.match(/^\/rest\/v1\/(console_drafts|console_publishes)$/)?.[1];
+      if ((call && consoleRpcs.has(call)) || table) {
+        if (!setUp.migration) return json(404, call ? { code: 'PGRST202', message: `Could not find the function public.${call} in the schema cache` } : { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` });
+        if (!auth.owner) return call ? json(403, { code: '42501', message: 'Console owner access required' }) : json(200, []);
+        const answer = call ? consoleDatabase.rpc(call, JSON.parse(body || '{}')) : consoleDatabase.select(table, url.searchParams);
+        return answer.body === null ? response.writeHead(answer.status).end() : json(answer.status, answer.body);
+      }
+      return json(404, { message: `Unexpected request ${request.method} ${url.pathname}` });
+    }
   }
 });
 const supabaseUrl = await listen(supabase);
@@ -241,6 +298,34 @@ const scenarios = {
     keepAlive: null,
   },
 };
+// A commit on main as GitHub's commits list describes it: who wrote it, and whether GitHub (web-flow) made and signed it.
+const restCommit = ({ sha: id, message, date, author = 'fixture-owner', committer = 'web-flow' }) => ({
+  sha: id, commit: { message, committer: { date }, verification: { verified: committer === 'web-flow' } },
+  author: { login: author, type: author.endsWith('[bot]') ? 'Bot' : 'User' }, committer: { login: committer },
+});
+scenarios.live.commits = [restCommit({ sha: sha('a'), message: 'Open the console with the deploy state (#9)', date: '2026-12-23T13:22:30Z' })];
+scenarios.failed.commits = [restCommit({ sha: sha('c'), message: 'Change something the checks refuse (#10)', date: '2026-12-23T14:02:05Z' }), ...scenarios.live.commits];
+// Publishing: main is the App's GitHub stand-in, and every commit on it gets a run, finished by the time anyone asks,
+// as runPlan says; a run asked to run again succeeds.
+const successJobs = (started) => [githubJob('build', started, 53), githubJob('deploy', later(started, 57), 30), githubJob('sign-in-check', later(started, 90), 10)];
+const failedJobs = (started) => [githubJob('build', started, 70, 'failure', 'Run npm run verify'),
+  { name: 'deploy', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] },
+  { name: 'sign-in-check', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] }];
+function publishingScenario() {
+  for (const commit of appGitHub.commits) {
+    if ([...appGitHub.runs.values()].some((run) => run.head_sha === commit.oid)) continue;
+    const id = 900 + appGitHub.runs.size;
+    const conclusion = commit.author === 'console-app[bot]' ? runPlan.next : 'success';
+    runPlan.next = 'success';
+    appGitHub.runs.set(id, { ...githubRun(id, commit.oid, commit.message.split('\n')[0], commit.date, conclusion === 'success' ? 120 : 75, conclusion), run_attempt: 1 });
+  }
+  const runs = [...appGitHub.runs.values()].map((run) => (run.status === 'queued' ? Object.assign(run, { status: 'completed', conclusion: 'success' }) : run)).reverse();
+  return {
+    main: appGitHub.head().oid, runs, keepAlive: scenarios.live.keepAlive,
+    jobs: Object.fromEntries(runs.map((run) => [run.id, run.conclusion === 'success' ? successJobs(later(run.created_at, 6)) : failedJobs(later(run.created_at, 6))])),
+    commits: [...appGitHub.commits].reverse().slice(0, 10).map((commit) => restCommit({ sha: commit.oid, message: commit.message, date: commit.date, author: commit.author, committer: commit.committer })),
+  };
+}
 function githubAnswer(url) {
   const reset = Math.floor(Date.now() / 1000) + 30 * 60;
   const headers = {
@@ -249,10 +334,10 @@ function githubAnswer(url) {
     'Content-Type': 'application/json; charset=utf-8',
   };
   if (github.scenario === 'limited') return { status: 403, headers, body: { message: 'API rate limit exceeded for 127.0.0.1.' } };
-  const scenario = scenarios[github.scenario];
+  const scenario = github.scenario === 'publishing' ? publishingScenario() : scenarios[github.scenario];
   const path = url.pathname.replace(`/repos/${repository}`, '');
   if (path === '/actions/workflows/deploy.yml/runs') return { status: 200, headers, body: { total_count: scenario.runs.length, workflow_runs: scenario.runs } };
-  if (path === '/commits/main') return { status: 200, headers: { ...headers, 'Content-Type': 'application/vnd.github.sha' }, body: scenario.main };
+  if (path === '/commits' && url.searchParams.get('sha') === 'main') return { status: 200, headers, body: scenario.commits.slice(0, Number(url.searchParams.get('per_page') ?? 30)) };
   const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
   if (jobs) return { status: 200, headers, body: { total_count: 3, jobs: scenario.jobs[jobs[1]] ?? [] } };
   if (path === '/actions/workflows/keep-supabase-awake.yml/runs') {
@@ -304,6 +389,15 @@ try {
   });
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const site = await listen(pages);
+  // The real publish function, as Supabase would run it, answering this site's origin only.
+  consoleFunction = createHandler({
+    env: (name) => ({
+      SUPABASE_URL: supabaseUrl, SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: 'sb_publishable_test' }),
+      ...(setUp.app ? { CONSOLE_GITHUB_APP_ID: '424242', CONSOLE_GITHUB_PRIVATE_KEY: appKey.privateKey } : {}),
+    })[name],
+    origins: [site], githubApi: 'https://github.test', log: () => {},
+    fetch: (input, init) => (new URL(typeof input === 'string' ? input : input.url).origin === 'https://github.test' ? appGitHub.fetch(input, init) : fetch(input, init)),
+  });
 
   // --- Chrome over the DevTools protocol -----------------------------------------------
   browser = spawn(chrome, [
@@ -331,16 +425,17 @@ try {
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === 'Fetch.requestPaused') {
+      // Answered in the tab that asked: the test's own page, or a second tab (message.sessionId).
       const { requestId, request } = message.params;
       const url = new URL(request.url);
       github.reads.push(url.pathname + url.search);
-      if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
+      if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, message.sessionId);
       else {
         const { status, headers, body } = githubAnswer(url);
         void send('Fetch.fulfillRequest', {
           requestId, responseCode: status, responseHeaders: Object.entries(headers).map(([name, value]) => ({ name, value })),
           body: Buffer.from(typeof body === 'string' ? body : JSON.stringify(body)).toString('base64'),
-        });
+        }, message.sessionId);
       }
       return;
     }
@@ -353,25 +448,25 @@ try {
     if (message.error) call.fail(new Error(message.error.message));
     else call.done(message.result);
   };
-  const send = (method, params = {}) => new Promise((done, fail) => {
+  const send = (method, params = {}, sessionId = undefined) => new Promise((done, fail) => {
     const id = ++nextId;
     pending.set(id, { done, fail });
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] });
-  async function evaluate(expression) {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  async function evaluate(expression, sessionId = undefined) {
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
-  async function until(expression, label, timeout = 15_000) {
+  async function until(expression, label, timeout = 15_000, sessionId = undefined) {
     const deadline = Date.now() + timeout;
     let last;
     while (Date.now() < deadline) {
       try {
-        last = await evaluate(expression);
+        last = await evaluate(expression, sessionId);
         if (last) return last;
       } catch (error) { last = error.message; } // The page may be between documents.
       await wait(100);
@@ -854,7 +949,7 @@ try {
   await open('/ideas/admin/#overview');
   await until(`${shown('#overview')} && ${deployTitle} === '网站与 main 一致' && ${text('[data-ideas-published]')} !== '–'`, 'the overview with main live');
   assert.deepEqual(github.reads.slice(liveStart).map((path) => path.replace(`/repos/${repository}`, '').split('?')[0]).sort(),
-    ['/actions/runs/103/jobs', '/actions/workflows/deploy.yml/runs', '/actions/workflows/keep-supabase-awake.yml/runs', '/commits/main'], 'one reading, four requests');
+    ['/actions/runs/103/jobs', '/actions/workflows/deploy.yml/runs', '/actions/workflows/keep-supabase-awake.yml/runs', '/commits'], 'one reading, four requests');
   assert.equal(await evaluate(`document.querySelector('[data-deploy-state]').dataset.tone`), 'ok');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[data-deploy-jobs] li')].map((job) => job.textContent)`), ['检查与构建53秒', '部署到 GitHub Pages32秒', '登录设置检查10秒']);
   assert.match(await evaluate(text('[data-deploy-commit]')), /^线上：aaaaaaa Open the console with the deploy state$/);
@@ -1018,7 +1113,213 @@ try {
   assert.deepEqual(requests.slice(quietDatabase).map((entry) => entry.path).filter((path) => path.startsWith('/rest/')), [], 'nothing is read from the ideas table before sign-in');
   assert.deepEqual(await evaluate(`[${shown('[data-owner-panel]')}, [...document.querySelectorAll('[data-owner-only]')].every((element) => element.hidden), ${text('#console-title')}]`), [false, true, '控制台']);
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere.');
+  // --- Publishing ---------------------------------------------------------------------------------------------------
+  const publishingNotice = text('[data-publishing-notice]');
+  const publishLabel = text('[data-publish-label]');
+  const publishTitle = text('[data-publish-title]');
+  const goalSheetOpen = "document.querySelector('[data-goal-sheet]').open";
+  const publishSheetOpen = "document.querySelector('[data-publish-sheet]').open";
+  const goalRows = "[...document.querySelectorAll('[data-goal-list] li[data-goal-key]')].map((row) => row.dataset.goalKey).join()";
+  const rowMeta = (key) => "(document.querySelector('[data-goal-key=\"" + key + "\"] .console-meta')?.textContent ?? '')";
+  const checklist = "[...document.querySelectorAll('[data-publish-items] li label')].map((label) => label.firstChild.textContent)";
+  const stepTones = "[...document.querySelectorAll('[data-publish-steps] li')].map((step) => step.dataset.tone)";
+  const draftOf = (key) => consoleDatabase.drafts.find((draft) => draft.item_key === key && !draft.deleted_at);
+  const consoleWrites = () => requests.filter((entry) => /^\/rest\/v1\/rpc\/\w+_console_/.test(entry.path)).length;
+  // Clicks the button or link labelled label inside scope.
+  const press = (scope, label, sessionId) => evaluate("(() => { const item = [...document.querySelectorAll(" + JSON.stringify(scope + ' button, ' + scope + ' a') + ")].find((element) => element.firstChild?.textContent.trim() === " + JSON.stringify(label) + "); if (!item) throw new Error(" + JSON.stringify('No ' + label + ' in ' + scope) + "); item.click(); })()", sessionId);
+  async function signedIn() {
+    await until(shown('[data-login]') + ' || ' + shown('[data-owner-panel]'), 'the console or its sign-in');
+    if (await evaluate(shown('[data-login]'))) await click('[data-login]');
+    await until(shown('[data-owner-panel]'), 'the owner panel');
+  }
+  async function publishAll(count) {
+    await click('[data-publish-open]');
+    await until(publishSheetOpen + ' && ' + checklist + '.length === ' + count, 'the checklist with ' + count + ' changes');
+    await press('[data-publish-actions]', '发布 ' + count + ' 项');
+  }
+
+  // 22. Before the owner's setup, List100 stays the build's read-only list and says what is missing, there is no
+  //     publish button, 发布记录 says the same, and nothing is written or asked of GitHub: without the migration,
+  //     without the function (which the browser cannot even read), and without the App's settings in it.
+  for (const [label, state, says] of [
+    ['without the migration', { migration: false, function: false, app: false }, 'Supabase 里还没有控制台的数据表'],
+    ['without the function', { migration: true, function: false, app: false }, '连不上发布函数 console-publish'],
+    ['without the App', { migration: true, function: true, app: false }, '发布函数还缺 GitHub App 的设置'],
+  ]) {
+    Object.assign(setUp, state);
+    await open('/ideas/admin/#list100');
+    await signedIn();
+    await until(publishingNotice + "?.startsWith('发布还没有设置好：') && " + publishingNotice + '.includes(' + JSON.stringify(says) + ')', 'List100 ' + label);
+    assert.deepEqual(await evaluate('[' + shown('[data-list100-static]') + ', ' + shown('[data-list100-editor]') + ", document.querySelector('[data-publish-open]').hidden]"), [true, false, true],
+      label + ', List100 is read-only and there is no publish button');
+    assert.match(await evaluate(publishingNotice), /下面是网站上现在的内容，只能查看。$/);
+    await click('.console-sidebar a[data-nav="history"]');
+    await until(text('[data-history-notice]') + '.includes(' + JSON.stringify(says) + ')', '发布记录 ' + label);
+  }
+  assert.equal(consoleWrites(), 0, 'nothing is written before the setup');
+  assert.deepEqual(appGitHub.state.requests, [], 'nothing reaches GitHub before the setup');
+
+  // 23. Set up: main's goals, the hidden one included, in the page's order. A status switches in place and is saved as
+  //     a draft at once, and the publish button counts it; text typed in a goal's sheet is saved two seconds after
+  //     typing stops; a goal without its English title stays a draft that cannot be published; a new goal takes the
+  //     smallest free ID.
+  Object.assign(setUp, { migration: true, function: true, app: true });
+  github.scenario = 'publishing';
+  await forget();
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]') + " && !document.querySelector('[data-publish-open]').hidden", 'the List100 editor');
+  assert.equal(await evaluate(publishingNotice), '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 2 分钟后上线。');
+  assert.equal(await evaluate(goalRows), '1,3,2,4', 'done, under way, to do, then the goal taken offline');
+  assert.equal(await evaluate(text('[data-goals-summary]')), '3 项 · 1 项已完成 · 1 项进行中 · 1 项想做 · 1 项已下线');
+  assert.match(await evaluate(rowMeta(4)), /已下线/);
+  assert.deepEqual(await evaluate('[' + publishLabel + ", document.querySelector('[data-publish-open]').disabled]"), ['发布', true]);
+  await click('[data-goal-key="2"] [role="radio"][value="doing"]');
+  await until(publishLabel + " === '发布 · 1' && " + rowMeta(2) + ".includes('有未发布的修改')", 'the status saved as a draft');
+  assert.deepEqual([draftOf('2').data, draftOf('2').base], [{ ...fixtureGoals[1], status: 'doing' }, fixtureGoals[1]], 'the draft remembers the goal as main has it');
+  assert.equal(await evaluate(goalRows), '1,2,3,4', 'the list follows the new status, as the page will');
+  await click('[data-goal-key="1"] .console-goal-open');
+  await until(goalSheetOpen + " && document.querySelector('#goal-title-en').value === 'The first goal'", 'the goal sheet');
+  await type('#goal-title-en', 'The first goal, reworded');
+  await wait(1000);
+  assert.equal(draftOf('1'), undefined, 'nothing is saved while typing');
+  await until(text('[data-goal-state]') + ".includes('已自动保存')", 'the autosave', 6_000);
+  assert.equal(draftOf('1').data.title.en, 'The first goal, reworded');
+  await type('#goal-title-en', '');
+  await until(text('[data-goal-error="title.en"]') + " === '请填写英文目标。' && document.querySelector('[data-goal-publish]').disabled", 'the missing English title');
+  await type('#goal-title-en', 'The first goal, reworded');
+  await until("!document.querySelector('[data-goal-publish]').disabled", 'the goal ready to publish again');
+  await click('[data-goal-close]');
+  await until('!' + goalSheetOpen + ' && ' + publishLabel + " === '发布 · 2'", 'two changes waiting');
+  await click('[data-goal-add]');
+  await until(goalSheetOpen + ' && ' + text('[data-goal-title]') + " === '新目标 #5'", 'a new goal with the smallest free ID');
+  await type('#goal-title-zh', '第五个目标');
+  await type('#goal-title-en', 'The fifth goal');
+  await click('[data-goal-close]');
+  await until(publishLabel + " === '发布 · 3' && " + rowMeta(5) + ".includes('草稿')", 'the new goal saved as a draft');
+
+  // 24. Two tabs: opening the same goal in both says so, and a save in the other tab while this one has unsaved text
+  //     is a conflict, offered as loading the latest or copying the text; nothing is overwritten. A save from another
+  //     device makes this tab's revision stale, and the database refuses it.
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: other } = await send('Target.attachToTarget', { targetId, flatten: true });
+  await send('Runtime.enable', {}, other);
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] }, other);
+  await send('Page.navigate', { url: site + '/ideas/admin/#list100' }, other);
+  await until(shown('[data-list100-editor]'), 'List100 in the second tab', 15_000, other);
+  await click('[data-goal-key="3"] .console-goal-open');
+  await until(goalSheetOpen, 'the goal sheet in the first tab');
+  await evaluate("document.querySelector('[data-goal-key=\"3\"] .console-goal-open').click()", other);
+  await until(text('[data-goal-alert-text]') + " === '这一项也在另一个标签页里打开着，两边都改会互相冲突。'", 'the note that the goal is open in another tab');
+  await type('#goal-title-en', 'Typed in the first tab');
+  await evaluate("(() => { const field = document.querySelector('#goal-title-en'); field.value = 'Saved in the second tab'; field.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-goal-close]').click(); })()", other);
+  await until(text('[data-goal-alert-text]') + " === '这份草稿在别处更新过（另一个标签页或设备）。' && " + shown('[data-goal-load]') + ' && ' + shown('[data-goal-copy]'), 'the conflict in the first tab');
+  await wait(2_500);
+  assert.equal(draftOf('3').data.title.en, 'Saved in the second tab', 'the first tab does not overwrite the second tab\'s save');
+  await click('[data-goal-load]');
+  await until("document.querySelector('#goal-title-en').value === 'Saved in the second tab' && !" + shown('[data-goal-alert]'), 'the latest version loaded');
+  Object.assign(draftOf('3'), { revision: draftOf('3').revision + 1, data: { ...draftOf('3').data, title: { ...draftOf('3').data.title, en: 'Saved on another device' } } });
+  await type('#goal-title-en', 'Typed after another device saved');
+  await until(text('[data-goal-alert-text]') + " === '这份草稿在别处更新过（另一个标签页或设备）。'", 'the stale revision refused', 6_000);
+  assert.equal(draftOf('3').data.title.en, 'Saved on another device');
+  await click('[data-goal-load]');
+  await until("document.querySelector('#goal-title-en').value === 'Saved on another device'", 'the other device\'s version loaded');
+  await click('[data-goal-close]');
+  await send('Target.closeTarget', { targetId });
+
+  // 25. Publishing: the checklist lists each change with its checks, all ticked, and the commit message; a change
+  //     unticked stays a draft. The function makes one commit, the sheet follows its run to live with two anonymous
+  //     requests, the published drafts are gone, and 发布记录 says so.
+  await until(publishLabel + " === '发布 · 4'", 'four changes waiting');
+  await click('[data-publish-open]');
+  await until(publishSheetOpen + ' && ' + checklist + '.length === 4', 'the checklist');
+  assert.deepEqual(await evaluate(checklist), ['修改 List100 #1 第一个目标（英文目标）', 'List100 #2 第二个目标：想做 → 进行中', '修改 List100 #3 第三个目标（英文目标）', '新目标 List100 #5 第五个目标']);
+  assert.ok((await evaluate("[...document.querySelectorAll('[data-publish-items] small')].map((line) => line.textContent)")).every((line) => line === '✓ 两种语言都已填写'));
+  await click('#console-publish-3');
+  await until(text('[data-publish-message]') + ".startsWith('Publish from console: 3 changes')", 'the commit message for three changes');
+  assert.equal(await evaluate(text('[data-publish-message]')), 'Publish from console: 3 changes\n\n- List100 #1: edit\n- List100 #2: status todo → doing\n- List100 #5: add\n\nConsole-Publish: <发布编号>');
+  const commitsBefore = appGitHub.commits.length;
+  const readsBefore = github.reads.length;
+  await press('[data-publish-actions]', '发布 3 项');
+  await until(publishTitle + " === '已上线'", 'the publish live', 30_000);
+  assert.equal(appGitHub.commits.length, commitsBefore + 1, 'one commit');
+  const published = appGitHub.head();
+  assert.deepEqual([published.author, published.paths], ['console-app[bot]', ['src/data/list100.json']]);
+  assert.match(published.message, /^Publish from console: 3 changes\n\n- List100 #1: edit\n- List100 #2: status todo → doing\n- List100 #5: add\n\nConsole-Publish: [0-9a-f-]{36}$/);
+  assert.deepEqual(JSON.parse(published.tree.get('src/data/list100.json')).map((goal) => [goal.id, goal.status]), [[1, 'done'], [2, 'doing'], [3, 'doing'], [4, 'todo'], [5, 'todo']]);
+  assert.deepEqual(await evaluate(stepTones), ['ok', 'ok', 'ok', 'ok']);
+  assert.match(await evaluate("document.querySelector('[data-publish-actions] a.btn-prominent').getAttribute('href')"), /^\/list-100\/\?v=[0-9a-f]{7}$/);
+  assert.equal(github.reads.length - readsBefore, 2, 'following the run took the runs list and its jobs, nothing else');
+  await click('[data-publish-close]');
+  await until(publishLabel + " === '发布 · 1'", 'the one change left');
+  assert.deepEqual(consoleDatabase.drafts.filter((draft) => !draft.deleted_at).map((draft) => draft.item_key), ['3'], 'the published drafts are gone; the unticked one stays');
+  await click('.console-sidebar a[data-nav="history"]');
+  await until(text('[data-history-list] li h3') + " === '已上线'", '发布记录 with the publish live');
+
+  // 26. A failed check: the site stays as it was, and the sheet says which step failed and offers the log, one rerun
+  //     and undoing the commit. Undoing asks first, makes one commit that puts main back, and the change is a draft again.
+  runPlan.next = 'failure';
+  await publishAll(1);
+  await until(publishTitle + " === '检查没有通过，网站还是上一版'", 'the failed check', 30_000);
+  assert.deepEqual(await evaluate(stepTones), ['ok', 'bad', 'off', 'off']);
+  assert.equal(await evaluate(text('[data-publish-steps] li:nth-child(2) .console-step-detail')), '没有通过 · Run npm run verify');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-publish-actions] :is(a, button)')].map((item) => item.firstChild.textContent)"), ['完成', '查看日志', '重新运行一次', '撤回这次提交']);
+  await press('[data-publish-actions]', '撤回这次提交');
+  assert.match(await answer('yes', 'undoing the publish'), /^撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。$/);
+  await until(publishTitle + " === '已撤回，网站已更新'", 'the undo live', 30_000);
+  assert.match(appGitHub.head().message, /^Undo console publish: 1 change\n\n- List100 #3: edit\n\nConsole-Undo: [0-9a-f-]{36}$/);
+  assert.equal(JSON.parse(appGitHub.head().tree.get('src/data/list100.json'))[2].title.en, 'The third goal', 'main is back');
+  await click('[data-publish-close]');
+  await until(publishLabel + " === '发布 · 1' && " + rowMeta(3) + ".includes('有未发布的修改')", 'the undone change back as a draft');
+
+  // 27. A failed check run again: GitHub runs the failed jobs again once, and the sheet follows them to live.
+  runPlan.next = 'failure';
+  await publishAll(1);
+  await until(publishTitle + " === '检查没有通过，网站还是上一版'", 'the failed check again', 30_000);
+  await press('[data-publish-actions]', '重新运行一次');
+  await until(publishTitle + " === '已上线'", 'the rerun live', 30_000);
+  assert.equal(appGitHub.state.rerunRequests.length, 1, 'one rerun');
+  assert.ok(consoleDatabase.publishes.find((record) => record.commit_sha === appGitHub.head().oid).rerun_at, 'the rerun is used up');
+  await click('[data-publish-close]');
+
+  // 28. A goal changed on main since its draft began (by a merged pull request): the function commits nothing, the
+  //     checklist says so and marks the goal, and the draft stays.
+  await click('[data-goal-key="2"] [role="radio"][value="done"]');
+  await until(publishLabel + " === '发布 · 1'", 'a change to goal 2');
+  const onMain = JSON.parse(appGitHub.head().tree.get('src/data/list100.json'));
+  appGitHub.addCommit('Reword a goal on GitHub (#31)', { 'src/data/list100.json': goalsText(onMain.map((goal) => (goal.id === 2 ? { ...goal, title: { ...goal.title, en: 'The second goal, reworded' } } : goal))) });
+  const commitsBeforeConflict = appGitHub.commits.length;
+  await publishAll(1);
+  await until(text('[data-publish-alert]') + " === '有目标在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。'", 'the conflict');
+  assert.equal(await evaluate("document.querySelector('[data-publish-items] li').hasAttribute('data-problem')"), true, 'the goal is marked');
+  assert.equal(appGitHub.commits.length, commitsBeforeConflict, 'nothing is committed');
+  assert.equal(draftOf('2').data.status, 'done', 'the draft stays');
+  await click('[data-publish-close]');
+
+  // 29. The overview checks where main's commits came from: merged pull requests and the console's own commits pass,
+  //     and anything else is named, since a later merge would deploy it with its own changes.
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until(deployTitle + " === '网站与 main 一致'", 'the overview with the console\'s commits');
+  await wait(1_000);
+  assert.equal(await evaluate(shown('[data-main-warning]')), false, 'pull requests and the console\'s commits are accounted for');
+  const stray = appGitHub.addCommit('Push straight to main', { 'README.md': 'Pushed\n' }, 'someone-else', 'someone-else');
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until(shown('[data-main-warning]'), 'the warning about a commit from elsewhere');
+  assert.match(await evaluate(text('[data-main-warning]')), new RegExp('^main 上有 1 个提交既不是合并的 PR，也不是控制台发布的：' + stray.oid.slice(0, 7) + ' Push straight to main（\\d+月\\d+日 \\d\\d:\\d\\d）。如果不是你自己推送的，请到 GitHub 上检查：之后合并的 PR 会把它一起部署上线。$'));
+
+  // 30. Text typed in a goal's sheet and not saved yet makes leaving the page ask, as unsaved idea text does.
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]'), 'List100');
+  await click('[data-goal-key="5"] .console-goal-open');
+  await until(goalSheetOpen, 'the sheet of goal 5');
+  await type('#goal-title-en', 'The fifth goal, once more');
+  assert.equal(await evaluate(leavingAsks), true, 'leaving asks while the text is unsaved');
+  await until(text('[data-goal-state]') + ".includes('已自动保存')", 'the autosave', 6_000);
+  assert.equal(await evaluate(leavingAsks), false, 'and not once it is saved');
+  await click('[data-goal-close]');
+
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, and the warning about a commit from elsewhere.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

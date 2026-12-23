@@ -5,7 +5,7 @@
 // export to the chunk the public timeline shares with the console, and change that page's script.
 import type { IdeasClient } from './ideas-client';
 import { consoleCopy as c, duration } from './console-copy';
-import { blockedUntil, cachedSnapshot, deployed, freshFor, readGitHub, type Job, type KeepAlive, type ReadError, type Run, type Snapshot } from './console-github';
+import { blockedUntil, cachedSnapshot, deployed, freshFor, readGitHub, type Commit, type Job, type KeepAlive, type ReadError, type Run, type Snapshot } from './console-github';
 
 type Tone = 'ok' | 'busy' | 'wait' | 'bad' | 'warn' | 'off';
 let when = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -78,6 +78,22 @@ function summarize(snapshot: Snapshot): Summary {
   };
 }
 
+// main has taken changes only through pull requests since this day (the protect-main ruleset); earlier direct
+// pushes are not questioned.
+const checkedSince = Date.parse('2026-12-23T00:00:00+08:00');
+/** A squash or merge of a pull request on GitHub's website: GitHub (web-flow) committed and signed it. */
+const fromPullRequest = (commit: Commit) => commit.committer === 'web-flow' && commit.verified
+  && (/\(#\d+\)$/.test(commit.headline) || /^Merge pull request #\d+ from /.test(commit.headline))
+  && (commit.authorType !== 'Bot' || commit.author === 'dependabot[bot]');
+/**
+ * Commits on main that came neither from a merged pull request nor from the console (its publish records hold the
+ * commits it made). A leaked App key could put one there: the guard keeps it from deploying, but a later merge would
+ * deploy it too, so the overview says so.
+ */
+export function unexplainedCommits(commits: Commit[], consoleCommits: ReadonlySet<string>) {
+  return commits.filter((commit) => Date.parse(commit.date) >= checkedSince && !fromPullRequest(commit) && !consoleCommits.has(commit.sha));
+}
+
 function errorText(error: ReadError) {
   switch (error.kind) {
     case 'offline': return { title: '连不上 GitHub', detail: '现在看不到部署状态。网络恢复后点「刷新」。', tone: 'off' as Tone };
@@ -89,9 +105,10 @@ function errorText(error: ReadError) {
   }
 }
 
-export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void };
+export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void; publishesChanged: () => void; refresh: () => void };
 
-export function startOverview(root: HTMLElement, client: IdeasClient): Overview {
+/** consoleCommits: the commits the console's publish records name, once they are read. */
+export function startOverview(root: HTMLElement, client: IdeasClient, consoleCommits: () => ReadonlySet<string> | null = () => new Set()): Overview {
   const repo = root.dataset.repo ?? '';
   const commit = root.dataset.commit;
   const timeZone = root.dataset.timezone;
@@ -105,6 +122,7 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
   const commitLine = $('data-deploy-commit');
   const jobs = $<HTMLOListElement>('data-deploy-jobs');
   const note = $('data-deploy-note');
+  const warning = $('data-main-warning');
   const refresh = $<HTMLButtonElement>('data-deploy-refresh');
   const time = $('data-deploy-time');
   const runsHeading = $('data-runs-heading');
@@ -239,12 +257,33 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
     }
     note.hidden = !summary.note;
     note.dataset.tone = summary.tone;
+    showWarning(value);
     const allowance = value.remaining !== null && value.remaining <= 10 ? ` · 本小时还能查询 ${value.remaining} 次` : '';
     time.textContent = `读取于 ${clock.format(value.at)} · ${c.overview.source}${allowance}`;
     runsHeading.textContent = c.overview.recent;
     runList.replaceChildren(...(value.runs.length ? value.runs.map(runRow) : [emptyRow(c.overview.noRuns)]));
     showKeepAlive(value.keepAlive);
     showCountsNote(summary.live);
+  }
+
+  function showWarning(value: Snapshot) {
+    const known = consoleCommits();
+    const strays = known ? unexplainedCommits(value.commits ?? [], known) : [];
+    warning.replaceChildren();
+    warning.hidden = !strays.length;
+    if (!strays.length) return;
+    warning.append(`main 上有 ${strays.length} 个提交既不是合并的 PR，也不是控制台发布的：`);
+    strays.forEach((commit, index) => {
+      const link = document.createElement('a');
+      link.href = `https://github.com/${repo}/commit/${commit.sha}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      const code = document.createElement('code');
+      code.textContent = short(commit.sha);
+      link.append(code);
+      warning.append(index ? '、' : '', link, ` ${commit.headline}（${at(commit.date)}）`);
+    });
+    warning.append('。如果不是你自己推送的，请到 GitHub 上检查：之后合并的 PR 会把它一起部署上线。');
   }
 
   function renderError(error: ReadError, previous: Snapshot | null) {
@@ -267,6 +306,7 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
       keepAlive.textContent = '暂时看不到：读不到 GitHub。';
     }
     time.textContent = '';
+    warning.hidden = true;
     showCountsNote();
   }
 
@@ -362,6 +402,15 @@ export function startOverview(root: HTMLElement, client: IdeasClient): Overview 
       if (stopped) return;
       void read();
       void readCounts();
+    },
+    publishesChanged() {
+      if (stopped || !snapshot || lastError) return;
+      showWarning(snapshot);
+    },
+    refresh() {
+      if (stopped) return;
+      autoReads = 0;
+      void read(true);
     },
     countsChanged() {
       if (stopped) return;

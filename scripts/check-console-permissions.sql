@@ -1,0 +1,276 @@
+-- Run against a disposable database after applying every migration in supabase/migrations/, in filename order, as
+-- with scripts/check-ideas-permissions.sql. It checks the console's drafts and publish records for the owner, a visitor
+-- and a signed-in account that is not the owner, then rolls back.
+begin;
+
+insert into auth.users (id, email) values
+  ('10000000-0000-4000-8000-000000000001', 'console-owner@example.invalid'),
+  ('10000000-0000-4000-8000-000000000002', 'console-visitor@example.invalid');
+insert into ideas_private.owner (user_id) values ('10000000-0000-4000-8000-000000000001');
+
+-- The owner: drafts with revisions, one publish at a time, repeated requests answered once, undo and one rerun.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+do $$
+declare
+  goal constant uuid := '30000000-0000-4000-8000-000000000001';
+  other_goal constant uuid := '30000000-0000-4000-8000-000000000002';
+  first_publish constant uuid := '40000000-0000-4000-8000-000000000001';
+  second_publish constant uuid := '40000000-0000-4000-8000-000000000002';
+  third_publish constant uuid := '40000000-0000-4000-8000-000000000003';
+  goal_data constant jsonb := '{"id": 17, "status": "todo", "title": {"zh": "新目标", "en": "A new goal"}}';
+  saved jsonb;
+  record jsonb;
+begin
+  assert public.is_site_owner(), 'Owner access was denied';
+
+  saved := public.save_console_draft(goal, 'list100', '17', goal_data, null, null);
+  assert (saved->>'revision')::integer = 1;
+  assert public.save_console_draft(goal, 'list100', '17', goal_data, null, null) = saved, 'A repeated save duplicated the draft';
+  begin
+    perform public.save_console_draft(other_goal, 'list100', '17', goal_data, null, null);
+    raise exception 'A second draft of the same goal was created';
+  exception when serialization_failure then
+    null;
+  end;
+  saved := public.save_console_draft(goal, 'list100', '17', jsonb_set(goal_data, '{status}', '"doing"'), null, 1);
+  assert (saved->>'revision')::integer = 2;
+  begin
+    perform public.save_console_draft(goal, 'list100', '17', goal_data, null, 1);
+    raise exception 'A stale revision overwrote the draft';
+  exception when serialization_failure then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(other_goal, 'video', 'abc', goal_data, null, null);
+    raise exception 'A draft of a kind the console does not edit was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(other_goal, 'list100', '101', goal_data, null, null);
+    raise exception 'A List100 draft outside 1 to 100 was saved';
+  exception when check_violation then
+    null;
+  end;
+
+  -- Deleting keeps the draft for 30 days; it comes back unless its goal has a draft again.
+  perform public.delete_console_draft(goal);
+  assert (select deleted_at is not null from public.console_drafts where id = goal), 'The draft was not deleted';
+  perform public.save_console_draft(other_goal, 'list100', '17', goal_data, null, null);
+  begin
+    perform public.restore_console_draft(goal);
+    raise exception 'A deleted draft came back over a newer one';
+  exception when serialization_failure then
+    null;
+  end;
+  perform public.delete_console_draft(other_goal);
+  saved := public.restore_console_draft(goal);
+  assert saved->>'deleted_at' is null and (saved->>'revision')::integer = 3, 'The deleted draft did not come back';
+
+  -- One publish at a time. The same request again is answered with its record and started false, so the function
+  -- never commits twice.
+  record := public.begin_console_publish(first_publish, jsonb_build_array(jsonb_build_object('id', goal, 'revision', 3)));
+  assert record->>'status' = 'publishing' and (record->>'started')::boolean, 'The publish did not start';
+  record := public.begin_console_publish(first_publish, '[]');
+  assert not (record->>'started')::boolean and record->'drafts' = jsonb_build_array(jsonb_build_object('id', goal, 'revision', 3)),
+    'A repeated publish request started a second one';
+  begin
+    perform public.begin_console_publish(second_publish, '[]');
+    raise exception 'Two publishes ran at once';
+  exception when lock_not_available then
+    null;
+  end;
+  begin
+    perform public.begin_console_publish(second_publish, '{}');
+    raise exception 'A publish started without a list of drafts';
+  exception when invalid_parameter_value then
+    null;
+  end;
+
+  -- Another tab saves the draft while the publish runs: it stays, based on what was just published.
+  perform public.save_console_draft(goal, 'list100', '17', jsonb_set(goal_data, '{status}', '"done"'), null, 3);
+  record := public.stage_console_publish(first_publish, repeat('a', 40),
+    jsonb_build_array(jsonb_build_object('kind', 'list100', 'key', '17', 'change', 'add', 'before', null, 'after', goal_data)));
+  assert record->>'status' = 'publishing' and record->>'base_sha' = repeat('a', 40), 'The publish was not staged';
+  record := public.finish_console_publish(first_publish, repeat('b', 40));
+  assert record->>'status' = 'committed' and record->>'commit_sha' = repeat('b', 40) and jsonb_array_length(record->'items') = 1;
+  assert (select revision = 4 and base = goal_data from public.console_drafts where id = goal and deleted_at is null),
+    'A draft saved during the publish was dropped, or kept its old base';
+  begin
+    perform public.finish_console_publish(first_publish, repeat('b', 40));
+    raise exception 'A publish was finished twice';
+  exception when serialization_failure then
+    null;
+  end;
+  record := public.begin_console_publish(first_publish, '[]');
+  assert not (record->>'started')::boolean and record->>'status' = 'committed', 'A committed publish started again';
+
+  -- Undo: one at a time, a repeated request answered once. An undo that stops leaves the publish committed, with its
+  -- reason; a finished one brings the change back as a draft, based on what main had before.
+  perform public.delete_console_draft(goal);
+  record := public.begin_console_undo(first_publish);
+  assert record->>'status' = 'reverting' and (record->>'started')::boolean, 'The undo did not start';
+  assert not (public.begin_console_undo(first_publish)->>'started')::boolean, 'A repeated undo request started a second one';
+  begin
+    perform public.begin_console_publish(second_publish, '[]');
+    raise exception 'A publish started during an undo';
+  exception when lock_not_available then
+    null;
+  end;
+  record := public.cancel_console_undo(first_publish, 'undo_conflict');
+  assert record->>'status' = 'committed' and record->>'reason' = 'undo_conflict', 'A stopped undo changed the publish';
+  perform public.begin_console_undo(first_publish);
+  record := public.revert_console_publish(first_publish, repeat('c', 40));
+  assert record->>'status' = 'reverted' and record->>'revert_sha' = repeat('c', 40) and record->>'reason' is null;
+  assert (select data = goal_data and base is null and revision = 1
+    from public.console_drafts where item_key = '17' and deleted_at is null), 'Undo did not bring the draft back';
+  begin
+    perform public.revert_console_publish(first_publish, repeat('c', 40));
+    raise exception 'A publish was undone twice';
+  exception when serialization_failure then
+    null;
+  end;
+  assert not (public.begin_console_undo(first_publish)->>'started')::boolean, 'An undone publish was undone again';
+  begin
+    perform public.set_console_rerun(first_publish, true);
+    raise exception 'An undone publish was run again';
+  exception when serialization_failure then
+    null;
+  end;
+
+  -- A failed publish may be tried again; a committed one runs its checks again once, unless GitHub did not start it.
+  perform public.begin_console_publish(second_publish, '[]');
+  record := public.fail_console_publish(second_publish, 'github_unavailable');
+  assert record->>'status' = 'failed' and record->>'reason' = 'github_unavailable';
+  record := public.begin_console_publish(second_publish, '[]');
+  assert record->>'status' = 'publishing' and record->>'reason' is null and (record->>'started')::boolean,
+    'A failed publish could not be tried again';
+  begin
+    perform public.stage_console_publish(first_publish, repeat('b', 40), '[]');
+    raise exception 'A finished publish was staged again';
+  exception when serialization_failure then
+    null;
+  end;
+  perform public.finish_console_publish(second_publish, repeat('d', 40));
+  record := public.set_console_rerun(second_publish, true);
+  assert record->>'rerun_at' is not null;
+  begin
+    perform public.set_console_rerun(second_publish, true);
+    raise exception 'A publish ran its checks again twice';
+  exception when serialization_failure then
+    null;
+  end;
+  record := public.set_console_rerun(second_publish, false);
+  assert record->>'rerun_at' is null, 'A rerun GitHub did not start was not given back';
+
+  -- A third publish is left unfinished, as if the function had stopped.
+  record := public.begin_console_publish(third_publish, '[]');
+  assert (record->>'started')::boolean;
+
+  -- Writes go through the functions only.
+  begin
+    insert into public.console_drafts (id, kind, item_key, data) values (gen_random_uuid(), 'list100', '18', goal_data);
+    raise exception 'The owner wrote a draft directly';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    update public.console_publishes set status = 'committed';
+    raise exception 'The owner changed a publish record directly';
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
+
+-- The unfinished publish is three minutes old: it no longer blocks, and the same request starts it again.
+reset role;
+update public.console_publishes set updated_at = now() - interval '4 minutes' where id = '40000000-0000-4000-8000-000000000003';
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+do $$
+declare
+  record jsonb;
+begin
+  record := public.begin_console_publish('40000000-0000-4000-8000-000000000003', '[]');
+  assert (record->>'started')::boolean and record->>'status' = 'publishing', 'An abandoned publish could not start again';
+  perform public.fail_console_publish('40000000-0000-4000-8000-000000000003', 'github_unavailable');
+  record := public.begin_console_publish('40000000-0000-4000-8000-000000000004', '[]');
+  assert (record->>'started')::boolean, 'A failed publish kept blocking the next one';
+end;
+$$;
+
+-- A visitor reads nothing and calls nothing.
+set local role anon;
+do $$
+begin
+  begin
+    perform count(*) from public.console_drafts;
+    raise exception 'A visitor can read drafts';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform count(*) from public.console_publishes;
+    raise exception 'A visitor can read publish records';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.is_site_owner();
+    raise exception 'A visitor can ask who owns the console';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'list100', '20', '{}', null, null);
+    raise exception 'A visitor saved a draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.begin_console_publish(gen_random_uuid(), '[]');
+    raise exception 'A visitor started a publish';
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
+
+-- A signed-in account that is not the owner sees no drafts or records and cannot write.
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
+do $$
+begin
+  assert not public.is_site_owner();
+  assert (select count(*) from public.console_drafts) = 0, 'Another account can read drafts';
+  assert (select count(*) from public.console_publishes) = 0, 'Another account can read publish records';
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'list100', '20', '{}', null, null);
+    raise exception 'Another account saved a draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.delete_console_draft('30000000-0000-4000-8000-000000000001');
+    raise exception 'Another account deleted a draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.begin_console_publish(gen_random_uuid(), '[]');
+    raise exception 'Another account started a publish';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.begin_console_undo('40000000-0000-4000-8000-000000000002');
+    raise exception 'Another account undid a publish';
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
+
+rollback;

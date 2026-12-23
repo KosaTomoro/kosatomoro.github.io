@@ -1,36 +1,70 @@
 ---
-// List100, read-only until its phase: every goal in the page's order (done, under way, to do, each by ID), with the
-// position the page shows and the permanent ID the console will edit by.
+// List100. Until publishing is set up (src/lib/console-publish.ts) it lists what is live, read-only, from the page's own
+// build: every goal in the page's order (done, under way, to do, each by ID), with the position the page shows and the
+// permanent ID. Once it is, the editor below takes over (src/lib/console-list100.ts): main's goals, hidden ones
+// included, with the owner's drafts over them, a live preview of the 100 cells, and each goal's status a click away.
+import Icon from '../Icon.astro';
 import { consoleCopy as c } from '../../lib/console-copy';
-import { dateLabel } from '../../lib/posts';
+import { dateLabel, type Post } from '../../lib/posts';
 import { lifeList, orderedLifeList } from '../../data/list100';
+interface Props { posts: Post[] }
+const { posts } = Astro.props;
 const label = { done: '已完成', doing: '进行中', todo: '想做' } as const;
 const count = (status: keyof typeof label) => lifeList.filter((item) => item.status === status).length;
+// The articles a goal may link: the published Chinese ones, and whether each has an English version.
+const articles = posts.map((post) => ({ slug: post.id, title: post.data.title, translated: !!post.translation }));
 ---
-<section class="console-section" id="list100" data-section="list100" aria-labelledby="console-title" hidden>
-  <p class="console-later">{c.readOnly}</p>
-  <div class="console-section-h">
-    <h2>{lifeList.length} 项 · {count('done')} 项已完成 · {count('doing')} 项进行中 · {count('todo')} 项想做</h2>
-    <a class="text-link chev" href="/list-100/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+<section class="console-section" id="list100" data-section="list100" aria-labelledby="console-title" hidden data-list100 data-posts={JSON.stringify(articles)}>
+  <p class="console-later" data-publishing-notice role="status">{c.readOnly}</p>
+  <div data-list100-static>
+    <div class="console-section-h">
+      <h2>{lifeList.length} 项 · {count('done')} 项已完成 · {count('doing')} 项进行中 · {count('todo')} 项想做</h2>
+      <a class="text-link chev" href="/list-100/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+    </div>
+    {orderedLifeList.length ? (
+      <ol class="group console-list">
+        {orderedLifeList.map((item, index) => (
+          <li class="console-row console-goal" data-goal-status={item.status}>
+            <span class="console-index" aria-hidden="true">{index + 1}</span>
+            <span class="console-check" aria-hidden="true"></span>
+            <div class="console-row-main">
+              <h3>{item.title.zh}</h3>
+              <p class="console-meta">
+                <span>{label[item.status]}</span>
+                <span>#{item.id}</span>
+                {item.completed && <span>完成于 <time datetime={item.completed}>{dateLabel(item.completed)}</time></span>}
+                {item.post && <span>关联文章：<a class="text-link" href={`/blog/${item.post}/`} target="_blank" rel="noopener noreferrer">{item.post}<span class="sr-only">{c.newWindow}</span></a></span>}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    ) : <div class="empty-state"><p>还没有目标。</p></div>}
+    <p class="console-fine console-foot">左边的数字是页面上的排列位置，# 后面是永久 ID。还可以再加 {100 - lifeList.length} 项。</p>
   </div>
-  {orderedLifeList.length ? (
-    <ol class="group console-list">
-      {orderedLifeList.map((item, index) => (
-        <li class="console-row console-goal" data-goal-status={item.status}>
-          <span class="console-index" aria-hidden="true">{index + 1}</span>
-          <span class="console-check" aria-hidden="true"></span>
-          <div class="console-row-main">
-            <h3>{item.title.zh}</h3>
-            <p class="console-meta">
-              <span>{label[item.status]}</span>
-              <span>#{item.id}</span>
-              {item.completed && <span>完成于 <time datetime={item.completed}>{dateLabel(item.completed)}</time></span>}
-              {item.post && <span>关联文章：<a class="text-link" href={`/blog/${item.post}/`} target="_blank" rel="noopener noreferrer">{item.post}<span class="sr-only">{c.newWindow}</span></a></span>}
-            </p>
-          </div>
-        </li>
-      ))}
-    </ol>
-  ) : <div class="empty-state"><p>还没有目标。</p></div>}
-  <p class="console-fine console-foot">左边的数字是页面上的排列位置，# 后面是永久 ID。还可以再加 {100 - lifeList.length} 项。</p>
+  <div class="console-list100-editor" data-list100-editor hidden>
+    <article class="console-card console-goals-card" aria-labelledby="console-goals-summary">
+      <div class="console-card-h">
+        <h2 id="console-goals-summary" data-goals-summary></h2>
+        <button class="btn-fill" type="button" data-goal-add><Icon name="checklist" size={15} />新增目标</button>
+      </div>
+      {/* The page's cell grid as it will be once the drafts are published. */}
+      <span class="list-progress numbered console-goals-preview" data-goals-preview aria-hidden="true">{Array.from({ length: 100 }, () => <span></span>)}</span>
+      <p class="console-fine" data-goals-room></p>
+    </article>
+    <div class="console-section-h">
+      <h2 data-goals-heading>目标</h2>
+      <div class="console-segmented" role="group" aria-label="显示哪些目标" data-goals-filter>
+        <button type="button" value="all" aria-pressed="true">全部</button>
+        <button type="button" value="pending" aria-pressed="false">待发布</button>
+        <button type="button" value="hidden" aria-pressed="false">已下线</button>
+      </div>
+    </div>
+    <ol class="group console-list console-goal-list" data-goal-list></ol>
+    <div data-goals-deleted-wrap hidden>
+      <div class="console-section-h"><h2>最近删除</h2><span class="console-fine">删掉的草稿保留 30 天，可以恢复</span></div>
+      <ul class="group console-list" data-goals-deleted></ul>
+    </div>
+    <p class="console-fine console-foot">左边的数字是发布后页面上的排列位置，# 后面是永久 ID。已上线过的目标不能删除，只能下线：它的编号会一直保留。</p>
+  </div>
 </section>

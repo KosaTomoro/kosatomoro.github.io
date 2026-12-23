@@ -1,0 +1,281 @@
+// The GitHub side of the publish function. It signs in as the console's GitHub App with a JWT signed by the App's
+// private key, asks for a token limited to this repository and to the permissions the action needs (an hour at most),
+// reads main and commits to it with GraphQL's createCommitOnBranch, which GitHub signs and attributes to the App, and
+// asks for a failed run's jobs to be run again. A failure is a short code, never GitHub's own text.
+export type GitHubCode =
+  | 'unavailable' | 'key_invalid' | 'app_refused' | 'not_installed' | 'not_permitted' | 'rule_refused' | 'moved' | 'refused';
+
+export class GitHubError extends Error {
+  code: GitHubCode;
+  constructor(code: GitHubCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export type GitHubConfig = {
+  api: string;
+  fetch: typeof fetch;
+  /** The App's ID or client ID, either of which GitHub accepts as the JWT's issuer. */
+  appId: string;
+  privateKey: string;
+  repository: string;
+  branch: string;
+  now: () => number;
+};
+export type Permissions = Partial<Record<'contents' | 'actions', 'read' | 'write'>>;
+export type MainState = { head: string; files: Record<string, string | null>; messages: { oid: string; message: string }[] };
+export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
+export type RunState = { headSha: string; status: string; conclusion: string | null };
+
+const encoder = new TextEncoder();
+
+function toBase64(bytes: Uint8Array) {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
+const toBase64Url = (bytes: Uint8Array) => toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/** Text as the base64 GitHub's file additions take. */
+export const base64Text = (text: string) => toBase64(encoder.encode(text));
+
+function derLength(length: number) {
+  if (length < 0x80) return [length];
+  const bytes: number[] = [];
+  for (let value = length; value > 0; value = Math.floor(value / 256)) bytes.unshift(value % 256);
+  return [0x80 | bytes.length, ...bytes];
+}
+
+/**
+ * The private key as PKCS#8, which Web Crypto imports. GitHub hands out PKCS#1 ("BEGIN RSA PRIVATE KEY"), which is
+ * wrapped here; a key pasted into a one-line field, its line breaks lost or written as \n, still reads.
+ */
+export function pkcs8(pem: string): Uint8Array<ArrayBuffer> {
+  const text = pem.replace(/\\n/g, '\n');
+  const match = text.match(/-----BEGIN (RSA )?PRIVATE KEY-----([\s\S]*?)-----END (RSA )?PRIVATE KEY-----/);
+  if (!match || (match[1] ?? '') !== (match[3] ?? '')) throw new GitHubError('key_invalid');
+  let der: Uint8Array<ArrayBuffer>;
+  try {
+    der = Uint8Array.from(atob(match[2].replace(/\s+/g, '')), (char) => char.charCodeAt(0));
+  } catch {
+    throw new GitHubError('key_invalid');
+  }
+  if (!match[1]) return der;
+  // PrivateKeyInfo: version 0, the rsaEncryption algorithm, then the PKCS#1 key as an octet string.
+  const algorithm = [0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const octets = [0x04, ...derLength(der.length)];
+  const length = algorithm.length + octets.length + der.length;
+  const head = [0x30, ...derLength(length)];
+  const out = new Uint8Array(head.length + length);
+  out.set(head, 0);
+  out.set(algorithm, head.length);
+  out.set(octets, head.length + algorithm.length);
+  out.set(der, head.length + algorithm.length + octets.length);
+  return out;
+}
+
+export function createGitHub(config: GitHubConfig) {
+  const [owner, name] = config.repository.split('/');
+  let signingKey: Promise<CryptoKey> | undefined;
+  let installation: number | undefined;
+  const tokens = new Map<string, { token: string; expires: number }>();
+
+  async function appJwt() {
+    signingKey ??= crypto.subtle.importKey('pkcs8', pkcs8(config.privateKey), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'])
+      .catch(() => { signingKey = undefined; throw new GitHubError('key_invalid'); });
+    const key = await signingKey;
+    const now = Math.floor(config.now() / 1000);
+    const issuer = /^\d+$/.test(config.appId) ? Number(config.appId) : config.appId;
+    const part = (value: unknown) => toBase64Url(encoder.encode(JSON.stringify(value)));
+    const unsigned = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ iat: now - 60, exp: now + 9 * 60, iss: issuer })}`;
+    const signature = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encoder.encode(unsigned)));
+    return `${unsigned}.${toBase64Url(signature)}`;
+  }
+
+  async function call(method: string, path: string, token: string, body?: unknown) {
+    let response: Response;
+    try {
+      response = await config.fetch(`${config.api}${path}`, {
+        method,
+        headers: {
+          accept: 'application/vnd.github+json',
+          authorization: `Bearer ${token}`,
+          'x-github-api-version': '2022-11-28',
+          'user-agent': 'console-publish',
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new GitHubError('unavailable');
+    }
+    if (response.status >= 500 || response.status === 429
+      || (response.status === 403 && (response.headers.get('x-ratelimit-remaining') === '0' || response.headers.has('retry-after')))) {
+      throw new GitHubError('unavailable');
+    }
+    return response;
+  }
+
+  async function json<T>(response: Response): Promise<T> {
+    try {
+      return await response.json() as T;
+    } catch {
+      throw new GitHubError('unavailable');
+    }
+  }
+
+  /** A token for this repository only, with only these permissions; reused until five minutes before it expires. */
+  async function token(permissions: Permissions) {
+    const key = JSON.stringify(permissions);
+    const cached = tokens.get(key);
+    if (cached && cached.expires - config.now() > 5 * 60_000) return cached.token;
+    const jwt = await appJwt();
+    if (installation === undefined) {
+      const found = await call('GET', `/repos/${config.repository}/installation`, jwt);
+      if (found.status === 401) throw new GitHubError('app_refused');
+      if (found.status === 404) throw new GitHubError('not_installed');
+      if (!found.ok) throw new GitHubError('refused');
+      installation = (await json<{ id: number }>(found)).id;
+    }
+    const issued = await call('POST', `/app/installations/${installation}/access_tokens`, jwt, { repositories: [name], permissions });
+    if (issued.status === 401) throw new GitHubError('app_refused');
+    if (issued.status === 404) {
+      installation = undefined;
+      throw new GitHubError('not_installed');
+    }
+    // 422: the App was not granted a permission asked for (Actions, for a rerun).
+    if (issued.status === 422 || issued.status === 403) throw new GitHubError('not_permitted');
+    if (!issued.ok) throw new GitHubError('refused');
+    const { token: value, expires_at: expires } = await json<{ token: string; expires_at: string }>(issued);
+    tokens.set(key, { token: value, expires: Date.parse(expires) || config.now() + 50 * 60_000 });
+    return value;
+  }
+
+  type GraphQLError = { type?: string; message?: string };
+  async function graphql<T>(accessToken: string, query: string, variables: Record<string, unknown>): Promise<T> {
+    const response = await call('POST', '/graphql', accessToken, { query, variables });
+    if (response.status === 401) throw new GitHubError('app_refused');
+    if (response.status === 403) throw new GitHubError('not_permitted');
+    if (!response.ok) throw new GitHubError('refused');
+    const { data, errors } = await json<{ data?: T; errors?: GraphQLError[] }>(response);
+    if (errors?.length) {
+      const text = errors.map((error) => `${error.type ?? ''} ${error.message ?? ''}`).join('\n');
+      if (/expected branch to point to|STALE_DATA/i.test(text)) throw new GitHubError('moved');
+      if (/rule violation|repository rule|protected branch|pull request|GH013/i.test(text)) throw new GitHubError('rule_refused');
+      if (/FORBIDDEN|not accessible by integration|permission/i.test(text)) throw new GitHubError('not_permitted');
+      throw new GitHubError('refused');
+    }
+    if (!data) throw new GitHubError('refused');
+    return data;
+  }
+
+  /** main's head, these files as they are there (null when missing), and its latest commit messages. */
+  async function readMain(accessToken: string, paths: string[]): Promise<MainState> {
+    const fields = paths.map((_, index) => `f${index}: file(path: $f${index}) { object { ... on Blob { text isTruncated } } }`).join('\n');
+    const query = `query ConsoleRead($owner: String!, $name: String!, $ref: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}) {
+      repository(owner: $owner, name: $name) {
+        ref(qualifiedName: $ref) {
+          target {
+            ... on Commit {
+              oid
+              history(first: 30) { nodes { oid message } }
+              ${fields}
+            }
+          }
+        }
+      }
+    }`;
+    type File = { object: { text: string | null; isTruncated: boolean } | null } | null;
+    type Data = { repository: { ref: { target: Record<string, unknown> & { oid: string; history: { nodes: { oid: string; message: string }[] } } } | null } | null };
+    const data = await graphql<Data>(accessToken, query, {
+      owner, name, ref: `refs/heads/${config.branch}`, ...Object.fromEntries(paths.map((path, index) => [`f${index}`, path])),
+    });
+    const target = data.repository?.ref?.target;
+    if (!target?.oid) throw new GitHubError('refused');
+    const files: Record<string, string | null> = {};
+    paths.forEach((path, index) => {
+      const file = target[`f${index}`] as File;
+      files[path] = file?.object && !file.object.isTruncated ? file.object.text : null;
+    });
+    return { head: target.oid, files, messages: target.history?.nodes ?? [] };
+  }
+
+  /** Files as they are in a given commit (null when missing). */
+  async function readFiles(accessToken: string, commit: string, paths: string[]): Promise<Record<string, string | null>> {
+    if (!paths.length) return {};
+    const fields = paths.map((_, index) => `f${index}: object(expression: $f${index}) { ... on Blob { text isTruncated } }`).join('\n');
+    const query = `query ConsoleFiles($owner: String!, $name: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}) {
+      repository(owner: $owner, name: $name) { ${fields} }
+    }`;
+    type Data = { repository: Record<string, { text: string | null; isTruncated: boolean } | null> | null };
+    const data = await graphql<Data>(accessToken, query, {
+      owner, name, ...Object.fromEntries(paths.map((path, index) => [`f${index}`, `${commit}:${path}`])),
+    });
+    return Object.fromEntries(paths.map((path, index) => {
+      const blob = data.repository?.[`f${index}`];
+      return [path, blob && !blob.isTruncated ? blob.text : null];
+    }));
+  }
+
+  /** One commit on main, only if main is still at expectedHead; its new oid. */
+  async function commit(accessToken: string, change: { expectedHead: string; headline: string; body: string; files: { path: string; text: string }[] }) {
+    const query = `mutation ConsoleCommit($input: CreateCommitOnBranchInput!) {
+      createCommitOnBranch(input: $input) { commit { oid } }
+    }`;
+    type Data = { createCommitOnBranch: { commit: { oid: string } | null } | null };
+    const data = await graphql<Data>(accessToken, query, {
+      input: {
+        branch: { repositoryNameWithOwner: config.repository, branchName: config.branch },
+        message: { headline: change.headline, body: change.body },
+        expectedHeadOid: change.expectedHead,
+        fileChanges: { additions: change.files.map((file) => ({ path: file.path, contents: base64Text(file.text) })) },
+      },
+    });
+    const oid = data.createCommitOnBranch?.commit?.oid;
+    if (!oid || !/^[0-9a-f]{40}$/.test(oid)) throw new GitHubError('refused');
+    return oid;
+  }
+
+  /**
+   * Whether the App may commit to main past its rulesets: for every ruleset on main that asks for a pull request,
+   * what GitHub reports for the caller (current_user_can_bypass). Unknown when GitHub does not say.
+   */
+  async function bypass(accessToken: string): Promise<Bypass> {
+    try {
+      const rules = await call('GET', `/repos/${config.repository}/rules/branches/${config.branch}?per_page=100`, accessToken);
+      if (!rules.ok) return 'unknown';
+      const list = await json<{ type: string; ruleset_id?: number }[]>(rules);
+      const ids = [...new Set(list.filter((rule) => rule.type === 'pull_request' || rule.type === 'update').map((rule) => rule.ruleset_id))];
+      if (!ids.length) return 'always';
+      const answers = await Promise.all(ids.map(async (id) => {
+        if (typeof id !== 'number') return 'unknown';
+        const ruleset = await call('GET', `/repos/${config.repository}/rulesets/${id}`, accessToken);
+        if (!ruleset.ok) return 'unknown';
+        const value = (await json<{ current_user_can_bypass?: string }>(ruleset)).current_user_can_bypass;
+        return value === 'always' || value === 'pull_requests_only' || value === 'never' ? value : 'unknown';
+      }));
+      const order: Bypass[] = ['never', 'pull_requests_only', 'unknown', 'always'];
+      return answers.reduce<Bypass>((worst, answer) => (order.indexOf(answer) < order.indexOf(worst) ? answer : worst), 'always');
+    } catch {
+      return 'unknown';
+    }
+  }
+
+  async function run(accessToken: string, id: number): Promise<RunState> {
+    const response = await call('GET', `/repos/${config.repository}/actions/runs/${id}`, accessToken);
+    if (response.status === 403) throw new GitHubError('not_permitted');
+    if (response.status === 404) throw new GitHubError('refused');
+    if (!response.ok) throw new GitHubError('refused');
+    const value = await json<{ head_sha: string; status: string; conclusion: string | null }>(response);
+    return { headSha: value.head_sha, status: value.status, conclusion: value.conclusion };
+  }
+
+  async function rerunFailedJobs(accessToken: string, id: number) {
+    const response = await call('POST', `/repos/${config.repository}/actions/runs/${id}/rerun-failed-jobs`, accessToken);
+    if (response.status === 403) throw new GitHubError('not_permitted');
+    if (!response.ok) throw new GitHubError('refused');
+  }
+
+  return { token, readMain, readFiles, commit, bypass, run, rerunFailedJobs };
+}
+export type GitHub = ReturnType<typeof createGitHub>;
