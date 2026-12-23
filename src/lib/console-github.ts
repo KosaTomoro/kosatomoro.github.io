@@ -1,9 +1,10 @@
 // Reads the site's deploy runs from GitHub's public REST API, without credentials: the repository and its Actions
 // runs are public. GitHub lets an anonymous client make 60 requests an hour from one IP address, so the console stays
 // well inside that. A reading takes three or four requests: the latest runs of "Check and deploy blog" on main, the
-// commit main points at, the jobs of the runs that decide what is live, and the keep-alive's latest run, which is
-// read again only every ten minutes. A reading is kept for a minute in localStorage, so reloads and other tabs reuse
-// it, and src/lib/console-overview.ts reads again only on load, on Refresh, and while a run is under way.
+// latest commits on main (the first is the one main points at; the overview checks where each came from), the jobs of
+// the runs that decide what is live, and the keep-alive's latest run, which is read again only every ten minutes. A reading is kept for a minute in localStorage, so reloads and other tabs reuse
+// it, and src/lib/console-overview.ts reads again only on load, on Refresh, and while a run is under way. A publish
+// follows its own commit with the runs list and that run's jobs only (src/lib/console-sheet.ts).
 // Requests carry no custom header, so the browser sends them without a preflight.
 
 export type Job = {
@@ -18,12 +19,19 @@ export type Run = {
   /** Read only for the runs that decide what is live. */
   jobs?: Job[];
 };
+/** A commit on main, with what tells whether a merged pull request or the console made it. */
+export type Commit = {
+  sha: string; headline: string; date: string;
+  /** The GitHub account of the author and of the committer (web-flow when GitHub's website made the commit). */
+  author: string | null; authorType: string | null; committer: string | null; verified: boolean;
+};
 export type KeepAlive = { status: string; conclusion: string | null; createdAt: string; url: string } | 'none' | 'missing';
 export type Snapshot = {
   repo: string;
   /** When the reading was made (milliseconds since 1970). */
   at: number;
   mainSha: string;
+  commits: Commit[];
   runs: Run[];
   keepAlive: KeepAlive;
   keepAliveAt: number;
@@ -46,18 +54,19 @@ const keepAliveFreshFor = 10 * 60_000;
 // Runs to list, and at most how many runs' jobs a reading asks for.
 const runCount = 5;
 const jobReads = 3;
+const commitCount = 10;
 
 export function cachedSnapshot(repo: string): Snapshot | null {
   try {
     const value = JSON.parse(localStorage.getItem(cacheKey) ?? 'null') as (Snapshot & { version?: number }) | null;
-    return value?.version === 1 && value.repo === repo ? value : null;
+    return value?.version === 2 && value.repo === repo ? value : null;
   } catch {
     return null;
   }
 }
 
 function store(snapshot: Snapshot) {
-  try { localStorage.setItem(cacheKey, JSON.stringify({ version: 1, ...snapshot })); } catch {}
+  try { localStorage.setItem(cacheKey, JSON.stringify({ version: 2, ...snapshot })); } catch {}
 }
 
 /** Until when GitHub refuses anonymous requests from here (milliseconds since 1970), or 0. */
@@ -101,6 +110,18 @@ const toRun = (run: RawRun): Run => ({
   conclusion: run.conclusion, createdAt: run.created_at, updatedAt: run.updated_at, url: run.html_url,
 });
 
+type RawCommit = {
+  sha: string;
+  commit: { message: string; committer: { date: string } | null; verification?: { verified: boolean } };
+  author: { login: string; type: string } | null;
+  committer: { login: string } | null;
+};
+const toCommit = (raw: RawCommit): Commit => ({
+  sha: raw.sha, headline: raw.commit.message.split('\n')[0], date: raw.commit.committer?.date ?? '',
+  author: raw.author?.login ?? null, authorType: raw.author?.type ?? null, committer: raw.committer?.login ?? null,
+  verified: raw.commit.verification?.verified === true,
+});
+
 async function jobsOf(repo: string, run: Run, limits: Limits): Promise<Job[]> {
   const response = await get(`/repos/${repo}/actions/runs/${run.id}/jobs?per_page=20`, limits);
   const { jobs } = await response.json() as { jobs: RawJob[] };
@@ -118,14 +139,15 @@ export const deployed = (run: Run) =>
 export async function readGitHub(repo: string, previous: Snapshot | null): Promise<Snapshot> {
   const limits: Limits = { remaining: null, reset: null };
   const keepAliveDue = !previous || Date.now() - previous.keepAliveAt > keepAliveFreshFor;
-  const [runsResponse, mainResponse, keepAlive] = await Promise.all([
+  const [runsResponse, commitsResponse, keepAlive] = await Promise.all([
     get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=main&per_page=${runCount}&exclude_pull_requests=true`, limits),
-    get(`/repos/${repo}/commits/main`, limits, 'application/vnd.github.sha'),
+    get(`/repos/${repo}/commits?sha=main&per_page=${commitCount}`, limits),
     keepAliveDue ? readKeepAlive(repo, limits) : Promise.resolve(previous!.keepAlive),
   ]);
   const { workflow_runs: rawRuns } = await runsResponse.json() as { workflow_runs: RawRun[] };
   const runs = rawRuns.map(toRun);
-  const mainSha = (await mainResponse.text()).trim();
+  const commits = (await commitsResponse.json() as RawCommit[]).map(toCommit);
+  const mainSha = commits[0]?.sha ?? '';
   // The newest run always gets its jobs (its steps and their timing). Older runs get theirs down to the first one
   // that succeeded, since a failed run may still have deployed: only the sign-in check after the deploy failed.
   const needJobs: Run[] = [];
@@ -135,7 +157,7 @@ export async function readGitHub(repo: string, previous: Snapshot | null): Promi
   }
   await Promise.all(needJobs.map(async (run) => { run.jobs = await jobsOf(repo, run, limits); }));
   const snapshot: Snapshot = {
-    repo, at: Date.now(), mainSha, runs, keepAlive,
+    repo, at: Date.now(), mainSha, commits, runs, keepAlive,
     keepAliveAt: keepAliveDue ? Date.now() : previous!.keepAliveAt,
     remaining: limits.remaining, reset: limits.reset,
   };
@@ -154,4 +176,28 @@ async function readKeepAlive(repo: string, limits: Limits): Promise<KeepAlive> {
     if ((error as ReadError).kind === 'http' && (error as { status: number }).status === 404) return 'missing';
     throw error;
   }
+}
+
+/**
+ * What a publish needs to follow its commit: the latest runs on main (one request) and, once the run for the commit is
+ * under way or done, its jobs (one more). Throws a ReadError as readGitHub does, and honours the same block.
+ */
+export async function readProgress(repo: string, sha: string, held = false): Promise<{ runs: Run[]; run: Run | null; remaining: number | null; reset: number | null }> {
+  const blocked = blockedUntil();
+  if (Date.now() < blocked) throw { kind: 'rate-limited', reset: blocked } satisfies ReadError;
+  const limits: Limits = { remaining: null, reset: null };
+  const response = await get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=main&per_page=${runCount}&exclude_pull_requests=true`, limits);
+  const runs = (await response.json() as { workflow_runs: RawRun[] }).workflow_runs.map(toRun);
+  // The newest run of this commit (a rerun, or one a person started on it, comes first). When it was cancelled for a
+  // newer push, or (held) the console guard held it back until the owner deploys main, the newest run after it is
+  // followed instead: it is for a later commit, which carries this one too. A run that simply failed is not passed
+  // over: a later run there could be someone running an older commit again.
+  const own = runs.find((run) => run.sha === sha) ?? null;
+  const index = own ? runs.indexOf(own) : runs.length;
+  const newer = runs.slice(0, index).find((run) => run.status !== 'completed' || run.conclusion !== 'cancelled') ?? null;
+  const passed = own?.status === 'completed' && (own.conclusion === 'cancelled' || (held && own.conclusion !== 'success'));
+  const followed = own && passed && newer ? newer : own;
+  if (followed && followed.status !== 'queued' && followed.status !== 'waiting' && followed.status !== 'pending') followed.jobs = await jobsOf(repo, followed, limits);
+  try { localStorage.removeItem(blockKey); } catch {}
+  return { runs, run: followed, remaining: limits.remaining, reset: limits.reset };
 }

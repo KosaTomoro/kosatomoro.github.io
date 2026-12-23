@@ -17,9 +17,11 @@ const siteBuild = () => spawnSync(npm ? process.execPath : 'npm', [...(npm ? [np
 // Content the build refuses stops Astro itself, so the refusal checks skip the steps after it.
 const astroBuild = () => spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], { cwd: work, encoding: 'utf8', env });
 // The artifact tests again, on this fixture site: they read what to expect from the content, so they must pass
-// whatever the content is, an empty site included.
+// whatever the content is, an empty site included. The publish function's and the console guard's tests read no
+// content, and this copy holds neither the function nor the workflow; npm test runs them once.
+const siteless = new Set(['console-publish.test.mjs', 'console-guard.test.mjs']);
 const artifactTests = (label) => {
-  const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs')).map((name) => join('tests', name));
+  const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs') && !siteless.has(name)).map((name) => join('tests', name));
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });
   assert.equal(result.status, 0, `The artifact tests fail on ${label}:\n${result.stdout.slice(-6000)}${result.stderr}`);
 };

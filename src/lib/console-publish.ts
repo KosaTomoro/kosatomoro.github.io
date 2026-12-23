@@ -1,0 +1,278 @@
+// Publishing from the console: the owner's private drafts and the publish records in Supabase (row level security,
+// owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql), and the publish function
+// (supabase/functions/console-publish), which reads main and commits to it as the console's GitHub App. Until the
+// owner has run the migration, deployed the function and set up the App, the setup is "off" with the reason, and
+// nothing here can write: List100 stays read-only and nothing looks published.
+//
+// Tabs of the same browser hear each other's saves and publishes on a BroadcastChannel; another device's save shows
+// up as a stale revision (40001) when this one saves.
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { IdeasClient } from './ideas-client';
+import type { LifeItem } from './content-schema';
+
+export type Goal = LifeItem;
+export type Draft = {
+  id: string; kind: 'list100'; item_key: string; data: Goal; base: Goal | null; revision: number;
+  created_at: string; updated_at: string; deleted_at: string | null;
+};
+export type Change = { kind: 'list100'; key: string; change: 'add' | 'edit' | 'status' | 'hide' | 'show'; before: Goal | null; after: Goal };
+export type Publish = {
+  /** unknown and undo_unknown: the function could not tell whether its commit landed; settle finds out from main. */
+  id: string; status: 'publishing' | 'unknown' | 'committed' | 'failed' | 'reverting' | 'undo_unknown' | 'reverted'; items: Change[];
+  drafts: { id: string; revision: number }[]; base_sha: string | null; commit_sha: string | null; revert_sha: string | null;
+  undo_base_sha: string | null; reason: string | null; rerun_at: string | null; created_at: string; updated_at: string;
+};
+export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
+export type Setup =
+  | { state: 'checking' }
+  | { state: 'off'; reason: string; missing?: string[] }
+  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[] };
+export type Answer = { ok: true; [key: string]: unknown } | { ok: false; error: string; keys?: string[]; detail?: string; commit?: string };
+export type SaveResult = { ok: true; draft: Draft } | { ok: false; conflict: boolean };
+type Message =
+  | { type: 'saved'; tab: string; key: string; id: string; revision: number }
+  | { type: 'changed'; tab: string }
+  | { type: 'editing'; tab: string; key: string | null };
+
+/** The same goal whatever the order of its keys (jsonb keeps its own order). */
+export function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined);
+    return `{${entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+export const sameGoal = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
+
+const draftColumns = 'id,kind,item_key,data,base,revision,created_at,updated_at,deleted_at';
+const publishColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,undo_base_sha,reason,rerun_at,created_at,updated_at';
+/** A record whose outcome main has to settle: unknown, or under way with no answer for three minutes. */
+export const unsettled = (record: Publish) => record.status === 'unknown' || record.status === 'undo_unknown'
+  || ((record.status === 'publishing' || record.status === 'reverting') && Date.now() - Date.parse(record.updated_at) > 3 * 60_000);
+// PostgREST answers 404 for a table it does not know: the migration has not run.
+const missingTable = (error: { code?: string } | null, status: number) =>
+  !!error && (status === 404 || error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST202');
+const thirtyDays = 30 * 24 * 60 * 60_000;
+
+export type Publishing = ReturnType<typeof startPublishing>;
+
+export function startPublishing(ideasClient: IdeasClient) {
+  // The Ideas client is typed for the ideas table only; the console's tables and function go through it untyped.
+  const client = ideasClient as unknown as SupabaseClient;
+  const tab = crypto.randomUUID();
+  const listeners = new Set<() => void>();
+  const messageListeners = new Set<(message: Message) => void>();
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('console:publishing') : null;
+  let setup: Setup = { state: 'checking' };
+  let drafts: Draft[] = [];
+  let publishes: Publish[] = [];
+  let recordsRead = false;
+  let stopped = false;
+  let loading: Promise<void> | null = null;
+  let queued: Promise<void> | null = null;
+  // Counts this tab's own writes to the drafts. A read that overlapped one may hold a draft older than the one just
+  // saved, so it is read again rather than put an older draft back on the screen.
+  let writes = 0;
+
+  const emit = () => { if (!stopped) listeners.forEach((listener) => listener()); };
+  const post = (message: Message) => { try { channel?.postMessage(message); } catch {} };
+  channel?.addEventListener('message', (event: MessageEvent<Message>) => {
+    const message = event.data;
+    if (stopped || !message || message.tab === tab) return;
+    messageListeners.forEach((listener) => listener(message));
+    if (message.type === 'changed') void reload();
+    else if (message.type === 'saved') void readDrafts().then(emit);
+  });
+
+  /** The publish function's answer, or a failure code: function_unreachable when no answer came at all. */
+  async function call(body: Record<string, unknown>): Promise<Answer> {
+    try {
+      const { data, error } = await client.functions.invoke('console-publish', { body });
+      if (!error) return data && typeof data === 'object' ? data as Answer : { ok: false, error: 'function_unreachable' };
+      const response = (error as { context?: unknown }).context;
+      if (response instanceof Response) {
+        if (response.status === 404) return { ok: false, error: 'function_unreachable' };
+        try {
+          const answer = await response.json() as Answer;
+          return answer && typeof answer === 'object' && 'ok' in answer ? answer : { ok: false, error: 'function_unreachable' };
+        } catch {
+          return { ok: false, error: 'function_unreachable' };
+        }
+      }
+      return { ok: false, error: 'function_unreachable' };
+    } catch {
+      return { ok: false, error: 'function_unreachable' };
+    }
+  }
+
+  async function readDrafts(): Promise<'ok' | 'missing' | 'failed'> {
+    for (let attempt = 0; ; attempt += 1) {
+      const before = writes;
+      const { data, error, status } = await client.from('console_drafts').select(draftColumns).eq('kind', 'list100').order('updated_at', { ascending: false });
+      if (error) return missingTable(error, status) ? 'missing' : 'failed';
+      if (writes === before) {
+        drafts = (data ?? []) as Draft[];
+        return 'ok';
+      }
+      if (attempt === 2) {
+        // Still overlapping: keep, draft by draft, whichever revision is newer.
+        const read = (data ?? []) as Draft[];
+        drafts = read.map((row) => {
+          const local = drafts.find((draft) => draft.id === row.id);
+          return local && local.revision > row.revision ? local : row;
+        });
+        return 'ok';
+      }
+    }
+  }
+  async function readPublishes(): Promise<'ok' | 'missing' | 'failed'> {
+    const { data, error, status } = await client.from('console_publishes').select(publishColumns).order('created_at', { ascending: false }).limit(30);
+    if (error) return missingTable(error, status) ? 'missing' : 'failed';
+    publishes = (data ?? []) as Publish[];
+    recordsRead = true;
+    return 'ok';
+  }
+  async function readStatus(): Promise<Setup> {
+    const answer = await call({ action: 'status' });
+    if (answer.ok && answer.ready === true && Array.isArray(answer.list100) && typeof answer.head === 'string') {
+      const bypass = answer.bypass;
+      return { state: 'ready', head: answer.head, goals: answer.list100 as Goal[], bypass: bypass === 'always' || bypass === 'never' || bypass === 'pull_requests_only' ? bypass : 'unknown' };
+    }
+    if (answer.ok) {
+      const problem = String(answer.problem ?? 'unknown');
+      return { state: 'off', reason: problem === 'not_set_up' ? 'migration' : problem, missing: Array.isArray(answer.missing) ? answer.missing as string[] : undefined };
+    }
+    const reason = answer.error === 'function_unreachable' ? 'function' : answer.error === 'session_expired' ? 'session' : answer.error === 'not_set_up' ? 'migration' : 'unknown';
+    return { state: 'off', reason };
+  }
+
+  /**
+   * Everything again: the drafts, the records and main's goals, read at once. Asked for while a reading is under way
+   * (after a publish, say), it reads once more afterwards, since that reading may have begun too early.
+   */
+  function reload(): Promise<void> {
+    if (loading) {
+      queued ??= loading.then(() => {
+        queued = null;
+        return reload();
+      });
+      return queued;
+    }
+    loading = (async () => {
+      const [draftsRead, publishesRead, status] = await Promise.all([readDrafts(), readPublishes(), readStatus()]);
+      if (stopped) return;
+      if (draftsRead === 'missing' || publishesRead === 'missing') setup = { state: 'off', reason: 'migration' };
+      else if (draftsRead === 'failed' || publishesRead === 'failed') setup = status.state === 'ready' ? { state: 'off', reason: 'unknown' } : status;
+      else setup = status;
+      emit();
+      if (setup.state === 'ready') void settle();
+    })().finally(() => { loading = null; });
+    return loading;
+  }
+
+  // A publish or undo whose outcome is unknown, or whose function stopped (no answer for three minutes), is settled
+  // from main: the commit it made, found by its trailer, is recorded, or, once main's history shows none, the record
+  // says nothing was committed. Nothing is committed by this. Every load does it, so a reload or another device ends
+  // with the record, the drafts and the history matching main.
+  let settling = false;
+  async function settle() {
+    if (settling) return;
+    const due = publishes.filter(unsettled);
+    if (!due.length) return;
+    settling = true;
+    try {
+      for (const record of due) await call({ action: 'settle', publishId: record.id });
+      await Promise.all([readPublishes(), readDrafts()]);
+      emit();
+    } finally {
+      settling = false;
+    }
+  }
+
+  async function save(input: { id: string; key: string; data: Goal; base: Goal | null; revision: number | null }): Promise<SaveResult> {
+    writes += 1;
+    const { data, error } = await client.rpc('save_console_draft', {
+      p_id: input.id, p_kind: 'list100', p_key: input.key, p_data: input.data, p_base: input.base, p_revision: input.revision,
+    });
+    writes += 1;
+    if (error) return { ok: false, conflict: error.code === '40001' };
+    const draft = data as Draft;
+    drafts = [draft, ...drafts.filter((item) => item.id !== draft.id)];
+    post({ type: 'saved', tab, key: draft.item_key, id: draft.id, revision: draft.revision });
+    emit();
+    return { ok: true, draft };
+  }
+
+  async function remove(id: string) {
+    writes += 1;
+    const { error } = await client.rpc('delete_console_draft', { p_id: id });
+    if (error) return false;
+    await readDrafts();
+    post({ type: 'changed', tab });
+    emit();
+    return true;
+  }
+
+  async function restore(id: string) {
+    writes += 1;
+    const { error } = await client.rpc('restore_console_draft', { p_id: id });
+    await readDrafts();
+    if (!error) post({ type: 'changed', tab });
+    emit();
+    return !error;
+  }
+
+  /** After a publish, undo or rerun: the records, the drafts and main's goals again, here and in other tabs. */
+  async function settled(answer: Answer) {
+    await reload();
+    post({ type: 'changed', tab });
+    return answer;
+  }
+
+  return {
+    get setup() { return setup; },
+    /** The drafts being worked on, newest first. */
+    get drafts() { return drafts.filter((draft) => !draft.deleted_at); },
+    /** Drafts deleted in the last 30 days, which can be brought back. */
+    get deleted() { return drafts.filter((draft) => draft.deleted_at && Date.now() - Date.parse(draft.deleted_at) < thirtyDays); },
+    get publishes() { return publishes; },
+    get recordsRead() { return recordsRead; },
+    /** Some publish or undo is under way or its outcome is not known yet. */
+    unresolved: () => publishes.some((record) => ['publishing', 'unknown', 'reverting', 'undo_unknown'].includes(record.status)),
+    /** Has the function settle one record from main now, then reads the records and drafts again. */
+    async settleOne(publishId: string) {
+      const answer = await call({ action: 'settle', publishId });
+      await Promise.all([readPublishes(), readDrafts()]);
+      emit();
+      return answer;
+    },
+    /** The commits the console made, publishes and undos, for the overview's check of main. */
+    consoleCommits() {
+      return new Set(publishes.flatMap((record) => [record.commit_sha, record.revert_sha]).filter((sha): sha is string => !!sha));
+    },
+    reload,
+    save,
+    remove,
+    restore,
+    publish: (publishId: string, selection: Draft[]) =>
+      call({ action: 'publish', publishId, drafts: selection.map((draft) => ({ id: draft.id, revision: draft.revision })) }).then(settled),
+    undo: (publishId: string) => call({ action: 'undo', publishId }).then(settled),
+    rerun: (publishId: string, runId: number) => call({ action: 'rerun', publishId, runId }).then(settled),
+    editing: (key: string | null) => post({ type: 'editing', tab, key }),
+    on(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    onMessage(listener: (message: Message) => void) {
+      messageListeners.add(listener);
+      return () => messageListeners.delete(listener);
+    },
+    stop() {
+      stopped = true;
+      listeners.clear();
+      messageListeners.clear();
+      channel?.close();
+    },
+  };
+}

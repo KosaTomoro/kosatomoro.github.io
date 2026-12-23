@@ -1,0 +1,101 @@
+---
+// The console's two sheets, outside the sections so either can open over whichever section shows: a goal's editor
+// (src/lib/console-list100.ts) and the publish sheet with its checklist and progress (src/lib/console-sheet.ts).
+// Both are modal dialogs on solid cards: what is read and typed never sits on glass.
+import { limits } from '../../lib/content-schema';
+interface Props { articles: { slug: string; title: string; translated: boolean }[] }
+const { articles } = Astro.props;
+const fields = [
+  { key: 'title.zh', id: 'goal-title-zh', label: '中文目标', max: limits.life.title.zh, lang: 'zh-CN', multiline: false },
+  { key: 'title.en', id: 'goal-title-en', label: '英文目标', max: limits.life.title.en, lang: 'en', multiline: false },
+  { key: 'description.zh', id: 'goal-description-zh', label: '中文说明', max: limits.life.description.zh, lang: 'zh-CN', multiline: true, optional: true },
+  { key: 'description.en', id: 'goal-description-en', label: '英文说明', max: limits.life.description.en, lang: 'en', multiline: true, optional: true },
+];
+---
+<dialog class="console-sheet console-goal-sheet" aria-labelledby="console-goal-title" data-goal-sheet>
+  <form method="dialog" class="console-sheet-body" novalidate data-goal-form>
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-goal-title" data-goal-title>目标</h2>
+        <p class="console-fine" data-goal-state role="status"></p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-goal-close>完成</button>
+    </header>
+    <div class="console-note" data-goal-alert role="alert" hidden>
+      <p data-goal-alert-text></p>
+      <div class="console-note-actions" data-goal-alert-actions hidden>
+        <button class="btn-fill" type="button" data-goal-load>载入最新</button>
+        <button class="btn-fill" type="button" data-goal-copy>复制我的文字</button>
+      </div>
+    </div>
+    <div class="console-fields-grid">
+      {fields.map((field) => (
+        <div class="console-field" data-field={field.key}>
+          <label for={field.id}>{field.label}{field.optional && <span class="console-muted">（可选，中英文要么都写，要么都不写）</span>}</label>
+          {field.multiline
+            ? <textarea id={field.id} lang={field.lang} rows="3" data-goal-input={field.key} aria-describedby={`${field.id}-count ${field.id}-error`}></textarea>
+            : <input id={field.id} type="text" lang={field.lang} autocomplete="off" data-goal-input={field.key} aria-describedby={`${field.id}-count ${field.id}-error`} />}
+          <p class="console-field-foot">
+            <span class="console-field-error" id={`${field.id}-error`} data-goal-error={field.key}></span>
+            <span class="console-field-count" id={`${field.id}-count`} data-goal-count={field.key} data-max={field.max}>0/{field.max}</span>
+          </p>
+        </div>
+      ))}
+    </div>
+    <fieldset class="console-field console-status-field">
+      <legend>状态</legend>
+      <div class="console-segmented" role="radiogroup" aria-label="状态" data-goal-status>
+        <button type="button" role="radio" value="todo" aria-checked="false">想做</button>
+        <button type="button" role="radio" value="doing" aria-checked="false">进行中</button>
+        <button type="button" role="radio" value="done" aria-checked="false">已完成</button>
+      </div>
+    </fieldset>
+    <div class="console-fields-grid">
+      <div class="console-field" data-field="completed">
+        <label for="goal-completed">完成日期<span class="console-muted">（切到「已完成」时自动填今天，可以改）</span></label>
+        <input id="goal-completed" type="date" data-goal-input="completed" aria-describedby="goal-completed-error" />
+        <p class="console-field-foot"><span class="console-field-error" id="goal-completed-error" data-goal-error="completed"></span></p>
+      </div>
+      <div class="console-field" data-field="post">
+        <label for="goal-post">相关文章<span class="console-muted">（可选，只能选已发布的中文文章）</span></label>
+        <select id="goal-post" data-goal-input="post" aria-describedby="goal-post-error">
+          <option value="">不关联文章</option>
+          {articles.map((article) => <option value={article.slug}>{article.title}（{article.translated ? '有英文版' : '仅中文，英文页不显示链接'}）</option>)}
+        </select>
+        <p class="console-field-foot"><span class="console-field-error" id="goal-post-error" data-goal-error="post"></span></p>
+      </div>
+    </div>
+    <p class="console-fine" data-goal-note></p>
+    <footer class="console-sheet-actions">
+      <button class="btn-fill" type="button" data-goal-discard>放弃修改</button>
+      <button class="btn-fill" type="button" data-goal-visibility>下线</button>
+      <button class="btn-fill console-danger" type="button" data-goal-delete>删除草稿</button>
+      <button class="btn-prominent" type="button" data-goal-publish>发布这一项…</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="console-sheet console-publish-sheet" aria-labelledby="console-publish-title" data-publish-sheet>
+  <div class="console-sheet-body">
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-publish-title" data-publish-title>发布到网站</h2>
+        <p class="console-fine" data-publish-lede></p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-publish-close>关闭</button>
+    </header>
+    <div class="console-note" data-publish-alert role="alert" hidden></div>
+    <div data-publish-list>
+      <ul class="group console-checklist" data-publish-items></ul>
+      <details class="console-commit-preview">
+        <summary>提交说明</summary>
+        <pre data-publish-message></pre>
+      </details>
+    </div>
+    <div data-publish-progress hidden>
+      <ol class="console-steps" data-publish-steps></ol>
+      <p class="console-fine" data-publish-progress-note role="status"></p>
+    </div>
+    <footer class="console-sheet-actions" data-publish-actions></footer>
+  </div>
+</dialog>

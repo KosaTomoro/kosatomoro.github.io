@@ -1,0 +1,16 @@
+---
+// 发布记录: every publish and undo from the console, newest first, with its commit, what it changed and how it ended,
+// and the way to take it back (src/lib/console-history.ts). Until publishing is set up it says so.
+import { consoleCopy as c } from '../../lib/console-copy';
+import { repository } from '../../config';
+---
+<section class="console-section" id="history" data-section="history" aria-labelledby="console-title" hidden>
+  <p class="console-later" data-history-notice role="status">发布设置好以后，这里会列出每一次从控制台发布和撤回的改动。</p>
+  <div class="console-section-h">
+    <h2 data-history-heading>最近的发布</h2>
+    <a class="text-link chev" href={`https://github.com/${repository}/commits/main`} target="_blank" rel="noopener noreferrer">main 上的全部提交<span class="sr-only">{c.newWindow}</span></a>
+  </div>
+  <ul class="group console-list console-history" data-history-list>
+    <li class="console-empty-row">还没有发布记录。</li>
+  </ul>
+</section>

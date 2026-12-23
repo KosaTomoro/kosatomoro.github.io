@@ -1,0 +1,371 @@
+// Stand-ins for the services behind the console's publishing, shared by tests/console-publish.test.mjs (the publish
+// function in Node) and scripts/test-browser.mjs (the console in Chrome). Neither contacts a real service.
+//
+// The database mirrors supabase/migrations/20261224000000_console_publishing.sql: the drafts with their revisions and
+// the publish records, with the same answers and error codes. The SQL itself is checked on Postgres by
+// scripts/check-console-permissions.sql; this copy only lets the function and the console be driven without one.
+//
+// GitHub plays the parts the function uses: the App's installation and its tokens (checking the JWT against the App's
+// public key, the repository and the permissions), main as a chain of commits with their files, GraphQL reads and
+// createCommitOnBranch with expectedHeadOid, the rulesets' bypass answer, and a run's failed jobs run again.
+import { createHash, createVerify } from 'node:crypto';
+
+/** A value whatever the order of its keys, as jsonb compares. */
+export function stable(value) {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${stable(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+const clone = (value) => structuredClone(value);
+const minutes = (count) => count * 60_000;
+
+export function createConsoleDatabase({ now = () => Date.now() } = {}) {
+  const drafts = [];
+  const publishes = [];
+  const iso = () => new Date(now()).toISOString();
+  const age = (time) => now() - Date.parse(time);
+  const ok = (body) => ({ status: 200, body: clone(body) });
+  const fail = (code, message, status = 400) => ({ status, body: { code, message, details: null, hint: null } });
+  const active = (draft) => !draft.deleted_at;
+  const busyElsewhere = (id) => publishes.some((record) => record.id !== id && ['publishing', 'reverting'].includes(record.status) && age(record.updated_at) < minutes(3));
+  const with_ = (record, started) => ({ ...clone(record), started });
+
+  const calls = {
+    save_console_draft({ p_id, p_kind, p_key, p_data, p_base, p_revision }) {
+      if (p_kind !== 'list100' || !/^(100|[1-9][0-9]?)$/.test(p_key)) return fail('23514', 'new row violates check constraint');
+      let saved;
+      if (p_revision === null || p_revision === undefined) {
+        if (!drafts.some((draft) => draft.id === p_id) && !drafts.some((draft) => active(draft) && draft.kind === p_kind && draft.item_key === p_key)) {
+          saved = { id: p_id, kind: p_kind, item_key: p_key, data: clone(p_data), base: p_base ?? null, revision: 1, created_at: iso(), updated_at: iso(), deleted_at: null };
+          drafts.push(saved);
+        }
+      } else {
+        saved = drafts.find((draft) => draft.id === p_id && draft.revision === p_revision && active(draft));
+        if (saved) Object.assign(saved, { data: clone(p_data), revision: saved.revision + 1, updated_at: iso() });
+      }
+      // A repeated request can succeed after the first response was lost.
+      saved ??= drafts.find((draft) => draft.id === p_id && active(draft) && draft.revision === (p_revision ?? 0) + 1 && stable(draft.data) === stable(p_data));
+      return saved ? ok(saved) : fail('40001', 'The draft changed elsewhere', 409);
+    },
+    delete_console_draft({ p_id }) {
+      for (let index = drafts.length - 1; index >= 0; index -= 1) {
+        if (drafts[index].deleted_at && age(drafts[index].deleted_at) > minutes(30 * 24 * 60)) drafts.splice(index, 1);
+      }
+      const draft = drafts.find((item) => item.id === p_id && active(item));
+      if (draft) Object.assign(draft, { deleted_at: iso(), updated_at: iso() });
+      return { status: 204, body: null };
+    },
+    restore_console_draft({ p_id }) {
+      const draft = drafts.find((item) => item.id === p_id && item.deleted_at && age(item.deleted_at) < minutes(30 * 24 * 60));
+      if (!draft || drafts.some((other) => active(other) && other.kind === draft.kind && other.item_key === draft.item_key)) {
+        return fail('40001', 'The draft cannot be restored', 409);
+      }
+      Object.assign(draft, { deleted_at: null, revision: draft.revision + 1, updated_at: iso() });
+      return ok(draft);
+    },
+    begin_console_publish({ p_id, p_drafts }) {
+      if (!Array.isArray(p_drafts)) return fail('22023', 'The drafts must be a list');
+      const found = publishes.find((record) => record.id === p_id);
+      if (found && !(['failed', 'unknown'].includes(found.status) || (found.status === 'publishing' && age(found.updated_at) >= minutes(3)))) return ok(with_(found, false));
+      if (busyElsewhere(p_id)) return fail('55P03', 'Another publish is under way', 500);
+      if (found) {
+        Object.assign(found, { status: 'publishing', reason: null, drafts: clone(p_drafts), updated_at: iso() });
+        return ok(with_(found, true));
+      }
+      const record = {
+        id: p_id, status: 'publishing', items: [], drafts: clone(p_drafts), base_sha: null, commit_sha: null, revert_sha: null,
+        undo_base_sha: null, reason: null, rerun_at: null, created_at: iso(), updated_at: iso(),
+      };
+      publishes.push(record);
+      return ok(with_(record, true));
+    },
+    stage_console_publish({ p_id, p_base_sha, p_items }) {
+      const record = publishes.find((item) => item.id === p_id && item.status === 'publishing');
+      if (!record) return fail('40001', 'No publish under way with this id', 409);
+      Object.assign(record, { base_sha: p_base_sha, items: clone(p_items), updated_at: iso() });
+      return ok(record);
+    },
+    finish_console_publish({ p_id, p_commit_sha }) {
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'unknown'].includes(item.status));
+      if (!record) return fail('40001', 'No publish under way with this id', 409);
+      Object.assign(record, { status: 'committed', commit_sha: p_commit_sha, reason: null, updated_at: iso() });
+      for (const published of record.drafts) {
+        const index = drafts.findIndex((draft) => draft.id === published.id && draft.revision === published.revision && active(draft));
+        if (index >= 0) drafts.splice(index, 1);
+      }
+      for (const item of record.items) {
+        for (const draft of drafts) {
+          if (active(draft) && draft.kind === item.kind && draft.item_key === item.key) Object.assign(draft, { base: clone(item.after ?? null), updated_at: iso() });
+        }
+      }
+      return ok(record);
+    },
+    fail_console_publish({ p_id, p_reason }) {
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'unknown'].includes(item.status));
+      if (!record) return fail('40001', 'No publish under way with this id', 409);
+      Object.assign(record, { status: 'failed', reason: p_reason, updated_at: iso() });
+      return ok(record);
+    },
+    mark_console_unknown({ p_id }) {
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'reverting'].includes(item.status));
+      if (!record) return fail('40001', 'No publish or undo under way with this id', 409);
+      Object.assign(record, { status: record.status === 'publishing' ? 'unknown' : 'undo_unknown', updated_at: iso() });
+      return ok(record);
+    },
+    begin_console_undo({ p_id }) {
+      const record = publishes.find((item) => item.id === p_id);
+      if (!record) return fail('40001', 'No publish with this id', 409);
+      if (record.status === 'reverted' || (record.status === 'reverting' && age(record.updated_at) < minutes(3))) return ok(with_(record, false));
+      if (!['committed', 'reverting', 'undo_unknown'].includes(record.status)) return fail('40001', 'Only a committed publish can be undone', 409);
+      if (busyElsewhere(p_id)) return fail('55P03', 'Another publish is under way', 500);
+      Object.assign(record, { status: 'reverting', reason: null, updated_at: iso() });
+      return ok(with_(record, true));
+    },
+    stage_console_undo({ p_id, p_base_sha }) {
+      const record = publishes.find((item) => item.id === p_id && item.status === 'reverting');
+      if (!record) return fail('40001', 'No undo under way with this id', 409);
+      Object.assign(record, { undo_base_sha: p_base_sha, updated_at: iso() });
+      return ok(record);
+    },
+    revert_console_publish({ p_id, p_revert_sha }) {
+      const record = publishes.find((item) => item.id === p_id && ['reverting', 'undo_unknown'].includes(item.status));
+      if (!record) return fail('40001', 'No undo under way with this id', 409);
+      Object.assign(record, { status: 'reverted', revert_sha: p_revert_sha, reason: null, updated_at: iso() });
+      for (const item of record.items) {
+        if (!item.after || typeof item.after !== 'object') continue;
+        if (drafts.some((draft) => active(draft) && draft.kind === item.kind && draft.item_key === item.key)) continue;
+        drafts.push({
+          id: crypto.randomUUID(), kind: item.kind, item_key: item.key, data: clone(item.after), base: clone(item.before ?? null),
+          revision: 1, created_at: iso(), updated_at: iso(), deleted_at: null,
+        });
+      }
+      return ok(record);
+    },
+    cancel_console_undo({ p_id, p_reason }) {
+      const record = publishes.find((item) => item.id === p_id && ['reverting', 'undo_unknown'].includes(item.status));
+      if (!record) return fail('40001', 'No undo under way with this id', 409);
+      Object.assign(record, { status: 'committed', reason: p_reason, updated_at: iso() });
+      return ok(record);
+    },
+    set_console_rerun({ p_id, p_taken }) {
+      const record = publishes.find((item) => item.id === p_id);
+      if (p_taken) {
+        if (!record || record.status !== 'committed' || record.rerun_at) return fail('40001', 'This publish was already run again', 409);
+        Object.assign(record, { rerun_at: iso(), updated_at: iso() });
+      } else if (record) Object.assign(record, { rerun_at: null, updated_at: iso() });
+      return ok(record ?? null);
+    },
+  };
+
+  /** PostgREST's answer to a call of one of the console's functions, or null for another name. */
+  function rpc(name, args) {
+    return Object.hasOwn(calls, name) ? calls[name](args ?? {}) : null;
+  }
+
+  /** PostgREST's answer to a read of console_drafts or console_publishes, with the filters the console and function use. */
+  function select(table, params) {
+    const rows = table === 'console_drafts' ? drafts : table === 'console_publishes' ? publishes : null;
+    if (!rows) return null;
+    const test = (row, column, filter) => {
+      const [, op, operand] = filter.match(/^(eq|neq|is|in|gt|lt)\.(.*)$/s) ?? [];
+      const cell = row[column];
+      switch (op) {
+        case 'eq': return String(cell) === operand;
+        case 'neq': return String(cell) !== operand;
+        case 'is': return operand === 'null' ? cell === null || cell === undefined : String(cell) === operand;
+        case 'in': return operand.replace(/^\(|\)$/g, '').split(',').includes(String(cell));
+        case 'gt': return cell !== null && cell !== undefined && String(cell) > operand;
+        case 'lt': return cell !== null && cell !== undefined && String(cell) < operand;
+        default: throw new Error(`Unexpected filter ${column}=${filter}`);
+      }
+    };
+    let result = rows.filter((row) => [...params].every(([column, filter]) => {
+      if (['select', 'order', 'limit', 'offset'].includes(column)) return true;
+      if (column === 'or') {
+        return filter.replace(/^\(|\)$/g, '').split(',').some((part) => {
+          const [, inner, rest] = part.match(/^([a-z_]+)\.(.*)$/s) ?? [];
+          return test(row, inner, rest);
+        });
+      }
+      return test(row, column, filter);
+    }));
+    const order = params.get('order');
+    if (order) {
+      const [column, direction] = order.split('.');
+      result = [...result].sort((a, b) => (direction === 'desc' ? -1 : 1) * String(a[column]).localeCompare(String(b[column])));
+    }
+    if (params.has('limit')) result = result.slice(0, Number(params.get('limit')));
+    const columns = (params.get('select') ?? '*').split(',');
+    return { status: 200, body: result.map((row) => (columns[0] === '*' ? clone(row) : Object.fromEntries(columns.map((column) => [column, clone(row[column] ?? null)])))) };
+  }
+
+  return { drafts, publishes, rpc, select };
+}
+
+const json = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), {
+  status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers },
+});
+
+/**
+ * GitHub for the publish function: an App (appId, its public key), installed on one repository whose main starts
+ * with these files. `state` switches failures on: down (no answer at all), installed, grants (the permissions the
+ * App holds), bypass (what the rulesets say), refuseRules (a ruleset refusing the commit), loseAnswer (commit, then
+ * fail to answer), dropCommit (the commit request never arrives) and downAfterCommit (GitHub stops answering after
+ * the next commit request, made or not).
+ */
+export function createGitHubStandIn({ repository, appId, publicKey, files, now = () => Date.now(), first = 'Start main' }) {
+  const [owner, name] = repository.split('/');
+  const commits = [];
+  const runs = new Map();
+  const state = {
+    down: false, installed: true, grants: { contents: 'write', metadata: 'read', actions: 'write' },
+    bypass: 'always', refuseRules: false, loseAnswer: false, dropCommit: false, downAfterCommit: false,
+    tokensIssued: [], rerunRequests: [], requests: [],
+  };
+  const oid = (seed) => createHash('sha1').update(`${seed}:${commits.length}:${now()}:${Math.random()}`).digest('hex');
+  // author is the GitHub account of the commit's author; committer is web-flow for what GitHub's website and API make
+  // (pull-request merges, createCommitOnBranch), which GitHub signs.
+  function addCommit(message, changes, author = 'fixture-owner', committer = 'web-flow') {
+    const parent = commits.at(-1);
+    const tree = new Map(parent?.tree ?? []);
+    for (const [path, text] of Object.entries(changes)) {
+      if (text === null) tree.delete(path);
+      else tree.set(path, text);
+    }
+    const commit = { oid: oid(message), parent: parent?.oid ?? null, message, tree, author, committer, date: new Date(now()).toISOString(), paths: Object.keys(changes) };
+    commits.push(commit);
+    return commit;
+  }
+  addCommit(first, files);
+  const head = () => commits.at(-1);
+  const issued = new Map();
+
+  function verifyJwt(header) {
+    const token = header?.match(/^Bearer (\S+)$/)?.[1];
+    if (!token) return false;
+    const [head64, body64, signature] = token.split('.');
+    if (!signature) return false;
+    const verifier = createVerify('RSA-SHA256');
+    verifier.update(`${head64}.${body64}`);
+    if (!verifier.verify(publicKey, Buffer.from(signature, 'base64url'))) return false;
+    const claims = JSON.parse(Buffer.from(body64, 'base64url').toString());
+    const seconds = Math.floor(now() / 1000);
+    return JSON.parse(Buffer.from(head64, 'base64url').toString()).alg === 'RS256'
+      && String(claims.iss) === String(appId) && claims.iat <= seconds && claims.exp > seconds && claims.exp - claims.iat <= 600;
+  }
+  const permissionsOf = (header) => issued.get(header?.match(/^Bearer (\S+)$/)?.[1]);
+
+  function graphql(body, permissions) {
+    const { query, variables } = body;
+    const repo = (target) => ({ data: { repository: target } });
+    if (/query ConsoleRead/.test(query)) {
+      const tip = head();
+      const target = { oid: tip.oid, history: { nodes: [...commits].reverse().slice(0, 30).map((commit) => ({ oid: commit.oid, message: commit.message })) } };
+      for (const [key, path] of Object.entries(variables)) {
+        if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: tip.tree.get(path), isTruncated: false } } : null;
+      }
+      return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
+    }
+    if (/query ConsoleHistory/.test(query)) {
+      // Newest first, a page at a time; the cursor is where the next page starts.
+      const all = [...commits].reverse();
+      const from = Number(variables.after ?? 0);
+      const page = all.slice(from, from + 100);
+      const target = { history: { nodes: page.map((commit) => ({ oid: commit.oid, message: commit.message })), pageInfo: { hasNextPage: from + 100 < all.length, endCursor: String(from + 100) } } };
+      return json(200, repo({ ref: variables.ref === 'refs/heads/main' ? { target } : null }));
+    }
+    if (/query ConsoleFiles/.test(query)) {
+      const out = {};
+      for (const [key, expression] of Object.entries(variables)) {
+        if (!/^f\d+$/.test(key)) continue;
+        const [at, path] = expression.split(/:(.*)/s);
+        const commit = commits.find((item) => item.oid === at);
+        out[key] = commit?.tree.has(path) ? { text: commit.tree.get(path), isTruncated: false } : null;
+      }
+      return json(200, repo(out));
+    }
+    if (/mutation ConsoleCommit/.test(query)) {
+      const { input } = variables;
+      if (permissions?.contents !== 'write') return json(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'FORBIDDEN', message: 'Resource not accessible by integration' }] });
+      if (input.branch.repositoryNameWithOwner !== repository || input.branch.branchName !== 'main') return json(200, { data: null, errors: [{ type: 'NOT_FOUND', message: 'No such branch' }] });
+      if (input.expectedHeadOid !== head().oid) {
+        return json(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'STALE_DATA', message: `Expected branch to point to "${input.expectedHeadOid}" but it did not. Pull and try again.` }] });
+      }
+      if (state.refuseRules) {
+        return json(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'UNPROCESSABLE', message: 'Repository rule violations found\n\nChanges must be made through a pull request.' }] });
+      }
+      const changes = Object.fromEntries((input.fileChanges.additions ?? []).map((file) => [file.path, Buffer.from(file.contents, 'base64').toString('utf8')]));
+      for (const file of input.fileChanges.deletions ?? []) changes[file.path] = null;
+      const commit = addCommit(`${input.message.headline}${input.message.body ? `\n\n${input.message.body}` : ''}`, changes, 'console-app[bot]');
+      if (state.downAfterCommit) {
+        state.downAfterCommit = false;
+        state.down = true;
+        throw new TypeError('fetch failed');
+      }
+      if (state.loseAnswer) {
+        state.loseAnswer = false;
+        return json(502, { message: 'Server Error' });
+      }
+      return json(200, { data: { createCommitOnBranch: { commit: { oid: commit.oid } } } });
+    }
+    return json(200, { errors: [{ type: 'PARSE', message: 'Unexpected query' }] });
+  }
+
+  async function fetch(input, init = {}) {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    const method = init.method ?? 'GET';
+    const authorization = new Headers(init.headers).get('authorization');
+    state.requests.push(`${method} ${url.pathname}`);
+    if (state.down) throw new TypeError('fetch failed');
+    const path = url.pathname;
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    if (path === `/repos/${repository}/installation` && method === 'GET') {
+      if (!verifyJwt(authorization)) return json(401, { message: 'A JSON web token could not be decoded' });
+      return state.installed ? json(200, { id: 77, app_id: appId }) : json(404, { message: 'Not Found' });
+    }
+    if (path === '/app/installations/77/access_tokens' && method === 'POST') {
+      if (!verifyJwt(authorization)) return json(401, { message: 'A JSON web token could not be decoded' });
+      if (!state.installed) return json(404, { message: 'Not Found' });
+      if (JSON.stringify(body.repositories) !== JSON.stringify([name])) return json(422, { message: 'Repository not allowed' });
+      for (const [permission, level] of Object.entries(body.permissions ?? {})) {
+        const held = state.grants[permission];
+        if (!held || (level === 'write' && held !== 'write')) return json(422, { message: 'The permissions requested are not granted to this installation.' });
+      }
+      const token = `standin-installation-token-${state.tokensIssued.length + 1}`;
+      state.tokensIssued.push(body.permissions);
+      issued.set(token, body.permissions);
+      return json(201, { token, expires_at: new Date(now() + 60 * 60_000).toISOString(), permissions: body.permissions });
+    }
+    const permissions = permissionsOf(authorization);
+    if (!permissions) return json(401, { message: 'Bad credentials' });
+    if (path === '/graphql' && method === 'POST' && /mutation ConsoleCommit/.test(body.query) && state.dropCommit) {
+      // The request never reaches GitHub: nothing is committed, and the function cannot tell.
+      state.dropCommit = false;
+      if (state.downAfterCommit) {
+        state.downAfterCommit = false;
+        state.down = true;
+      }
+      throw new TypeError('fetch failed');
+    }
+    if (path === '/graphql' && method === 'POST') return graphql(body, permissions);
+    if (path === `/repos/${repository}/rules/branches/main`) return json(200, [{ type: 'deletion', ruleset_id: 9 }, { type: 'pull_request', ruleset_id: 9 }]);
+    if (path === `/repos/${repository}/rulesets/9`) return json(200, { id: 9, name: 'protect-main', current_user_can_bypass: state.bypass });
+    const run = path.match(new RegExp(`^/repos/${repository}/actions/runs/(\\d+)(/rerun-failed-jobs)?$`));
+    if (run) {
+      if (!permissions.actions) return json(403, { message: 'Resource not accessible by integration' });
+      const found = runs.get(Number(run[1]));
+      if (!found) return json(404, { message: 'Not Found' });
+      if (!run[2]) return json(200, { id: found.id, head_sha: found.head_sha, status: found.status, conclusion: found.conclusion });
+      if (permissions.actions !== 'write') return json(403, { message: 'Resource not accessible by integration' });
+      state.rerunRequests.push(found.id);
+      Object.assign(found, { status: 'queued', conclusion: null, run_attempt: (found.run_attempt ?? 1) + 1 });
+      return json(201, {});
+    }
+    return json(404, { message: `Unexpected request ${method} ${path}` });
+  }
+
+  return { state, commits, runs, head, addCommit, fetch };
+}

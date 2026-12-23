@@ -9,7 +9,7 @@ interface Props {
     | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash'
     // The console's sections and states.
     | 'square-grid' | 'doc' | 'lightbulb' | 'sparkles' | 'checklist' | 'person-circle' | 'ellipsis' | 'checkmark-circle'
-    | 'clock' | 'exclamation-triangle' | 'cylinder';
+    | 'clock' | 'exclamation-triangle' | 'cylinder' | 'plus';
   size?: number;
   variant?: 'glyph' | 'app';
 }
@@ -42,6 +42,8 @@ const paths = {
   sparkles: 'M11 3.75l1.55 4.45L17 9.75l-4.45 1.55L11 15.75l-1.55-4.45L5 9.75l4.45-1.55ZM17.5 14.25l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z',
   // checklist: one ticked row and two open ones.
   checklist: 'M10.75 7h8.5M10.75 12h8.5M10.75 17h8.5M4.25 7.1l1.4 1.4 2.6-2.75M7.75 12a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0M7.75 17a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0',
+  // plus: adding an item.
+  plus: 'M12 5v14M5 12h14',
   'person-circle': 'M20.25 12a8.25 8.25 0 1 1-16.5 0 8.25 8.25 0 0 1 16.5 0ZM14.9 10a2.9 2.9 0 1 1-5.8 0 2.9 2.9 0 0 1 5.8 0M6.7 17.75a6.2 6.2 0 0 1 10.6 0',
   ellipsis: 'M7.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0M13.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0M19.25 12a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0',
   'checkmark-circle': 'M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM8.25 12.25l2.5 2.5 5-5.25',

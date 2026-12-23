@@ -17,7 +17,8 @@
     "test:browser": "node scripts/test-browser.mjs",
     "check:ideas-auth": "node scripts/check-ideas-auth.mjs",
     "new": "node scripts/new-post.mjs",
-    "compare-dist": "node scripts/compare-dist.mjs"
+    "compare-dist": "node scripts/compare-dist.mjs",
+    "sync:function-rules": "node scripts/sync-function-rules.mjs"
   },
   "dependencies": {
     "@astrojs/rss": "4.0.20",

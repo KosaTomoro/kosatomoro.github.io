@@ -1,8 +1,13 @@
 // The console's shell (src/components/ConsolePage.astro). It refuses to run inside another page's frame, switches
 // sections by the address's hash, follows the site's theme and glass controls as the site header does elsewhere (the
-// console has no site header), and runs the Ideas editor, which also signs the owner in and out, and the overview.
+// console has no site header), and runs the Ideas editor, which also signs the owner in and out, the overview, and
+// publishing: List100's editor, the publish sheet and 发布记录, which wait for the owner's setup before they write.
 import { initializeIdeasEditor, type IdeasEditor } from './ideas-editor';
 import { startOverview, type Overview } from './console-overview';
+import { startPublishing, type Publishing } from './console-publish';
+import { startList100, type List100 } from './console-list100';
+import { startPublishSheet, type PublishSheet } from './console-sheet';
+import { startHistory } from './console-history';
 import { consoleCopy as c, isSection, sectionCopy, type Section } from './console-copy';
 
 // The section to come back to after GitHub sends the author back to /ideas/admin/, which has no hash.
@@ -34,6 +39,10 @@ export function startConsole(root: HTMLElement) {
   let current: Section = 'overview';
   let overview: Overview | undefined;
   let editor: IdeasEditor | null = null;
+  let publishing: Publishing | undefined;
+  let list100: List100 | undefined;
+  let sheet: PublishSheet | undefined;
+  let records: ReturnType<typeof startHistory> | undefined;
 
   const fromHash = (): Section | null => {
     const id = decodeURIComponent(location.hash.slice(1));
@@ -44,7 +53,7 @@ export function startConsole(root: HTMLElement) {
     current = section;
     for (const [id, element] of sections) element.hidden = id !== section;
     // 更多 stays lit on the tab bar while one of its sections shows.
-    const lit = (target: string) => target === section || (target === 'more' && (section === 'list100' || section === 'about'));
+    const lit = (target: string) => target === section || (target === 'more' && (section === 'list100' || section === 'about' || section === 'history'));
     for (const link of links) {
       const here = link.closest('.console-tabbar') ? lit(link.dataset.nav!) : link.dataset.nav === section;
       if (here) link.setAttribute('aria-current', 'page');
@@ -58,6 +67,8 @@ export function startConsole(root: HTMLElement) {
       title.focus({ preventScroll: true });
     }
     if (section === 'overview') overview?.shown();
+    // 发布记录 reads how each publish ended from the overview's last reading, which may be newer than when it was drawn.
+    if (section === 'history') records?.render();
   }
 
   addEventListener('hashchange', () => {
@@ -67,13 +78,15 @@ export function startConsole(root: HTMLElement) {
   });
 
   // Unsaved idea text survives moving between sections, so moving asks nothing. The Ideas entry says the text is
-  // there, and leaving the page while it is (reloading, closing the tab) asks the browser's own question. The
-  // listener is only attached while there is unsaved text, so it never keeps the page from the back/forward cache.
+  // there, and leaving the page while it is (reloading, closing the tab) asks the browser's own question, as it does
+  // while a List100 draft is still being saved. The listener is only attached meanwhile, so it never keeps the page
+  // from the back/forward cache.
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
   let warning = false;
   function syncUnsaved() {
-    const dirty = open && !!editor?.unsaved();
-    for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !dirty;
+    const ideas = open && !!editor?.unsaved();
+    const dirty = ideas || (open && !!list100?.unsaved());
+    for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !ideas;
     if (dirty !== warning) {
       warning = dirty;
       if (dirty) addEventListener('beforeunload', warnBeforeLeaving);
@@ -100,9 +113,42 @@ export function startConsole(root: HTMLElement) {
       history.replaceState(history.state, '', `${location.pathname}${location.search}#${section}`);
     }
     overview?.stop();
-    if (editor) overview = startOverview(root, editor.client);
+    stopPublishing();
+    if (editor) {
+      // The overview names commits from neither a pull request nor the console once it knows the console's own.
+      // While a publish or undo is unresolved, its commit may be on main before its record says so: wait for it.
+      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()));
+      startPublishingFor(editor);
+    }
     show(section ?? 'overview');
     syncUnsaved();
+  }
+
+  function startPublishingFor({ client, confirm }: IdeasEditor) {
+    const timeZone = root.dataset.timezone;
+    const repo = root.dataset.repo ?? '';
+    const live = startPublishing(client);
+    publishing = live;
+    list100 = startList100(root, live, {
+      confirm, timeZone, changed: syncUnsaved,
+      publish: (keys) => sheet?.open(keys),
+      mark: (key) => sheet?.mark(key) ?? null,
+    });
+    sheet = startPublishSheet(root, live, {
+      list100, confirm, repo, timeZone,
+      changed: () => { records?.render(); list100?.render(); },
+    });
+    records = startHistory(root, live, sheet, { repo, timeZone });
+    live.on(() => overview?.publishesChanged());
+    void live.reload();
+  }
+
+  function stopPublishing() {
+    records?.stop();
+    sheet?.stop();
+    list100?.stop();
+    publishing?.stop();
+    records = sheet = list100 = publishing = undefined;
   }
 
   function closed() {
@@ -113,6 +159,7 @@ export function startConsole(root: HTMLElement) {
     for (const name of root.querySelectorAll<HTMLElement>('[data-account-name]')) name.textContent = c.account.owner;
     overview?.stop();
     overview = undefined;
+    stopPublishing();
     title.textContent = gateTitle;
     lede.textContent = gateLede;
     document.title = baseTitle;

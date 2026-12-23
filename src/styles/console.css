@@ -179,6 +179,90 @@
 .console-more svg { color: var(--accent); }
 .console-account-card { display: grid; justify-items: start; gap: var(--s-2); padding: 16px; font-size: var(--fs-md); line-height: 1.5; }
 
+/* Publishing: the top bar's button, List100's editor, the goal and publish sheets, 发布记录. */
+.console-publish-button { font-variant-numeric: tabular-nums; }
+.console-later[data-tone='warn'], .console-note[data-tone='warn'] { background: color-mix(in srgb, var(--gold) 16%, var(--card)); color: var(--text); }
+.console-later[data-tone='busy'] { color: var(--muted); }
+.console-goals-card { margin-bottom: var(--s-6); }
+.console-goals-card .console-card-h { margin-bottom: var(--s-4); }
+.console-goals-card .console-card-h h2 { font: 600 var(--fs-md)/1.5 var(--sans); color: var(--secondary); }
+.console-goals-card .btn-fill svg { color: currentColor; }
+.console-goals-preview { margin-bottom: var(--s-3); }
+/* A segmented control: a recessed track with the chosen option on a knob. */
+.console-segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: var(--lg-inset); border: var(--lg-border); border-radius: 999px; background: var(--lg-track); box-shadow: var(--lg-track-edge); }
+.console-segmented button { --lg-press: 1; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font: 500 var(--fs-sm)/1 var(--sans); color: var(--lg-text-2); transition: var(--lg-transition); }
+.console-segmented [aria-pressed='true'], .console-segmented [aria-checked='true'] { background: var(--lg-light, none), var(--lg-knob); box-shadow: var(--lg-knob-edge); font-weight: 600; color: var(--lg-accent-text); }
+@media (hover: hover) {
+  .console-segmented button:not([aria-pressed='true'], [aria-checked='true']):hover { background-color: var(--lg-knob-ghost); color: var(--lg-text); }
+}
+.console-segmented button:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 1px; }
+/* A goal opens its sheet from its title; its status switches in place. */
+.console-goal-open { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.console-goal-open:hover { color: var(--accent); }
+.console-goal-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-xs); }
+.console-row-status { margin-top: 10px; }
+.console-mark { color: var(--accent); }
+[data-goal-hidden] h3 { color: var(--secondary); }
+[data-goal-hidden] .console-check { border-style: dashed; }
+.console-row-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.console-danger, .console-danger:hover, .btn-fill.console-danger:hover { color: var(--danger); }
+/* The sheets: solid cards over a dimmed page, the action row at their foot. */
+.console-sheet { width: min(680px, 100% - 32px); max-height: min(92dvh, 900px); padding: 0; border: 0; border-radius: var(--r-xl); background: var(--grain), var(--card); box-shadow: var(--card-edge), 0 24px 60px -12px rgb(0 0 0 / .45); color: var(--text); overflow: auto; overscroll-behavior: contain; }
+.console-sheet::backdrop { background: rgb(0 0 0 / .4); }
+.console-sheet-body { display: grid; gap: var(--s-4); padding: var(--s-5); }
+.console-sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-3); }
+.console-sheet-head h2 { font: 600 22px/1.3 var(--serif); text-wrap: balance; }
+.console-sheet-head .console-fine { margin-top: 4px; }
+.console-sheet-done { flex: none; }
+.console-sheet-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); padding-top: var(--s-4); box-shadow: inset 0 .5px 0 var(--line); }
+.console-sheet-actions:empty { display: none; }
+.console-sheet .console-note { margin: 0; }
+.console-note-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.console-fields-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); }
+.console-field { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.console-field label, .console-field legend { padding: 0; font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-field legend { margin-bottom: 6px; }
+.console-field .console-muted { font-size: var(--fs-xs); }
+.console-field :is(input, textarea, select) { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--card); color: var(--text); font: inherit; font-size: var(--fs-md); line-height: 1.6; transition: border-color var(--ease), box-shadow var(--ease); }
+.console-field textarea { min-height: 88px; resize: vertical; }
+.console-field :is(input, textarea, select):focus { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.console-field [aria-invalid='true'] { border-color: var(--danger); }
+.console-field-foot { display: flex; justify-content: space-between; gap: var(--s-3); min-height: 1.5em; font-size: var(--fs-xs); line-height: 1.5; }
+.console-field-error { color: var(--danger); }
+.console-field-count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.console-field-count[data-over='true'] { color: var(--danger); }
+.console-status-field .console-segmented { justify-self: start; }
+.console-status-field .console-segmented button { height: 32px; padding: 0 16px; }
+/* The checklist: a ticked box, what the change does, and its checks. */
+.console-checklist { margin: 0; padding: 0; list-style: none; }
+.console-check-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: 14px 16px; }
+.console-check-item input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); }
+.console-check-item label { display: grid; gap: 2px; font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
+.console-check-item small { font-size: var(--fs-sm); color: var(--muted); }
+.console-check-item[data-problem] small, .console-check-flag { color: var(--danger) !important; }
+.console-commit-preview summary { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); cursor: pointer; }
+.console-commit-preview pre { margin-top: var(--s-2); padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--code); font: var(--fs-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--prose); }
+/* Progress: four steps, each with its state, as the overview draws a run's jobs. */
+.console-steps { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+.console-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 14px; border-radius: var(--r-md); background: var(--fill); font-size: var(--fs-md); }
+.console-step-mark { display: grid; width: 20px; height: 20px; color: var(--accent); }
+.console-step-mark::before { content: ''; background: currentColor; mask: var(--glyph, var(--g-wait)) center / contain no-repeat; }
+.console-steps [data-tone='busy'] .console-step-mark::before { animation: spin 1s steps(8) infinite; }
+.console-steps [data-tone='bad'] .console-step-mark { color: var(--danger); }
+.console-steps :is([data-tone='wait'], [data-tone='off']) .console-step-mark { color: var(--muted); }
+.console-steps [data-tone='wait'] .console-step-label { color: var(--secondary); }
+.console-step-detail { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.console-step-detail a { color: var(--accent); }
+.console-step-detail code { font: 500 var(--fs-xs)/1.6 var(--mono); }
+/* 发布记录 */
+.console-publish-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; --sep: 52px; }
+.console-publish-row .console-run-icon { margin-top: 2px; }
+.console-publish-items { margin: 4px 0 0; padding: 0 0 0 1.1em; font-size: var(--fs-sm); line-height: 1.6; color: var(--prose); }
+.console-publish-note { margin-top: 2px; font-size: var(--fs-sm); line-height: 1.6; color: var(--secondary); }
+.console-publish-row .console-meta a { color: var(--accent); }
+.console-publish-row .console-meta code { font: 500 var(--fs-xs)/1.6 var(--mono); }
+.console-history > li.console-empty-row { padding: 14px 16px; font-size: var(--fs-md); color: var(--muted); }
+
 /* The phone's tab bar is off until the sidebar gives way to it. */
 .console-tabbar { display: none; }
 @supports not (backdrop-filter: none) {
@@ -206,6 +290,15 @@
   .console-tab-dot { position: absolute; top: -2px; right: -5px; width: 9px; height: 9px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 2px var(--card); }
 }
 @media (max-width: 620px) {
+  .console-fields-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-status-field .console-segmented { justify-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .console-sheet { width: 100%; max-width: none; max-height: 94dvh; margin: auto 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
+  .console-sheet-body { padding: var(--s-4) 16px max(var(--s-4), env(safe-area-inset-bottom)); }
+  .console-sheet-actions > * { flex: 1 1 auto; }
+  .console-publish-row { grid-template-columns: auto minmax(0, 1fr); }
+  .console-publish-row .console-row-actions { grid-column: 2; }
+  .console-steps li { grid-template-columns: auto minmax(0, 1fr); }
+  .console-step-detail { grid-column: 2; text-align: left; }
   .console-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
   .console-tile { padding: 14px 32px 14px 14px; }
   .console-tile::after { top: 18px; right: 14px; }
@@ -227,5 +320,5 @@
   .console-fields > div { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
 }
 @media (forced-colors: active) {
-  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved { outline: 1px solid; outline-offset: -1px; }
+  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved, .console-steps li, .console-sheet { outline: 1px solid; outline-offset: -1px; }
 }
