@@ -5,6 +5,7 @@ import { publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
 import type { Publish, Publishing } from './console-publish';
 import type { PublishSheet } from './console-sheet';
+import { cachedSnapshot, deployed } from './console-github';
 import { commitLink, el, formatter } from './console-dom';
 
 export function startHistory(root: HTMLElement, publishing: Publishing, sheet: PublishSheet, options: { repo: string; timeZone?: string }) {
@@ -22,13 +23,26 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
       case 'reverting': return { tone: 'busy', text: '正在撤回' };
       case 'reverted': return { tone: 'off', text: '已撤回' };
       default: {
-        const outcome = sheet.outcome(record.commit_sha);
-        const text = outcome === 'live' ? '已上线' : outcome === 'failed' ? p.buildFailed : outcome === 'cancelled' ? '运行被取消，没有上线'
-          : outcome === 'waiting' || outcome === 'running' ? '正在上线' : '已提交';
-        const tone = outcome === 'live' ? 'ok' : outcome === 'failed' || outcome === 'cancelled' ? 'bad' : outcome === 'waiting' || outcome === 'running' ? 'busy' : 'ok';
+        const { tone, text } = deployState(record);
         return { tone, text: record.reason === 'undo_conflict' ? `${text} · 撤回没有完成：${p.failed.undo_conflict}` : text };
       }
     }
+  }
+
+  // How a committed publish ended: from the runs this tab followed, or from the console's last reading of GitHub (no new
+  // request). A later run that deployed carries the commit too, since main only moves forward.
+  function deployState(record: Publish) {
+    const runs = cachedSnapshot(options.repo)?.runs ?? [];
+    const own = runs.find((run) => run.sha === record.commit_sha);
+    const carried = runs.find((run) => run.sha !== record.commit_sha && deployed(run) && Date.parse(run.createdAt) >= Date.parse(record.updated_at) - 60_000);
+    const followed = sheet.outcome(record.commit_sha);
+    if ((own && deployed(own)) || followed === 'live') return { tone: 'ok', text: '已上线' };
+    if (carried) return { tone: 'ok', text: `已随 ${carried.sha.slice(0, 7)} 一起上线` };
+    if (followed === 'waiting' || followed === 'running' || (own && own.status !== 'completed')) return { tone: 'busy', text: '正在上线' };
+    if (followed === 'failed' || followed === 'cancelled' || (own && own.status === 'completed')) {
+      return { tone: 'bad', text: own?.conclusion === 'cancelled' || followed === 'cancelled' ? '运行被取消，没有上线' : p.buildFailed };
+    }
+    return { tone: 'ok', text: '已提交' };
   }
 
   function row(record: Publish) {

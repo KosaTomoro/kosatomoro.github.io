@@ -67,6 +67,8 @@ export function startConsole(root: HTMLElement) {
       title.focus({ preventScroll: true });
     }
     if (section === 'overview') overview?.shown();
+    // 发布记录 reads how each publish ended from the overview's last reading, which may be newer than when it was drawn.
+    if (section === 'history') records?.render();
   }
 
   addEventListener('hashchange', () => {

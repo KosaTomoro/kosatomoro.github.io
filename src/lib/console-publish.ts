@@ -66,6 +66,10 @@ export function startPublishing(ideasClient: IdeasClient) {
   let recordsRead = false;
   let stopped = false;
   let loading: Promise<void> | null = null;
+  let queued: Promise<void> | null = null;
+  // Counts this tab's own writes to the drafts. A read that overlapped one may hold a draft older than the one just
+  // saved, so it is read again rather than put an older draft back on the screen.
+  let writes = 0;
 
   const emit = () => { if (!stopped) listeners.forEach((listener) => listener()); };
   const post = (message: Message) => { try { channel?.postMessage(message); } catch {} };
@@ -99,10 +103,24 @@ export function startPublishing(ideasClient: IdeasClient) {
   }
 
   async function readDrafts(): Promise<'ok' | 'missing' | 'failed'> {
-    const { data, error, status } = await client.from('console_drafts').select(draftColumns).eq('kind', 'list100').order('updated_at', { ascending: false });
-    if (error) return missingTable(error, status) ? 'missing' : 'failed';
-    drafts = (data ?? []) as Draft[];
-    return 'ok';
+    for (let attempt = 0; ; attempt += 1) {
+      const before = writes;
+      const { data, error, status } = await client.from('console_drafts').select(draftColumns).eq('kind', 'list100').order('updated_at', { ascending: false });
+      if (error) return missingTable(error, status) ? 'missing' : 'failed';
+      if (writes === before) {
+        drafts = (data ?? []) as Draft[];
+        return 'ok';
+      }
+      if (attempt === 2) {
+        // Still overlapping: keep, draft by draft, whichever revision is newer.
+        const read = (data ?? []) as Draft[];
+        drafts = read.map((row) => {
+          const local = drafts.find((draft) => draft.id === row.id);
+          return local && local.revision > row.revision ? local : row;
+        });
+        return 'ok';
+      }
+    }
   }
   async function readPublishes(): Promise<'ok' | 'missing' | 'failed'> {
     const { data, error, status } = await client.from('console_publishes').select(publishColumns).order('created_at', { ascending: false }).limit(30);
@@ -125,9 +143,19 @@ export function startPublishing(ideasClient: IdeasClient) {
     return { state: 'off', reason };
   }
 
-  /** Everything again: the drafts, the records and main's goals, read at once. */
-  function reload() {
-    loading ??= (async () => {
+  /**
+   * Everything again: the drafts, the records and main's goals, read at once. Asked for while a reading is under way
+   * (after a publish, say), it reads once more afterwards, since that reading may have begun too early.
+   */
+  function reload(): Promise<void> {
+    if (loading) {
+      queued ??= loading.then(() => {
+        queued = null;
+        return reload();
+      });
+      return queued;
+    }
+    loading = (async () => {
       const [draftsRead, publishesRead, status] = await Promise.all([readDrafts(), readPublishes(), readStatus()]);
       if (stopped) return;
       if (draftsRead === 'missing' || publishesRead === 'missing') setup = { state: 'off', reason: 'migration' };
@@ -157,9 +185,11 @@ export function startPublishing(ideasClient: IdeasClient) {
   }
 
   async function save(input: { id: string; key: string; data: Goal; base: Goal | null; revision: number | null }): Promise<SaveResult> {
+    writes += 1;
     const { data, error } = await client.rpc('save_console_draft', {
       p_id: input.id, p_kind: 'list100', p_key: input.key, p_data: input.data, p_base: input.base, p_revision: input.revision,
     });
+    writes += 1;
     if (error) return { ok: false, conflict: error.code === '40001' };
     const draft = data as Draft;
     drafts = [draft, ...drafts.filter((item) => item.id !== draft.id)];
@@ -169,6 +199,7 @@ export function startPublishing(ideasClient: IdeasClient) {
   }
 
   async function remove(id: string) {
+    writes += 1;
     const { error } = await client.rpc('delete_console_draft', { p_id: id });
     if (error) return false;
     await readDrafts();
@@ -178,6 +209,7 @@ export function startPublishing(ideasClient: IdeasClient) {
   }
 
   async function restore(id: string) {
+    writes += 1;
     const { error } = await client.rpc('restore_console_draft', { p_id: id });
     await readDrafts();
     if (!error) post({ type: 'changed', tab });

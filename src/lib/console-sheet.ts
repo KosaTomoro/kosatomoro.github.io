@@ -268,7 +268,6 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const canRerun = t.outcome === 'failed' && t.kind === 'publish' && run?.sha === t.sha && record?.status === 'committed' && !record.rerun_at;
     const canUndo = (t.outcome === 'failed' || t.outcome === 'cancelled') && t.kind === 'publish' && record?.status === 'committed';
     setActions(
-      action(final(t.outcome) ? '完成' : '关闭', () => sheet.close()),
       t.outcome === 'failed' || t.outcome === 'cancelled' ? log : null,
       canRerun ? action('重新运行一次', () => void rerun(t)) : null,
       canUndo ? action('撤回这次提交', () => void undo(t.publishId), 'btn-fill console-danger') : null,

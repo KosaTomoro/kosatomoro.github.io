@@ -150,7 +150,7 @@ test('before the owner\'s setup, status says what is missing and nothing is publ
 });
 
 test('status reads every goal on main, hidden ones included, and whether the App may bypass the ruleset', async () => {
-  for (const pasted of [privateKey, privateKey.replace(/\n/g, '\\n'), privateKey.replace(/\n/g, ' ')]) {
+  for (const pasted of [privateKey, privateKey.replace(/\n/g, '\\n'), privateKey.replace(/\n/g, ' '), privateKey.replace(/\n/g, '')]) {
     const w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: pasted } });
     const answer = await w.call({ action: 'status' });
     assert.deepEqual(answer.body, { ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals }, 'a key pasted with or without its line breaks');

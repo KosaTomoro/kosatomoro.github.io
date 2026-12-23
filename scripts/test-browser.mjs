@@ -315,8 +315,9 @@ function publishingScenario() {
   for (const commit of appGitHub.commits) {
     if ([...appGitHub.runs.values()].some((run) => run.head_sha === commit.oid)) continue;
     const id = 900 + appGitHub.runs.size;
-    const conclusion = commit.author === 'console-app[bot]' ? runPlan.next : 'success';
-    runPlan.next = 'success';
+    const fromConsole = commit.author === 'console-app[bot]';
+    const conclusion = fromConsole ? runPlan.next : 'success';
+    if (fromConsole) runPlan.next = 'success';
     appGitHub.runs.set(id, { ...githubRun(id, commit.oid, commit.message.split('\n')[0], commit.date, conclusion === 'success' ? 120 : 75, conclusion), run_attempt: 1 });
   }
   const runs = [...appGitHub.runs.values()].map((run) => (run.status === 'queued' ? Object.assign(run, { status: 'completed', conclusion: 'success' }) : run)).reverse();
@@ -1233,7 +1234,7 @@ try {
   await click('[data-publish-open]');
   await until(publishSheetOpen + ' && ' + checklist + '.length === 4', 'the checklist');
   assert.deepEqual(await evaluate(checklist), ['修改 List100 #1 第一个目标（英文目标）', 'List100 #2 第二个目标：想做 → 进行中', '修改 List100 #3 第三个目标（英文目标）', '新目标 List100 #5 第五个目标']);
-  assert.ok((await evaluate("[...document.querySelectorAll('[data-publish-items] small')].map((line) => line.textContent)")).every((line) => line === '✓ 两种语言都已填写'));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-publish-items] small')].map((line) => line.textContent)"), Array(4).fill('✓ 两种语言都已填写'));
   await click('#console-publish-3');
   await until(text('[data-publish-message]') + ".startsWith('Publish from console: 3 changes')", 'the commit message for three changes');
   assert.equal(await evaluate(text('[data-publish-message]')), 'Publish from console: 3 changes\n\n- List100 #1: edit\n- List100 #2: status todo → doing\n- List100 #5: add\n\nConsole-Publish: <发布编号>');
@@ -1262,7 +1263,7 @@ try {
   await until(publishTitle + " === '检查没有通过，网站还是上一版'", 'the failed check', 30_000);
   assert.deepEqual(await evaluate(stepTones), ['ok', 'bad', 'off', 'off']);
   assert.equal(await evaluate(text('[data-publish-steps] li:nth-child(2) .console-step-detail')), '没有通过 · Run npm run verify');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-publish-actions] :is(a, button)')].map((item) => item.firstChild.textContent)"), ['完成', '查看日志', '重新运行一次', '撤回这次提交']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-publish-actions] :is(a, button)')].map((item) => item.firstChild.textContent)"), ['查看日志', '重新运行一次', '撤回这次提交']);
   await press('[data-publish-actions]', '撤回这次提交');
   assert.match(await answer('yes', 'undoing the publish'), /^撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。$/);
   await until(publishTitle + " === '已撤回，网站已更新'", 'the undo live', 30_000);

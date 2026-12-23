@@ -24,9 +24,35 @@ export type List100 = { items: () => Item[]; posts: ReadonlySet<string>; unsaved
 type Session = {
   key: string; id: number; main: Goal | null; base: Goal | null; draftId: string; revision: number | null;
   working: Goal; dirty: boolean; saving: Promise<void> | null; again: boolean; failed: boolean; conflict: boolean;
+  /** Something was typed or chosen in this sheet: until then a new goal's empty fields are not errors. */
+  touched: boolean;
   savedAt: number | null; timer?: ReturnType<typeof setTimeout>;
 };
 const fieldKeys: Field[] = ['title.zh', 'title.en', 'description.zh', 'description.en', 'completed', 'post'];
+const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
+/** A radio group of buttons: only the chosen one is a Tab stop, and the arrow keys move and choose, as in a radio group. */
+function rove(group: HTMLElement, choose: (value: string) => void) {
+  const radios = () => [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const sync = () => {
+    const list = radios();
+    const checked = list.find((radio) => radio.getAttribute('aria-checked') === 'true') ?? list[0];
+    for (const radio of list) radio.tabIndex = radio === checked ? 0 : -1;
+  };
+  group.addEventListener('keydown', (event) => {
+    if (!arrows.includes(event.key)) return;
+    event.preventDefault();
+    const list = radios();
+    const index = list.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+    const next = event.key === 'Home' ? list[0] : event.key === 'End' ? list[list.length - 1] : list[(index + step + list.length) % list.length];
+    next.focus();
+    choose(next.value);
+  });
+  sync();
+  return sync;
+}
+const say = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
 export function startList100(root: HTMLElement, publishing: Publishing, options: Options): List100 {
   const $ = <T extends HTMLElement>(scope: ParentNode, hook: string) => scope.querySelector<T>(`[${hook}]`)!;
@@ -60,6 +86,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   const visibilityButton = $<HTMLButtonElement>(sheet, 'data-goal-visibility');
   const deleteButton = $<HTMLButtonElement>(sheet, 'data-goal-delete');
   const publishButton = $<HTMLButtonElement>(sheet, 'data-goal-publish');
+  const syncStatus = rove($(sheet, 'data-goal-status'), (status) => applyStatus(status as Goal['status']));
 
   let filter = 'all';
   let current: Item[] = [];
@@ -74,9 +101,10 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   function renderNotice() {
     const setup = publishing.setup;
     notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.bypass !== 'always' && setup.bypass !== 'unknown') ? 'warn' : '';
-    if (setup.state === 'checking') notice.textContent = p.checking;
-    else if (setup.state === 'off') notice.textContent = `${p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`;
-    else notice.textContent = setup.bypass === 'never' || setup.bypass === 'pull_requests_only' ? p.bypass : p.readyNote;
+    // The notice is a live region: it is only written when what it says changes.
+    if (setup.state === 'checking') say(notice, p.checking);
+    else if (setup.state === 'off') say(notice, `${p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
+    else say(notice, setup.bypass === 'never' || setup.bypass === 'pull_requests_only' ? p.bypass : p.readyNote);
     staticView.hidden = setup.state === 'ready';
     editorView.hidden = setup.state !== 'ready';
   }
@@ -106,6 +134,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
         button.addEventListener('click', () => void setStatus(item.key, status));
         return button;
       }));
+    rove(statusGroup, (status) => void setStatus(item.key, status as Goal['status']));
     const open = el('button', { type: 'button', class: 'console-goal-open', 'aria-haspopup': 'dialog' }, titleOf(goal), el('span', { class: 'sr-only' }, '，编辑'));
     open.addEventListener('click', () => openSheet(item.key));
     return el('li', { class: 'console-row console-goal console-goal-editable', 'data-goal-status': goal.status, 'data-goal-key': item.key, 'data-goal-hidden': goal.hidden ? '' : undefined },
@@ -145,8 +174,13 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const position = (item: Item) => (item.goal.hidden ? null : visible.indexOf(item) + 1);
     const shown = filter === 'pending' ? [...visible, ...hidden].filter((item) => item.pending)
       : filter === 'hidden' ? hidden : [...visible, ...hidden];
+    // The rows are drawn again on every change: the control that had the focus gets it back in its new row.
+    const active = document.activeElement as HTMLButtonElement | null;
+    const activeRow = active && list.contains(active) ? active.closest<HTMLElement>('[data-goal-key]') : null;
+    const refocus = activeRow && active ? `[data-goal-key="${activeRow.dataset.goalKey}"] ${active.classList.contains('console-goal-open') ? '.console-goal-open' : `[role="radio"][value="${active.value}"]`}` : null;
     list.replaceChildren(...(shown.length ? shown.map((item) => row(item, position(item)))
       : [el('li', { class: 'console-empty-row' }, filter === 'pending' ? '没有等待发布的改动。' : filter === 'hidden' ? '没有下线的目标。' : '还没有目标。')]));
+    if (refocus) list.querySelector<HTMLElement>(refocus)?.focus({ preventScroll: true });
     const deleted = publishing.deleted.filter((draft) => !current.some((item) => item.key === draft.item_key && item.draft)
       && !sameGoal(draft.data, setup.goals.find((goal) => String(goal.id) === draft.item_key) ?? null));
     deletedWrap.hidden = !deleted.length;
@@ -217,6 +251,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     if (goal.post && ![...post.options].some((option) => option.value === goal.post)) post.append(el('option', { value: goal.post }, `${goal.post}（这个页面构建时还没有这篇文章）`));
     post.value = goal.post ?? '';
     for (const button of statusButtons) button.setAttribute('aria-checked', String(button.value === goal.status));
+    syncStatus();
   }
 
   function renderSheet() {
@@ -228,8 +263,8 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       const problem = problems.find((item) => item.field === key);
       const input = inputs.get(key)!;
       const error = sheet.querySelector<HTMLElement>(`[data-goal-error="${key}"]`)!;
-      // Errors show once the field has something in it, or once the sheet holds a change to publish.
-      const show = !!problem && (input.value !== '' || !sameGoal(goal, s.main));
+      // An error shows once its field has something in it, or once the owner has changed something in the sheet.
+      const show = !!problem && (input.value !== '' || (s.touched && !sameGoal(goal, s.main)));
       error.textContent = show ? problem.message : '';
       if (show) input.setAttribute('aria-invalid', 'true');
       else input.removeAttribute('aria-invalid');
@@ -244,8 +279,9 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     sheetTitle.textContent = s.main ? `编辑目标 #${s.id}` : `新目标 #${s.id}`;
     const state = !s.main ? '草稿（从未发布）' : s.main.hidden ? '已下线' : '已上线';
     const saving = s.conflict ? '没有保存' : s.saving ? p.saving : s.failed ? p.saveFailed : s.dirty ? p.editing
-      : !pending ? (s.main ? p.same : '还没有内容') : s.savedAt ? p.saved(clock(s.savedAt)) : p.editing;
-    sheetState.textContent = [state, pending && s.main ? p.marks.changed : '', saving].filter(Boolean).join(' · ');
+      : !s.main && !s.touched && s.revision === null ? '还没有内容'
+      : !pending ? p.same : s.savedAt ? p.saved(clock(s.savedAt)) : p.editing;
+    say(sheetState, [state, pending && s.main ? p.marks.changed : '', saving].filter(Boolean).join(' · '));
     discardButton.hidden = !s.main || (!pending && s.revision === null);
     visibilityButton.hidden = !s.main;
     visibilityButton.textContent = goal.hidden ? '重新上线' : '下线';
@@ -266,7 +302,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       key: item.key, id: item.id, main: item.main, base: item.draft ? item.draft.base : item.main,
       draftId: item.draft?.id ?? crypto.randomUUID(), revision: item.draft?.revision ?? null,
       working: structuredClone(item.goal), dirty: false, saving: null, again: false, failed: false, conflict: false,
-      savedAt: item.draft ? Date.parse(item.draft.updated_at) : null,
+      touched: !!item.draft, savedAt: item.draft ? Date.parse(item.draft.updated_at) : null,
     };
     alertBox.hidden = true;
     fill(session.working);
@@ -293,6 +329,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     if (!s || s.conflict) return;
     s.working = readForm();
     s.dirty = true;
+    s.touched = true;
     clearTimeout(s.timer);
     s.timer = setTimeout(() => void flush(), 2000);
     renderSheet();
@@ -309,6 +346,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
 
   function applyStatus(status: Goal['status']) {
     for (const button of statusButtons) button.setAttribute('aria-checked', String(button.value === status));
+    syncStatus();
     const completed = inputs.get('completed')!;
     if (status === 'done' && !completed.value) completed.value = today(options.timeZone);
     if (status !== 'done') completed.value = '';
@@ -316,15 +354,6 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     void flush();
   }
   for (const button of statusButtons) button.addEventListener('click', () => applyStatus(button.value as Goal['status']));
-  // Arrow keys move between the status options, as in a radio group.
-  $(sheet, 'data-goal-status').addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    event.preventDefault();
-    const index = statusButtons.findIndex((button) => button.getAttribute('aria-checked') === 'true');
-    const next = statusButtons[(index + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + statusButtons.length) % statusButtons.length];
-    next.focus();
-    applyStatus(next.value as Goal['status']);
-  });
 
   /** Saves what the sheet holds now; a save already under way is followed by one more. */
   async function flush(target: Session | null = session): Promise<void> {
@@ -429,9 +458,9 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   visibilityButton.addEventListener('click', () => {
     const s = session;
     if (!s?.main) return;
-    s.working = { ...readForm(), hidden: !s.working.hidden };
-    s.working = tidy(s.working);
+    s.working = tidy({ ...readForm(), hidden: !s.working.hidden });
     s.dirty = true;
+    s.touched = true;
     renderSheet();
     void flush();
   });
@@ -468,6 +497,10 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       if (leftover === s && !s.dirty && !s.saving) leftover = null;
       options.changed();
       render();
+      // The focus goes back to the goal the sheet was for, drawn anew, or to 新增目标 for a draft deleted.
+      if (!document.activeElement || document.activeElement === document.body) {
+        (list.querySelector<HTMLElement>(`[data-goal-key="${s.key}"] .console-goal-open`) ?? addButton).focus({ preventScroll: true });
+      }
     });
   });
 

@@ -231,6 +231,7 @@
 .console-field-error { color: var(--danger); }
 .console-field-count { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .console-field-count[data-over='true'] { color: var(--danger); }
+.console-status-field .console-segmented { justify-self: start; }
 .console-status-field .console-segmented button { height: 32px; padding: 0 16px; }
 /* The checklist: a ticked box, what the change does, and its checks. */
 .console-checklist { margin: 0; padding: 0; list-style: none; }
@@ -289,6 +290,7 @@
 }
 @media (max-width: 620px) {
   .console-fields-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-status-field .console-segmented { justify-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .console-sheet { width: 100%; max-width: none; max-height: 94dvh; margin: auto 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
   .console-sheet-body { padding: var(--s-4) 16px max(var(--s-4), env(safe-area-inset-bottom)); }
   .console-sheet-actions > * { flex: 1 1 auto; }

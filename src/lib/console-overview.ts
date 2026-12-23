@@ -105,7 +105,7 @@ function errorText(error: ReadError) {
   }
 }
 
-export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void; publishesChanged: () => void; refresh: () => void };
+export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void; publishesChanged: () => void };
 
 /** consoleCommits: the commits the console's publish records name, once they are read. */
 export function startOverview(root: HTMLElement, client: IdeasClient, consoleCommits: () => ReadonlySet<string> | null = () => new Set()): Overview {
@@ -406,11 +406,6 @@ export function startOverview(root: HTMLElement, client: IdeasClient, consoleCom
     publishesChanged() {
       if (stopped || !snapshot || lastError) return;
       showWarning(snapshot);
-    },
-    refresh() {
-      if (stopped) return;
-      autoReads = 0;
-      void read(true);
     },
     countsChanged() {
       if (stopped) return;
