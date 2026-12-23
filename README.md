@@ -194,6 +194,8 @@ values ('替换为自己的 Supabase User UID');
 
 `npm run check:ideas-auth` 会向线上 Supabase 确认作者页在重定向允许列表中、Site URL 指向正式地址。它从环境变量或 `.env` 读取 `PUBLIC_SUPABASE_URL`，不会打印这个地址；每次部署后，工作流的 `sign-in-check` 任务也会自动执行这项检查。
 
+Supabase 的免费项目一周没有数据库活动就会被自动暂停，暂停期间灵感时间线会显示加载失败。**Keep Supabase awake** 工作流（`.github/workflows/keep-supabase-awake.yml`）每天北京时间 10:23 读一条已发布的灵感，也可以在 Actions 页面点 Run workflow 手动运行。它不需要任何密钥，也不申请任何权限：Supabase 地址和 publishable key 从线上的 `/ideas/` 页面读取（部署时由上面的两个仓库变量写进页面），在输出任何内容之前就在日志里屏蔽，所以不会出现在公开日志中。直接把仓库变量传给步骤反而会把它们写进日志。读取失败时，这次运行会失败并写明原因，控制台概览的「灵感数据库」也会显示出来；如果项目已经暂停，到 Supabase 后台点恢复即可。Supabase 没有公布多少活动才够，所以这个任务能大大降低、但不能保证不被暂停。公开仓库连续 60 天没有任何活动时，GitHub 会停用定时任务，需要在 Actions 页面重新启用。
+
 权限回归脚本 [check-ideas-permissions.sql](scripts/check-ideas-permissions.sql) 可在按顺序执行过全部迁移的独立测试库中运行，测试写入会在事务结束时回滚。以后修改数据库时，新增一个带时间戳的迁移文件，不要改动已执行过的迁移，把它加进上面的迁移列表，并记得在 SQL Editor 中执行它。
 
 ## 内容控制台
