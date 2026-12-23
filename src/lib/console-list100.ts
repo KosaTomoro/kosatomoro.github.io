@@ -148,7 +148,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     renderNotice();
     const setup = publishing.setup;
     if (setup.state !== 'ready') {
-      if (sheet.open) sheet.close();
+      closeSheet();
       return;
     }
     current = itemsOf(setup.goals, publishing.drafts, slugs);
@@ -317,9 +317,10 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       if (id === null) return;
       item = { key: String(id), id, main: null, draft: null, goal: { id, status: 'todo', title: { zh: '', en: '' } }, pending: false, change: null, problems: [] };
     }
+    endSession();
     begin(item);
     publishing.editing(item.key);
-    sheet.showModal();
+    if (!sheet.open) sheet.showModal();
     inputs.get('title.zh')!.focus();
   }
   addButton.addEventListener('click', () => openSheet(null));
@@ -429,7 +430,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const item = current.find((entry) => entry.key === s.key);
     alertBox.hidden = true;
     if (item) begin(item);
-    else if (s.main === null) sheet.close();
+    else if (s.main === null) closeSheet();
   }
   $(sheet, 'data-goal-load').addEventListener('click', () => void loadLatest());
   $(sheet, 'data-goal-copy').addEventListener('click', async () => {
@@ -473,24 +474,26 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     s.dirty = false;
     await s.saving;
     if (s.revision !== null) await publishing.remove(s.draftId);
-    session = null;
-    sheet.close();
+    if (session === s) session = null;
+    closeSheet();
   });
 
   publishButton.addEventListener('click', async () => {
     const s = session;
     if (!s) return;
     await flush(s);
-    if (s.conflict || s.failed) return;
-    sheet.close();
+    if (s.conflict || s.failed || session !== s) return;
+    closeSheet();
     options.publish([s.key]);
   });
 
-  sheet.addEventListener('close', () => {
+  // A sheet's session ends the moment the sheet closes, whichever way it closes. The dialog's close event comes later,
+  // as a task: by then the sheet may already be open for another goal, whose session that event must not end.
+  function endSession() {
     const s = session;
-    publishing.editing(null);
     if (!s) return;
     session = null;
+    publishing.editing(null);
     leftover = s;
     // What was typed last is saved after the sheet closes, before the page may be left.
     void flush(s).finally(() => {
@@ -498,10 +501,20 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       options.changed();
       render();
       // The focus goes back to the goal the sheet was for, drawn anew, or to 新增目标 for a draft deleted.
-      if (!document.activeElement || document.activeElement === document.body) {
+      if (!sheet.open && (!document.activeElement || document.activeElement === document.body)) {
         (list.querySelector<HTMLElement>(`[data-goal-key="${s.key}"] .console-goal-open`) ?? addButton).focus({ preventScroll: true });
       }
     });
+  }
+  function closeSheet() {
+    endSession();
+    if (sheet.open) sheet.close();
+  }
+  $(sheet, 'data-goal-close').addEventListener('click', closeSheet);
+  // Escape: the browser closes the sheet right after this event.
+  sheet.addEventListener('cancel', endSession);
+  sheet.addEventListener('close', () => {
+    if (!sheet.open) endSession();
   });
 
   const unsubscribe = publishing.on(render);

@@ -1204,10 +1204,12 @@ try {
   await until(text('[data-goal-error="title.en"]') + " === '请填写英文目标。' && document.querySelector('[data-goal-publish]').disabled", 'the missing English title');
   await type('#goal-title-en', 'The first goal, reworded');
   await until("!document.querySelector('[data-goal-publish]').disabled", 'the goal ready to publish again');
-  await click('[data-goal-close]');
-  await until('!' + goalSheetOpen + ' && ' + publishLabel + " === '发布 · 2'", 'two changes waiting');
-  await click('[data-goal-add]');
-  await until(goalSheetOpen + ' && ' + text('[data-goal-title]') + " === '新目标 #5'", 'a new goal with the smallest free ID');
+  // One sheet closed and the next opened at once. The browser delivers a dialog's close event later, as a task; on a
+  // slow machine the first sheet's arrived after the new goal's sheet had opened and ended its session, so the new goal
+  // was never saved. Here that late event is delivered on purpose.
+  await evaluate("document.querySelector('[data-goal-close]').click(), document.querySelector('[data-goal-add]').click(), true");
+  await until(goalSheetOpen + ' && ' + text('[data-goal-title]') + " === '新目标 #5' && " + publishLabel + " === '发布 · 2'", 'a new goal with the smallest free ID, two changes waiting');
+  await evaluate("document.querySelector('[data-goal-sheet]').dispatchEvent(new Event('close')), true");
   await type('#goal-title-zh', '第五个目标');
   await type('#goal-title-en', 'The fifth goal');
   await click('[data-goal-close]');
