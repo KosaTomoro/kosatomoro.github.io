@@ -1,4 +1,5 @@
 import { getCollection, type CollectionEntry } from 'astro:content';
+import { charCount, isPostSlug, limits } from './content-schema';
 import { isoDateTime } from './dates';
 import { localPath, tagSlug, type Locale } from '../i18n';
 
@@ -16,7 +17,19 @@ export async function getPosts(locale: Locale = 'zh'): Promise<Post[]> {
   // The Chinese route is a single [slug] segment, so a nested file can never get a page.
   const nested = posts.find(post => post.id.includes('/'));
   if (nested) throw new Error(`Move src/content/blog/${nested.id}.md to the top level of src/content/blog; post URLs cannot contain "/".`);
-  const byId = new Map(translations.map(entry => [entry.id, entry]));
+  // The file name is the article's permanent address.
+  const badName = posts.find(post => !isPostSlug(post.id));
+  if (badName) throw new Error(`Rename src/content/blog/${badName.id}.md: an article's file name is its address, so it must start with a letter, use only lower-case letters, digits and hyphens, have at most ${limits.post.slug} characters and not be "category" or "page".`);
+  const published = new Set(posts.map(post => post.id));
+  const byId = new Map(translations.filter(entry => published.has(entry.id)).map(entry => [entry.id, entry]));
+  // A published article, and a published translation of one, needs text within its limit.
+  const checkText = (file: string, body: string | undefined, max: number) => {
+    if (!body?.trim()) throw new Error(`${file} is published but has no text.`);
+    const count = charCount(body);
+    if (count > max) throw new Error(`${file} has ${count} characters; an article may have at most ${max}.`);
+  };
+  for (const post of posts) checkText(`src/content/blog/${post.id}.md`, post.body, limits.post.body.zh);
+  for (const entry of byId.values()) checkText(`src/content/en/${entry.id}.md`, entry.body, limits.post.body.en);
   return posts.flatMap((post): Post[] => {
     const translation = byId.get(post.id);
     if (locale === 'en' && !translation) return [];

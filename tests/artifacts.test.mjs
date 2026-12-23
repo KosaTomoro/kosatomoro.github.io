@@ -4,6 +4,10 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { builtPages, checkLinks } from './links.mjs';
+import { site } from '../src/config.ts';
+// What each page should show comes from the content itself (tests/content.mjs), so editing content never means
+// editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
+import { curiosities, englishTagSlug, escapeHtml, experience, hasHeadings, hidden, lifeList, monthLabel, plainLines, posts, profile, shanghaiMidnight, translations, videos } from './content.mjs';
 
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
@@ -15,25 +19,43 @@ const isEnglish = (file) => file === root || file.startsWith(join(dist, 'en') + 
 // /404.html, and the root repeats the English home, whose address is /en/.
 const canonicalPath = (file) => file === root ? '/en/' : '/' + relative(dist, file).split(sep).join('/').replace(/(^|\/)index\.html$/, '$1');
 const primaryNav = (html) => html.match(/<nav class="primary-nav"[^>]*>([^]*?)<\/nav>/)?.[1];
-// Published articles, counted from the build so new posts never need a test edit.
+// The article pages the build made, for comparing with the published sources.
 const articles = (prefix) => readdirSync(join(dist, prefix, 'blog'), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && entry.name !== 'category').map((entry) => entry.name);
+const count = (text, needle) => text.split(needle).length - 1;
+const pattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Every article page in both languages, with what its source says it should show.
+const articlePages = () => [
+  ...posts.map((post) => ({ file: `blog/${post.slug}/index.html`, entry: post, source: post, prefix: '' })),
+  ...translations.map((entry) => ({ file: `en/blog/${entry.slug}/index.html`, entry, source: entry.source, prefix: '/en' })),
+];
 
 test('all internal links, in-page anchors, local assets and alternates resolve', () => checkLinks(dist));
 
-test('reflection essay is published with its source link and closing line', () => {
-  const html = read('blog/what-i-learned-under-pressure/index.html');
-  assert.match(html, /工作这段时间，我在高压里想明白的几件事/);
-  assert.match(html, /datetime="2026-09-10"/);
-  assert.match(html, /href="https:\/\/www\.anthropic\.com\/claude-opus-5-5"/);
-  assert.match(html, /内寻思考，放肆表达/);
-  assert.match(html, /class="article-content has-toc"/);
-  assert.match(html, /<body class="article-page">/);
-  assert.ok(html.indexOf('class="article-toc"') < html.indexOf('class="article-reading"'), 'Table of contents should precede the reading column');
-  assert.doesNotMatch(html, /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
-  assert.equal((html.match(/返回文章列表/g) ?? []).length, 1);
-  assert.match(read('blog/index.html'), /href="\/blog\/what-i-learned-under-pressure\/"/);
-  assert.match(read('rss.xml'), /https:\/\/kosatomoro\.space\/blog\/what-i-learned-under-pressure\//);
+// Each published article is checked against its own Markdown file: the page shows that article's title,
+// description, date, links and text, in its own language, with the furniture the layout promises.
+test('every published article shows its own title, date, links and text', () => {
+  const blogs = { '': read('blog/index.html'), '/en': read('en/blog/index.html') };
+  assert.equal(count(blogs[''], 'class="post-row"'), posts.length, 'the blog lists every published article once');
+  assert.equal(count(blogs['/en'], 'class="post-row"'), translations.length, 'the English blog lists every published translation once');
+  if (!posts.length) assert.match(blogs[''], /class="empty-state"/, 'with no article the blog says so');
+  if (!translations.length) assert.match(blogs['/en'], /class="empty-state"/, 'with no translation the English blog says so');
+  for (const { file, entry, source, prefix } of articlePages()) {
+    const html = read(file);
+    assert.ok(html.includes(`<h1 data-pagefind-meta="title">${escapeHtml(entry.data.title)}</h1>`), `${file}: its own title`);
+    assert.ok(html.includes(`data-pagefind-meta="description">${escapeHtml(entry.data.description)}</p>`), `${file}: its own description`);
+    assert.ok(html.includes(`datetime="${source.data.date}"`), `${file}: its date`);
+    for (const [, url] of entry.body.matchAll(/\]\((https?:\/\/[^)\s]+)/g)) assert.ok(html.includes(`href="${escapeHtml(url)}"`), `${file}: a link to ${url}`);
+    const lines = plainLines(entry.body);
+    for (const line of new Set([lines[0], lines.at(-1)].filter(Boolean))) assert.ok(html.includes(escapeHtml(line)), `${file}: the text “${line.slice(0, 40)}…”`);
+    assert.match(html, hasHeadings(entry.body) ? /class="article-content has-toc"/ : /class="article-content"/, `${file}: contents exactly when the article has headings`);
+    assert.match(html, /<body class="article-page">/);
+    if (hasHeadings(entry.body)) assert.ok(html.indexOf('class="article-toc"') < html.indexOf('class="article-reading"'), `${file}: the contents precede the reading column`);
+    assert.doesNotMatch(html, prefix ? /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/ : /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
+    assert.equal(count(html, prefix ? 'Back to all posts' : '返回文章列表'), 1, `${file}: one way back to the list`);
+    assert.ok(blogs[prefix].includes(`href="${prefix}/blog/${entry.slug}/"`), `${file}: listed on the blog`);
+    assert.ok(read(`${prefix.slice(1)}${prefix ? '/' : ''}rss.xml`).includes(`https://kosatomoro.space${prefix}/blog/${entry.slug}/`), `${file}: in its feed`);
+  }
 });
 
 test('primary navigation keeps the same order across pages and languages', () => {
@@ -115,34 +137,50 @@ test('site metadata and feeds use the production origin', () => {
     assert.doesNotMatch(html.replace(/\sdata-url="[^"]*"/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
   }
   assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
-  assert.match(read('rss.xml'), /Wed, 09 Sep 2026 16:00:00 GMT/);
+  // One item per published article, dated midnight of its day in Shanghai.
+  for (const [feed, entries] of [['rss.xml', posts], ['en/rss.xml', translations]]) {
+    const xml = read(feed);
+    assert.equal(count(xml, '<item>'), entries.length, `${feed}: one item per published article`);
+    for (const entry of entries) {
+      const item = xml.split('<item>').find((part) => part.includes(`/blog/${entry.slug}/</link>`));
+      const date = (entry.source ?? entry).data.date;
+      assert.ok(item?.includes(`<pubDate>${shanghaiMidnight(date).toUTCString()}</pubDate>`), `${feed}: ${entry.slug} dated ${date}`);
+    }
+  }
   assert.match(read('rss.xml'), /<link>https:\/\/kosatomoro\.space\/zh\/<\/link>/);
   assert.match(read('en/rss.xml'), /<link>https:\/\/kosatomoro\.space\/en\/<\/link>/);
   assert.doesNotMatch(read('sitemap-0.xml'), /short-link-sharding/);
   assert.match(read('robots.txt'), /https:\/\/kosatomoro\.space\/sitemap-index.xml/);
 });
 
+// The home page shows src/data/profile.json in each language: the text in order, the avatar in every format the
+// profile names, the birth month and the work history newest first.
 test('home is an about page with the requested minimal navigation', () => {
-  const html = read('zh/index.html');
-  for (const label of ['关于', '文章', '归档', 'List100', 'GitHub']) assert.match(html, new RegExp(`>${label}(?: |<)`));
-  assert.match(html, /你好，欢迎来到我的个人博客/);
-  assert.match(html, /src="\/images\/avatar\.jpg"[^>]+alt="Kosa Tomoro 的头像"/);
-  assert.match(html, /datetime="2002-12">2002\.12/);
-  assert.match(html, /2024\.5 — 2025\.9/);
-  assert.match(html, /2024\.10 — 2025\.4/);
-  assert.match(html, /2025\.6 — 2026\.12/);
-  const periods = [...html.matchAll(/class="experience-period">([^<]+)</g)].map((match) => match[1]);
-  assert.deepEqual(periods, ['2025.6 — 2026.12', '2024.10 — 2025.4', '2024.5 — 2025.9'], 'work experience runs newest first');
-  assert.equal((html.match(/\(AI4SE\)/g) ?? []).length, 2);
-  assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
-  const profile = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
-  assert.doesNotMatch(profile, /github\.com/i);
-  const jobs = [...profile.matchAll(/<strong class="experience-job">([^<]+) \(([^<]+)\)<\/strong><span class="experience-role">\(([^<]+)\)<\/span>/g)].map((match) => match.slice(1).join(' | '));
-  assert.deepEqual(jobs, ['ByteDance | Full-time | AI4SE', 'ByteDance | Intern | AI4SE', 'HikVision | Intern | Software Engineer (Backend)']);
-  assert.match(html, /<p class="intro-line">内寻思考，放肆表达。<\/p>/);
-  assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
-  assert.doesNotMatch(html, /class="about-links"/);
-  assert.doesNotMatch(html, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
+  for (const label of ['关于', '文章', '归档', 'List100', 'GitHub']) assert.match(read('zh/index.html'), new RegExp(`>${label}(?: |<)`));
+  for (const [file, locale, avatarLabel] of [['zh/index.html', 'zh', 'Kosa Tomoro 的头像'], ['en/index.html', 'en', 'Kosa Tomoro’s avatar']]) {
+    const html = read(file);
+    assert.ok(html.includes(`<p class="home-motto">${escapeHtml(profile.motto)}</p>`), `${file}: the motto`);
+    assert.ok(html.includes(`<p class="intro-line">${escapeHtml(profile.personalLine[locale])}</p>`), `${file}: the personal line`);
+    assert.equal(html.match(/<div class="about-body">([\s\S]*?)<\/div>/)?.[1],
+      `<p class="about-welcome">${escapeHtml(profile.welcome[locale])}</p>${profile.intro[locale].map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('')}`,
+      `${file}: the welcome line and every intro paragraph, in order`);
+    assert.match(html, new RegExp(`<img src="${pattern(profile.avatar.jpg)}" width="${profile.avatar.size}" height="${profile.avatar.size}" alt="${pattern(avatarLabel)}"`), `${file}: the avatar`);
+    for (const format of ['avif', 'webp']) {
+      assert.equal(html.includes(`<source srcset="${profile.avatar[format] ?? '-'}" type="image/${format}">`), Boolean(profile.avatar[format]), `${file}: the ${format} avatar exactly when the profile has one`);
+    }
+    assert.ok(html.includes(`datetime="${profile.birth}">${monthLabel(profile.birth)}</time>`), `${file}: the birth month`);
+    const periods = [...html.matchAll(/class="experience-period">([^<]+)</g)].map((match) => match[1]);
+    assert.deepEqual(periods, experience.map((job) => job.period), `${file}: work experience runs newest first`);
+    const aside = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
+    assert.doesNotMatch(aside, /github\.com/i);
+    const jobs = [...aside.matchAll(/<strong class="experience-job">([^<]+) \(([^<]+)\)<\/strong><span class="experience-role">\(([^<]+)\)<\/span>/g)].map((match) => match.slice(1).join(' | '));
+    assert.deepEqual(jobs, experience.map(({ company, status, role }) => escapeHtml(`${company} | ${status} | ${role}`)), `${file}: each job's company, status and role`);
+    // Retired content stays gone.
+    assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
+    assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
+    assert.doesNotMatch(html, /class="about-links"/);
+    assert.doesNotMatch(html, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
+  }
   assert.ok(!existsSync(join(dist, 'projects/index.html')));
 });
 
@@ -190,6 +228,16 @@ test('trivia collection and book-review category publish in both languages', () 
     // The collection may be empty; then the page says so instead of listing nothing.
     if (items.length === 0) assert.match(html, /class="empty-state"/);
     assert.deepEqual(items.map(([, number]) => number), items.map((_, index) => String(index + 1).padStart(2, '0')));
+    // Every visible fact from src/data/curiosities.json, newest first, with its count, topic and paragraphs.
+    const locale = prefix ? 'en' : 'zh';
+    assert.deepEqual(items.map(([, , title]) => title), curiosities.map((entry) => escapeHtml(entry[locale].title)), `${prefix}curiosities: the facts, in order`);
+    const n = curiosities.length;
+    assert.ok(html.includes(`<h2 id="facts-title">${prefix ? 'Small facts' : '小知识'}</h2><p>${prefix ? `${n} ${n === 1 ? 'entry' : 'entries'}` : `${n} 条收藏`}</p>`), `${prefix}curiosities: the count`);
+    for (const entry of curiosities) {
+      assert.ok(html.includes(`<span class="curiosity-topic">${escapeHtml(entry[locale].topic)}</span><time datetime="${entry.date}">`), `${prefix}curiosities: fact ${entry.id}'s topic and date`);
+      for (const paragraph of entry[locale].body.split(/\n{2,}/)) assert.ok(html.includes(`<p>${escapeHtml(paragraph)}</p>`), `${prefix}curiosities: fact ${entry.id}'s text`);
+    }
+    for (const entry of hidden.curiosities) assert.ok(!html.includes(escapeHtml(entry[locale].title)), `${prefix}curiosities: hidden fact ${entry.id} is left out`);
     assert.match(read(`${prefix}blog/index.html`), new RegExp(`href="/${prefix}blog/category/book-notes/"`));
   }
   assert.ok(existsSync(join(dist, 'blog/category/book-notes/index.html')));
@@ -202,6 +250,15 @@ test('Curiosities videos show their own covers and contact YouTube only after a 
   for (const prefix of ['', 'en/']) {
     const html = read(`${prefix}curiosities/index.html`);
     const cards = [...html.matchAll(/<li class="video-card">([\s\S]*?)<\/li>/g)].map(([, card]) => card);
+    // The cards are the visible videos of src/data/videos.json, newest first, each with its own title and tag.
+    const locale = prefix ? 'en' : 'zh';
+    assert.deepEqual(cards.map((card) => card.match(/\/embed\/([\w-]{11})\?/)?.[1]), videos.map((video) => video.youtube), `${prefix}curiosities: the videos, in order`);
+    cards.forEach((card, index) => {
+      const video = videos[index];
+      assert.ok(card.includes(`<h3>${escapeHtml(video[locale].title)}</h3>`) && card.includes(`<span class="curiosity-topic">${escapeHtml(video[locale].tag)}</span>`), `${prefix}curiosities: video ${video.youtube}'s title and tag`);
+      assert.ok(card.includes(`<img src="${video.cover}" alt=""`) && card.includes(`>${video.duration}</time>`), `${prefix}curiosities: video ${video.youtube}'s cover and duration`);
+    });
+    for (const video of hidden.videos) assert.ok(!html.includes(video.youtube) && !html.includes(escapeHtml(video[locale].title)), `${prefix}curiosities: hidden video ${video.youtube} is left out`);
     if (!cards.length) { assert.doesNotMatch(html, /class="video-list"/); continue; }
     assert.match(html, prefix ? /<h2 id="videos-title">Videos<\/h2><p>(\d+) videos?<\/p>/ : /<h2 id="videos-title">影像<\/h2><p>(\d+) 支视频<\/p>/);
     assert.equal(Number(html.match(prefix ? /(\d+) videos?</ : /(\d+) 支视频</)[1]), cards.length, 'the count matches the cards');
@@ -226,7 +283,9 @@ test('Curiosities videos show their own covers and contact YouTube only after a 
 
 test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   const translated = articles('en/');
-  assert.ok(translated.includes('what-i-learned-under-pressure'));
+  // The build made a page for exactly the published articles and translations, drafts and orphans left out.
+  assert.deepEqual(articles('').toSorted(), posts.map((post) => post.slug).toSorted(), 'one Chinese page per published article');
+  assert.deepEqual(translated.toSorted(), translations.map((entry) => entry.slug).toSorted(), 'one English page per published translation');
   for (const slug of translated) {
     assert.ok(articles('').includes(slug), `${slug} has an English page but no Chinese source`);
     const zh = read(`blog/${slug}/index.html`);
@@ -237,21 +296,17 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
     assert.equal((en.match(/<h[23]\b/g) ?? []).length, (zh.match(/<h[23]\b/g) ?? []).length);
     assert.match(read('en/rss.xml'), new RegExp(`https://kosatomoro.space/en/blog/${slug}/`));
   }
-  const english = read('en/blog/what-i-learned-under-pressure/index.html');
-  assert.match(english, /Build a public body of work/);
-  assert.match(english, /Think inward. Express freely./);
-  assert.match(english, /datetime="2026-09-10"/);
-  assert.doesNotMatch(english, /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/);
-  assert.equal((english.match(/Back to all posts/g) ?? []).length, 1);
   for (const prefix of ['', 'en/']) {
     assert.ok(!existsSync(join(dist, `${prefix}blog/short-link-sharding/index.html`)));
     for (const path of [`${prefix}blog/index.html`, `${prefix}archive/index.html`, `${prefix}tags/index.html`, `${prefix}rss.xml`]) {
       assert.doesNotMatch(read(path), /short-link-sharding|短链接分库分表技术方案|Sharding a URL Shortener/);
     }
   }
+  // One search index per language, holding exactly its article pages; a language without articles has none.
   const index = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(index.languages['zh-cn'].page_count, articles('').length);
-  assert.equal(index.languages.en.page_count, translated.length);
+  assert.equal(index.languages['zh-cn']?.page_count ?? 0, articles('').length);
+  assert.equal(index.languages.en?.page_count ?? 0, translated.length);
+  assert.deepEqual(Object.keys(index.languages).filter((language) => !['zh-cn', 'en'].includes(language)), [], 'no other language is indexed');
   const sitemap = read('sitemap-0.xml');
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/zh\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/en\/<\/loc>/);
@@ -259,20 +314,24 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
   assert.doesNotMatch(sitemap, /hreflang=/, 'Locale prefixes are mixed, so the sitemap carries no hreflang pairs');
 });
 
+// Every visible goal of src/data/list100.json, in each language; hidden ones nowhere, their slots left empty.
 test('List100 publishes all confirmed entries in both languages', () => {
+  const marks = { done: '✓', doing: '–', todo: '×' };
+  const done = lifeList.filter((item) => item.status === 'done').length;
   for(const prefix of ['', 'en/']) {
+    const locale = prefix ? 'en' : 'zh';
     const html = read(`${prefix}list-100/index.html`);
-    assert.equal((html.match(/class="life-item"/g) ?? []).length,16);
-    assert.equal((html.match(/data-status="done"/g) ?? []).length,2);
-    assert.equal((html.match(/data-status="todo"/g) ?? []).length,14);
-    assert.equal((html.match(/class="status-mark"/g) ?? []).length,16);
-    assert.match(html,/class="status-mark" aria-hidden="true">✓/);
-    assert.match(html,/class="status-mark" aria-hidden="true">×/);
-    assert.match(html, prefix ? /Release an app of my own/ : /发布一款自己的 App/);
-    assert.match(html, prefix ? /Travel to Europe/ : /去欧洲旅行/);
-    assert.match(html, prefix ? /Walk the Camino de Santiago in Spain/ : /走完西班牙朝圣之路/);
-    assert.match(html, prefix ? /Live in another country\/region/ : /居住在其他国家\/地区/);
-    assert.match(html, prefix ? /Propose to my partner and get married/ : /跟我爱人求婚并结婚/);
+    assert.equal(count(html, 'class="life-item"'), lifeList.length, `${prefix}list-100: one row per visible goal`);
+    for (const status of ['done', 'doing', 'todo']) assert.equal(count(html, `data-status="${status}"`), lifeList.filter((item) => item.status === status).length, `${prefix}list-100: ${status} rows`);
+    assert.equal(count(html, 'class="status-mark"'), lifeList.length);
+    for (const status of new Set(lifeList.map((item) => item.status))) assert.ok(html.includes(`class="status-mark" aria-hidden="true">${marks[status]}`), `${prefix}list-100: the ${status} mark`);
+    assert.ok(html.includes(`<p class="progress-count"><strong>${done}</strong>`), `${prefix}list-100: the finished count`);
+    assert.ok(read(prefix ? 'en/index.html' : 'zh/index.html').includes(`home-progress-value"><strong>${String(done).padStart(2, '0')}</strong>`), `the ${locale} home page's List100 count`);
+    for (const item of lifeList) {
+      if (item.description) assert.ok(html.includes(`<p>${escapeHtml(item.description[locale])}</p>`), `${prefix}list-100: #${item.id}'s description`);
+      if (item.completed) assert.ok(html.includes(`<time datetime="${item.completed}">${item.completed}</time>`), `${prefix}list-100: #${item.id}'s completion date`);
+    }
+    for (const item of hidden.list100) assert.ok(!html.includes(escapeHtml(item.title[locale])), `${prefix}list-100: hidden #${item.id} is left out`);
     assert.doesNotMatch(html,/示例条目|Illustrative entry|用 AI 做出一个|Build an AI product/);
     assert.doesNotMatch(html,/life-toolbar|data-life-filter|class="status-text"|从这里开始，留下思考与生活的记录|A place to leave a record of thoughts and everyday life/);
     assert.doesNotMatch(html,/Chip Huyen|灵感来自|Inspired by/);
@@ -291,10 +350,8 @@ test('List100 lists finished entries first and numbers rows by position', () => 
     assert.deepEqual(rows.map(row => row.number), rows.map((_, index) => String(index + 1).padStart(2, '0')), 'Row numbers should run 01, 02, 03… without gaps');
     const statuses = rows.map(row => row.status);
     assert.deepEqual(statuses, statuses.toSorted((a, b) => rank[a] - rank[b]), 'Rows should run done, doing, todo');
-    // Row 02 is ID 14: it is finished, so it moves ahead of the unfinished IDs 2–13.
-    assert.deepEqual(rows.slice(0, 3).map(row => row.title), prefix
-      ? ['Build a personal blog of my own', 'Find the love of my life', 'Release an app of my own']
-      : ['拥有自己的个人博客', '找到人生伴侣', '发布一款自己的 App']);
+    // The rows are the visible goals in that order: finished ones move ahead of unfinished lower IDs.
+    assert.deepEqual(rows.map((row) => `${row.status} ${row.title}`), lifeList.map((item) => `${item.status} ${escapeHtml(item.title[prefix ? 'en' : 'zh'])}`), 'Rows should be the visible goals, in display order');
     const grid = html.match(/<span class="list-progress numbered"[^>]*>((?:<span(?: class="\w+")?>\d*<\/span>){100})<\/span>/);
     assert.ok(grid, 'The numbered grid should hold exactly 100 cells');
     const cells = [...grid[1].matchAll(/<span(?: class="(\w+)")?>(\d*)<\/span>/g)].map(([, status = '', number]) => ({ status, number }));
@@ -320,7 +377,8 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     return gzip(page) + assets.reduce((sum, asset) => sum + gzip(asset), 0);
   };
   // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom.
-  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000, 'blog/what-i-learned-under-pressure/index.html': 26_000, 'en/blog/what-i-learned-under-pressure/index.html': 26_000 };
+  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000 };
+  for (const { file } of articlePages()) budgets[file] = 26_000;
   for (const [page, budget] of Object.entries(budgets)) assert.ok(weight(page) <= budget, `${page} weighs ${weight(page)} B gzip, over its ${budget} B budget`);
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
@@ -340,9 +398,13 @@ test('English tag pages have English addresses', () => {
   for (const file of pages.filter(isEnglish)) {
     for (const [, href] of readFileSync(file, 'utf8').matchAll(/href="(\/en\/tags\/[^"]*)"/g)) assert.match(href, /^\/en\/tags\/([a-z0-9-]+\/)?$/, `${file}: ${href}`);
   }
-  assert.ok(existsSync(join(dist, 'en/tags/career/index.html')));
-  assert.match(read('tags/职业思考/index.html'), /hreflang="en" href="https:\/\/kosatomoro\.space\/en\/tags\/career\/"/);
-  assert.match(read('en/tags/career/index.html'), /hreflang="zh-CN" href="https:\/\/kosatomoro\.space\/tags\/%E8%81%8C%E4%B8%9A%E6%80%9D%E8%80%83\/"/);
+  // Each tag of a published translation has an English page at its English slug, paired with its Chinese page.
+  for (const tag of new Set(translations.flatMap((entry) => entry.source.data.tags ?? []))) {
+    const slug = englishTagSlug(tag);
+    assert.ok(existsSync(join(dist, `en/tags/${slug}/index.html`)), `en/tags/${slug}/ for the tag ${tag}`);
+    assert.ok(read(`tags/${tag}/index.html`).includes(`hreflang="en" href="https://kosatomoro.space/en/tags/${slug}/"`), `tags/${tag}/ points at its English page`);
+    assert.ok(read(`en/tags/${slug}/index.html`).includes(`hreflang="zh-CN" href="https://kosatomoro.space/tags/${encodeURIComponent(tag)}/"`), `en/tags/${slug}/ points back at tags/${tag}/`);
+  }
 });
 
 test('structured data, sitemap and feeds describe the content', () => {
@@ -351,15 +413,17 @@ test('structured data, sitemap and feeds describe the content', () => {
     const [data] = ld(page);
     assert.deepEqual(data['@graph'].map((node) => node['@type']), ['WebSite', 'Person'], page);
   }
-  for (const page of ['blog/what-i-learned-under-pressure/index.html', 'en/blog/what-i-learned-under-pressure/index.html']) {
-    const [post] = ld(page);
-    assert.equal(post['@type'], 'BlogPosting');
-    assert.equal(post.datePublished, '2026-09-10T00:00:00+08:00');
+  for (const { file, entry, source } of articlePages()) {
+    const [post] = ld(file);
+    assert.equal(post['@type'], 'BlogPosting', file);
+    assert.equal(post.headline, entry.data.title, `${file}: headline`);
+    assert.equal(post.datePublished, `${source.data.date}T00:00:00+08:00`, `${file}: datePublished`);
     assert.match(post.url, /^https:\/\/kosatomoro\.space\//);
   }
   assert.equal(ld('blog/index.html').length, 0);
-  assert.match(read('en/index.html'), /<title>Kosa Tomoro · Notes and reflections<\/title>/);
-  assert.match(read('zh/index.html'), /<title>Kosa Tomoro · 记录与思考<\/title>/);
+  // The home page is titled by the name and the profile's tagline in its language.
+  assert.ok(read('en/index.html').includes(`<title>${escapeHtml(`${site.name} · ${profile.tagline.en}`)}</title>`));
+  assert.ok(read('zh/index.html').includes(`<title>${escapeHtml(`${site.name} · ${profile.tagline.zh}`)}</title>`));
   const sitemap = read('sitemap-0.xml');
   for (const path of ['search/', 'en/search/', 'en/not-found/', 'ideas/admin/']) assert.doesNotMatch(sitemap, new RegExp(`<loc>https://kosatomoro\\.space/${path}</loc>`), path);
   for (const file of pages) {
@@ -368,12 +432,15 @@ test('structured data, sitemap and feeds describe the content', () => {
     const canonical = html.match(/rel="canonical" href="([^"]+)"/)?.[1];
     assert.ok(!sitemap.includes(`<loc>${canonical}</loc>`), `${canonical} is noindex but listed in the sitemap`);
   }
-  // Midnight on 10 September in Shanghai, which the sitemap library writes in UTC.
-  assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/blog\/what-i-learned-under-pressure\/<\/loc><lastmod>2026-09-09T16:00:00\.000Z<\/lastmod>/);
+  // Each article is listed with its last change, midnight in Shanghai written in UTC by the sitemap library.
+  for (const { entry, source, prefix } of articlePages()) {
+    const changed = shanghaiMidnight(source.data.updated ?? source.data.date).toISOString();
+    assert.ok(sitemap.includes(`<loc>https://kosatomoro.space${prefix}/blog/${entry.slug}/</loc><lastmod>${changed}</lastmod>`), `the sitemap lists ${prefix}/blog/${entry.slug}/ changed ${changed}`);
+  }
   for (const [feed, self] of [['rss.xml', 'https://kosatomoro.space/rss.xml'], ['en/rss.xml', 'https://kosatomoro.space/en/rss.xml']]) {
     const xml = read(feed);
     assert.match(xml, new RegExp(`<atom:link href="${self.replaceAll('.', '\\.')}" rel="self" type="application/rss\\+xml"/>`));
-    assert.match(xml, /<content:encoded>/, `${feed} should carry the full text`);
+    assert.equal(count(xml, '<content:encoded>'), count(xml, '<item>'), `${feed} should carry the full text of every item`);
     // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
     assert.doesNotMatch(xml, /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
   }

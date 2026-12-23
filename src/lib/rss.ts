@@ -1,5 +1,6 @@
 import rss from '@astrojs/rss';
 import { site } from '../config';
+import { profile } from '../data/profile';
 import { contentEntry, getPosts, postUrl, rssDate } from './posts';
 import { copy, htmlLanguage, localPath, tagName, type Locale } from '../i18n';
 
@@ -15,7 +16,7 @@ export async function makeFeed(locale: Locale) {
   const self = new URL(localPath('/rss.xml', locale), site.url).href;
   return rss({
     // Each feed points readers at its own home; the site root opens in English.
-    title: `${site.name} · ${t.blog}`, description: t.description, site: new URL(localPath('/', locale), site.url).href,
+    title: `${site.name} · ${t.blog}`, description: profile.description[locale], site: new URL(localPath('/', locale), site.url).href,
     xmlns: { atom: 'http://www.w3.org/2005/Atom' },
     items: posts.map((post) => {
       const html = contentEntry(post).rendered?.html;

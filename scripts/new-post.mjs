@@ -3,8 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 const slug = process.argv[2];
 const english = process.argv.includes('--en');
-if (!slug || !/^[a-z][a-z0-9-]*$/.test(slug) || ['category', 'page'].includes(slug)) {
-  console.error('用法：npm run new -- my-first-post [--en]（小写字母开头，仅使用字母、数字和短横线）');
+if (!slug || !/^[a-z][a-z0-9-]*$/.test(slug) || slug.length > 60 || ['category', 'page'].includes(slug)) {
+  console.error('用法：npm run new -- my-first-post [--en]（小写字母开头，仅使用字母、数字和短横线，最多 60 个字符）');
   process.exit(1);
 }
 const directory = english ? 'en' : 'blog';

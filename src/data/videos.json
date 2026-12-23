@@ -1,0 +1,30 @@
+[
+  {
+    "youtube": "4K1mHQfDgiA",
+    "date": "2026-05-27",
+    "duration": "2:35",
+    "cover": "/images/videos/4K1mHQfDgiA.webp",
+    "zh": {
+      "tag": "旅行",
+      "title": "川西四姑娘山一日游"
+    },
+    "en": {
+      "tag": "Travel",
+      "title": "A Day at Mount Siguniang"
+    }
+  },
+  {
+    "youtube": "kOX6pTQpDVw",
+    "date": "2026-02-06",
+    "duration": "3:16",
+    "cover": "/images/videos/kOX6pTQpDVw.webp",
+    "zh": {
+      "tag": "旅行",
+      "title": "香港vlog"
+    },
+    "en": {
+      "tag": "Travel",
+      "title": "Hong Kong Vlog"
+    }
+  }
+]

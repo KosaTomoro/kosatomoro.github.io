@@ -1,20 +1,28 @@
-// Exercise the actual static routes using an isolated copy; never mutate real posts.
-import { mkdtempSync, mkdirSync, cpSync, symlinkSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+// Exercise the actual static routes using an isolated copy; never mutate real posts or data.
+import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { checkLinks } from '../tests/links.mjs';
+import { linkNodeModules } from './link-node-modules.mjs';
 
 const root = resolve('.');
 const work = mkdtempSync(join(tmpdir(), 'kosa-content-test-'));
 const rowCount = (html) => (html.match(/class="post-row"/g) ?? []).length;
 const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
-// The project's own build script, so a step dropped from it (image sizing, Pagefind) fails here.
+// The project's own build script, so a step dropped from it (article check, image sizing, search index) fails here.
 const npm = process.env.npm_execpath;
 const siteBuild = () => spawnSync(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'run', 'build'], { cwd: work, encoding: 'utf8', env });
 // Content the build refuses stops Astro itself, so the refusal checks skip the steps after it.
 const astroBuild = () => spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], { cwd: work, encoding: 'utf8', env });
+// The artifact tests again, on this fixture site: they read what to expect from the content, so they must pass
+// whatever the content is, an empty site included.
+const artifactTests = (label) => {
+  const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs')).map((name) => join('tests', name));
+  const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });
+  assert.equal(result.status, 0, `The artifact tests fail on ${label}:\n${result.stdout.slice(-6000)}${result.stderr}`);
+};
 // Replace the first match in a copied file and return a function that puts the file back.
 const edit = (file, from, to) => {
   const before = readFileSync(file, 'utf8');
@@ -22,9 +30,18 @@ const edit = (file, from, to) => {
   writeFileSync(file, before.replace(from, to));
   return () => writeFileSync(file, before);
 };
+// Change a copied JSON file through a function and return a function that puts it back.
+const editJson = (file, change) => {
+  const before = readFileSync(file, 'utf8');
+  writeFileSync(file, `${JSON.stringify(change(JSON.parse(before)), null, 2)}\n`);
+  return () => writeFileSync(file, before);
+};
+const dataFile = (name) => join(work, 'src/data', `${name}.json`);
 try {
-  for (const file of ['src', 'public', 'scripts', 'package.json', 'astro.config.mjs', 'tsconfig.json', 'pagefind.yml']) cpSync(join(root, file), join(work, file), { recursive: true });
-  symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
+  for (const file of ['src', 'public', 'scripts', 'tests', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
+  // The packages, but not the checkout's Astro cache: the fixture builds neither read the real site's content
+  // store nor leave theirs behind.
+  linkNodeModules(root, work);
   // Keep these scenarios stable as real articles are added in the future.
   rmSync(join(work, 'src/content/blog'), { recursive: true });
   mkdirSync(join(work, 'src/content/blog'), { recursive: true });
@@ -39,6 +56,16 @@ try {
   const words = (n) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
   post('fixture-tech-1', '技术', false, '2026-01-01', undefined,
     `\n- A step\n\n  ~~~text\n  ${words(300)}\n  ~~~\n\n\`\`\`\`markdown\n\`\`\`js\n\`\`\`\n${words(300)}\n\`\`\`\`\n`);
+  // Everything Markdown produces here must pass the build's article check: a code block with syntax colours, a
+  // table with aligned columns, a task list, footnotes, a smaller heading, a rule, a quote and struck text.
+  post('fixture-tech-2', '技术', false, '2026-01-02', undefined, [
+    '', '## Markdown', '', '### Code', '', '```js', 'const answer = 42; // the answer', 'console.log(`${answer}`);', '```', '',
+    '#### Lists', '', '3. three', '4. four', '   - nested', '', '- [x] done', '- [ ] open', '',
+    '| Left | Centre | Right |', '|:-----|:------:|------:|', '| a | b | c |', '',
+    '> A quote with ~~struck~~ text, `code` and a [link](https://example.com/ "Example").', '', '---', '',
+    'A note[^note] and a line  ', 'break, then an [anchor](#markdown) and a [site link](/blog/).', '',
+    '[^note]: The footnote, with a [link](mailto:someone@example.com).', '',
+  ].join('\n'));
   // Tags named like utility pages must still reach the sitemap. fixture-life is translated, so its
   // tags need English addresses: plain lower-case words are their own.
   post('fixture-life', '生活', false, '2026-02-01', 'fixture-tag, search, not-found');
@@ -47,8 +74,9 @@ try {
   // only a header with a non-square size, which is all the build reads; alt and title text contain '>'.
   const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
   const le = (n, bytes) => { const b = Buffer.alloc(bytes); b.writeUIntLE(n, 0, bytes); return b; };
+  const png = (width, height) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), u32(13), Buffer.from('IHDR'), u32(width), u32(height), Buffer.alloc(5)]);
   const fixtureImages = {
-    'wide.png': [Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), u32(13), Buffer.from('IHDR'), u32(500), u32(300), Buffer.alloc(5)]), 500, 300],
+    'wide.png': [png(500, 300), 500, 300],
     'tall.gif': [Buffer.concat([Buffer.from('GIF89a'), le(120, 2), le(340, 2), Buffer.alloc(4)]), 120, 340],
     'wide.webp': [Buffer.concat([Buffer.from('RIFF'), le(24, 4), Buffer.from('WEBPVP8X'), le(10, 4), Buffer.alloc(4), le(639, 3), le(359, 3), Buffer.alloc(2)]), 640, 360],
     'wide.jpg': [Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 200, 0x01, 0x2c]), Buffer.alloc(16)]), 300, 200],
@@ -70,12 +98,28 @@ try {
   translate('draft-never-publish'); // A published translation cannot expose a draft source.
   translate('orphan-translation'); // A translation without a source cannot become a page.
   translate('fixture-tech-11', true);
-  // The real List100 may link real articles, which this site does not have. Link two fixtures
-  // instead: one translated, one whose translation is still a draft.
-  const listFile = join(work, 'src/data/list100.ts');
-  writeFileSync(listFile, readFileSync(listFile, 'utf8').replace(/\bpost:\s*(['"])[^'"]*\1,?/g, ''));
-  edit(listFile, /\bid: 1,/, "id: 1, post: 'fixture-life',");
-  edit(listFile, /\bid: 2,/, "id: 2, post: 'fixture-tech-11',");
+
+  // Data fixtures, added to whatever the real files hold. Each list gets entries of its own, so no check depends on
+  // the real content, and a hidden entry that must not reach any page.
+  const hiddenText = ['隐藏的示例视频', 'Hidden fixture video', 'hiddenVid01', '隐藏的小知识', 'Hidden fixture fact', '隐藏的目标', 'Hidden fixture goal'];
+  writeFileSync(join(work, 'public/images/videos/fixture-video.png'), png(1280, 720));
+  editJson(dataFile('videos'), (videos) => [...videos,
+    { youtube: 'fixtureVid1', date: '2026-02-04', duration: '1:05', cover: '/images/videos/fixture-video.png', zh: { tag: '夹具', title: '示例视频' }, en: { tag: 'Fixture', title: 'Fixture video' } },
+    { youtube: 'hiddenVid01', date: '2026-02-05', duration: '2:00', cover: '/images/videos/hidden.png', zh: { tag: '夹具', title: '隐藏的示例视频' }, en: { tag: 'Fixture', title: 'Hidden fixture video' }, hidden: true }]);
+  const factIds = JSON.parse(readFileSync(dataFile('curiosities'), 'utf8')).map((entry) => entry.id);
+  const fixtureFact = Math.max(0, ...factIds) + 1;
+  editJson(dataFile('curiosities'), (facts) => [...facts,
+    { id: fixtureFact, date: '2026-02-03', zh: { topic: '夹具', title: '示例小知识', body: '第一段。\n\n第二段。' }, en: { topic: 'Fixture', title: 'Fixture fact', body: 'One paragraph.\n\nAnother.' } },
+    { id: fixtureFact + 1, date: '2026-02-03', zh: { topic: '夹具', title: '隐藏的小知识', body: '不应出现。' }, en: { topic: 'Fixture', title: 'Hidden fixture fact', body: 'Must not appear.' }, hidden: true }]);
+  // The real List100 may link real articles, which this site does not have, so those links go. Three free IDs from
+  // the top: one goal links a translated article, one an article whose translation is still a draft, one is hidden.
+  const used = new Set(JSON.parse(readFileSync(dataFile('list100'), 'utf8')).map((item) => item.id));
+  const [lifeId, techId, hiddenId] = Array.from({ length: 100 }, (_, index) => 100 - index).filter((id) => !used.has(id));
+  editJson(dataFile('list100'), (items) => [...items.map(({ post: _link, ...item }) => item),
+    { id: lifeId, status: 'done', title: { zh: '示例目标', en: 'Fixture goal' }, description: { zh: '示例说明', en: 'A fixture description' }, completed: '2026-02-02', post: 'fixture-life' },
+    { id: techId, status: 'doing', title: { zh: '进行中的示例目标', en: 'Fixture goal in progress' }, post: 'fixture-tech-11' },
+    { id: hiddenId, status: 'done', title: { zh: '隐藏的目标', en: 'Hidden fixture goal' }, hidden: true }]);
+
   const build = siteBuild();
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const read = (path) => readFileSync(join(work, 'dist', path), 'utf8');
@@ -146,6 +190,11 @@ try {
   const codePost = read('blog/fixture-tech-1/index.html');
   assert.match(codePost, /约 1 分钟/, 'code blocks should not count towards reading time');
   assert.doesNotMatch(codePost, /约 [2-9]\d* 分钟/);
+  // The Markdown fixture passed the article check with each of its constructs in place.
+  const markdown = read('blog/fixture-tech-2/index.html');
+  for (const construct of ['<pre class="astro-code', 'style="color:var(--astro-code-', '<th style="text-align: center">', 'class="contains-task-list"', 'data-footnotes', '<h4 id=', '<hr>', '<del>', '<ol start="3">']) {
+    assert.ok(markdown.includes(construct), `the Markdown fixture should render ${construct}`);
+  }
   // Utility pages leave the sitemap because they are noindex, not by name, so tag pages that share
   // their name stay listed.
   const sitemap = read('sitemap-0.xml');
@@ -159,14 +208,25 @@ try {
   const englishList = read('en/list-100/index.html');
   assert.match(englishList, /href="\/en\/blog\/fixture-life\/"/);
   assert.doesNotMatch(englishList, /fixture-tech-11/, 'the English List100 must not link an article whose translation is a draft');
+  // Hidden entries reach no page, feed, index, script or stylesheet; their IDs stay taken (tested below).
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]);
+  for (const file of walk(join(work, 'dist')).filter((name) => /\.(?:html|xml|json|txt|js|css)$/.test(name))) {
+    const text = readFileSync(file, 'utf8');
+    for (const hidden of hiddenText) assert.ok(!text.includes(hidden), `${file.slice(work.length)} shows the hidden fixture "${hidden}"`);
+  }
+  assert.match(read('curiosities/index.html'), /示例视频/, 'the visible fixture video is shown');
+  assert.match(read('en/curiosities/index.html'), /Fixture fact/, 'the visible fixture fact is shown');
+  artifactTests('the fixture site');
 
   // Content the build must refuse, each with a message that says what to fix.
-  const refuses = (label, change, message) => {
+  const refuses = (label, change, message, check = false) => {
     const undo = change();
     try {
-      const result = astroBuild();
+      let result = astroBuild();
+      // The article check runs on Astro's output, so it needs a build that succeeded first.
+      if (check && result.status === 0) result = spawnSync(process.execPath, ['scripts/check-article-html.mjs', 'dist'], { cwd: work, encoding: 'utf8', env });
       assert.notEqual(result.status, 0, `${label} should stop the build`);
-      assert.match(result.stdout + result.stderr, message, `${label}: unexpected error output`);
+      for (const expected of [message].flat()) assert.match(result.stdout + result.stderr, expected, `${label}: unexpected error output`);
     } finally { undo(); }
   };
   const blogPath = (path) => join(work, 'src/content/blog', path);
@@ -174,21 +234,37 @@ try {
     post('fixture-bad-tag', '技术', false, '2026-02-01', '"C#"');
     return () => rmSync(blogPath('fixture-bad-tag.md'));
   }, /标签不能包含/);
+  refuses('A post with more than eight tags', () => {
+    post('fixture-many-tags', '技术', false, '2026-02-01', 'a, b, c, d, e, f, g, h, i');
+    return () => rmSync(blogPath('fixture-many-tags.md'));
+  }, /标签不能超过 8 个/);
   refuses('A published post in a subfolder', () => {
     mkdirSync(blogPath('nested'));
     post('nested/deep', '技术');
     return () => rmSync(blogPath('nested'), { recursive: true });
   }, /Move src\/content\/blog\/nested\/deep\.md to the top level/);
-  refuses('A curiosity on a day that does not exist', () => edit(join(work, 'src/data/curiosities.ts'), /date: '\d{4}-\d{2}-\d{2}'/, "date: '2026-02-30'"),
+  refuses('A post whose file name cannot be its address', () => {
+    post('Fixture_Name', '技术');
+    return () => rmSync(blogPath('Fixture_Name.md'));
+  }, /Rename src\/content\/blog\/Fixture_Name\.md: an article's file name is its address/);
+  refuses('Raw HTML and a javascript: link in an article', () => {
+    post('fixture-raw-html', '技术', false, '2026-02-01', undefined,
+      '\n# A second title\n\n<div style="position:fixed;inset:0">x</div>\n\n<p style="font-size:80px">big</p>\n\n<style>body{display:none}</style>\n\n<script>alert(1)</script>\n\nText <img src="/images/posts/fixture-raw-html/a.png" alt="a" onerror="alert(2)"> and [a link](javascript:alert(3)).\n\n<iframe src="https://example.com/"></iframe>\n');
+    return () => rmSync(blogPath('fixture-raw-html.md'));
+  }, [/Articles may contain only what Markdown produces/, /src\/content\/blog\/fixture-raw-html\.md: <div>/, /<style>/, /<script>/, /the style attribute on <p>/, /the onerror attribute on <img>/, /the link "javascript:alert\(3\)"/, /<iframe>/, /<h1>/], true);
+  refuses('A fact on a day that does not exist', () => editJson(dataFile('curiosities'), (facts) => facts.map((fact) => fact.id === fixtureFact ? { ...fact, date: '2026-02-30' } : fact)),
     /needs a real YYYY-MM-DD date, got "2026-02-30"/);
   // A whole link pasted where the video's ID belongs would embed a player that cannot load.
-  const videoFile = join(work, 'src/data/videos.ts');
-  if (/youtube: '[\w-]{11}'/.test(readFileSync(videoFile, 'utf8'))) {
-    refuses('A video without its YouTube ID', () => edit(videoFile, /youtube: '([\w-]{11})'/, "youtube: 'https://youtu.be/$1'"),
-      /needs the 11-character YouTube ID from its link/);
-  }
-  refuses('A List100 link to a missing article', () => edit(listFile, "post: 'fixture-life'", "post: 'no-such-post'"),
-    /List100 #1 links to "no-such-post", which is not a published post/);
+  refuses('A video without its YouTube ID', () => editJson(dataFile('videos'), (videos) => videos.map((video) => video.youtube === 'fixtureVid1' ? { ...video, youtube: 'https://youtu.be/fixtureVid1' } : video)),
+    /needs the 11-character YouTube ID from its link/);
+  refuses('A List100 goal without its English title', () => editJson(dataFile('list100'), (items) => items.map((item) => item.id === techId ? { ...item, title: { zh: item.title.zh } } : item)),
+    new RegExp(`List100 #${techId} needs an English title`));
+  refuses('A List100 goal that reuses a hidden goal\'s ID', () => editJson(dataFile('list100'), (items) => [...items, { id: hiddenId, status: 'todo', title: { zh: '新目标', en: 'A new goal' } }]),
+    /List100 IDs must be unique integers from 1 to 100/);
+  refuses('A List100 link to a missing article', () => editJson(dataFile('list100'), (items) => items.map((item) => item.id === lifeId ? { ...item, post: 'no-such-post' } : item)),
+    new RegExp(`List100 #${lifeId} links to "no-such-post", which is not a published post`));
+  refuses('A personal line over its limit', () => editJson(dataFile('profile'), (profile) => ({ ...profile, personalLine: { ...profile.personalLine, zh: '长'.repeat(25) } })),
+    /The profile \(src\/data\/profile\.json\) needs a Chinese personalLine in 24 characters or fewer, not 25/);
   // A tag on a translated post needs an English address of its own that keeps every character.
   const translatedPost = (id, tags) => {
     post(id, '技术', false, '2026-02-01', tags);
@@ -199,7 +275,31 @@ try {
     /The tag "C\+\+" needs an English name and URL slug/);
   refuses('Two tags that share an English address', () => translatedPost('fixture-shared-tag', 'Fixture Tag'),
     /share the English address \/en\/tags\/fixture-tag\//);
-  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, and refused tags, subfolders, impossible dates, videos without a YouTube ID, missing List100 articles and tags without a usable English address.');
+
+  // Taking articles offline never breaks the build: first every translation, then every article.
+  for (const name of readdirSync(join(work, 'src/content/en'))) {
+    const file = join(work, 'src/content/en', name);
+    if (/^draft: false$/m.test(readFileSync(file, 'utf8'))) edit(file, /^draft: false$/m, 'draft: true');
+  }
+  const noTranslations = siteBuild();
+  assert.equal(noTranslations.status, 0, noTranslations.stdout + noTranslations.stderr);
+  assert.equal(JSON.parse(read('pagefind/pagefind-entry.json')).languages.en, undefined, 'with no translation there is no English index');
+  assert.match(read('en/blog/index.html'), /class="empty-state"/);
+  artifactTests('the fixture site with every translation offline');
+  for (const name of readdirSync(join(work, 'src/content/blog'))) {
+    const file = join(work, 'src/content/blog', name);
+    if (/^draft: false$/m.test(readFileSync(file, 'utf8'))) edit(file, /^draft: false$/m, 'draft: true');
+  }
+  // Their List100 links go with them: a goal may only link a published article.
+  editJson(dataFile('list100'), (items) => items.map(({ post: _link, ...item }) => item));
+  const noArticles = siteBuild();
+  assert.equal(noArticles.status, 0, noArticles.stdout + noArticles.stderr);
+  assert.deepEqual(JSON.parse(read('pagefind/pagefind-entry.json')).languages, {}, 'with no article the search index is empty, not the whole site');
+  assert.ok(existsSync(join(work, 'dist/pagefind/pagefind.js')), 'the search page still finds its script');
+  assert.equal(rowCount(read('blog/index.html')), 0);
+  assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
+  artifactTests('the fixture site with no published article');
+  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, Markdown that passes the article check, hidden entries that reach no page, the artifact tests on this site with all its articles, without translations and without articles, and refused tags, tag counts, subfolders, file names, raw HTML, impossible dates, videos without a YouTube ID, goals without English or reusing a hidden ID, missing List100 articles, an over-long profile line and tags without a usable English address.');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

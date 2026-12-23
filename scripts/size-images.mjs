@@ -1,6 +1,7 @@
 // Post images live in public/ (see AGENTS.md), outside Astro's image pipeline. After the build, this gives
 // every root-relative <img> without a size its real width and height, so the text does not jump while it
-// loads, and lets the browser load it lazily. A missing or oversized file stops the build.
+// loads, and lets the browser load it lazily. A missing or oversized file stops the build, and so does a video
+// cover (src/data/videos.json) that is not 16:9.
 // Usage: node scripts/size-images.mjs [dist directory, default ./dist]
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -23,6 +24,9 @@ for (const page of walk(dist).filter((file) => file.endsWith('.html'))) {
     if (bytes > maxBytes) throw new Error(`${where}: the image ${src} is ${Math.round(bytes / 1024)} KB; compress it below ${maxBytes / 1024} KB.`);
     const size = imageSize(readFileSync(file));
     if (!size) throw new Error(`${where}: cannot read the size of ${src}. Use PNG, JPEG, GIF, WebP, AVIF, or an SVG with width and height or a viewBox.`);
+    if (src.startsWith('/images/videos/') && Math.abs(size.width / size.height - 16 / 9) > 0.01) {
+      throw new Error(`${where}: the video cover ${src} is ${size.width}×${size.height}; covers are 16:9, such as 1280×720.`);
+    }
     let extra = ` width="${size.width}" height="${size.height}"`;
     if (!/\sloading="/.test(attributes)) extra += ' loading="lazy"';
     if (!/\sdecoding="/.test(attributes)) extra += ' decoding="async"';

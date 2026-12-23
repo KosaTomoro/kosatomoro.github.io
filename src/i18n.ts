@@ -1,4 +1,6 @@
 import { categories } from './lib/categories';
+import { checkTagName } from './lib/content-schema';
+import tagNames from './data/tags.json';
 
 export type Locale = 'zh' | 'en';
 export const htmlLanguage = (locale: Locale) => locale === 'zh' ? 'zh-CN' : 'en';
@@ -16,20 +18,17 @@ export const videoCount = (count: number, locale: Locale) => locale === 'zh' ? `
 export const curiosityCount = (count: number, locale: Locale) => locale === 'zh' ? `${count} 条收藏` : `${count} ${count === 1 ? 'entry' : 'entries'}`;
 export const categoryName = (category: string, locale: Locale) => locale === 'zh' ? category : categories.find(({ name }) => name === category)?.en ?? category;
 // Every tag that a translated post uses needs an English name and an English URL slug. A tag written in
-// Latin letters (AI, CSS) is its own English name, with a lower-case slug. A Chinese tag missing from
-// this list stops the build instead of showing Chinese on English pages.
-const tagTranslations: Record<string, { name: string; slug: string }> = {
-  '职业思考': { name: 'Career', slug: 'career' },
-  '个人成长': { name: 'Personal growth', slug: 'personal-growth' },
-};
+// Latin letters (AI, CSS) is its own English name, with a lower-case slug. Any other tag takes both from
+// src/data/tags.json, and one missing there stops the build instead of showing Chinese on English pages.
+// An entry is checked when a page uses it, so the Ideas scripts that import this module carry none of this.
+const tagTranslations: Record<string, unknown> = tagNames;
 function englishTag(tag: string) {
-  const known = tagTranslations[tag];
-  if (known) return known;
+  if (Object.hasOwn(tagTranslations, tag)) return checkTagName(tag, tagTranslations[tag]);
   const slug = tag.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
   // Only letters, digits and spaces may be derived automatically: 'C++' or 'Node.js' would lose characters
   // and could share an address with another tag, so they need an explicit entry too.
   if (/\p{Script=Han}/u.test(tag) || !/^[a-z0-9-]+$/.test(slug) || slug !== tag.trim().toLowerCase().replace(/\s+/g, '-')) {
-    throw new Error(`The tag "${tag}" needs an English name and URL slug. Add it to tagTranslations in src/i18n.ts.`);
+    throw new Error(`The tag "${tag}" needs an English name and URL slug. Add it to src/data/tags.json.`);
   }
   return { name: tag, slug };
 }
@@ -43,15 +42,11 @@ const zh = {
   curiositiesEmpty: '还没有收藏。第一条小知识，正在路上。',
   videos: '影像', facts: '小知识', videoDuration: '时长',
   playVideo: '播放视频：{title}', videoPlayer: 'YouTube 视频：{title}', watchOnYouTube: '在 YouTube 观看',
-  description: '记录技术实践、阅读与生活。在这里，让想法慢慢长成文字。',
   nav: '主导航', skip: '跳到正文', newWindow: '（新窗口）',
   switchLight: '切换到浅色主题', switchDark: '切换到深色主题',
   noTranslation: '这篇内容暂时没有英文版本', footer: '保持好奇，持续记录。', shortcuts: '键盘快捷键',
   aboutEyebrow: '关于我', recent: '最近文章',
-  hello: '你好，欢迎来到我的个人博客。',
-  introOne: '我会在这里记录技术实践中的发现，整理对工程问题的思考，也写下一些关于阅读和生活的片段。',
-  introTwo: '写作对我来说，是把零散想法慢慢整理清楚的过程。希望这些文字能留下走过的路，也能偶尔给读到它的人一点启发。',
-  personalLine: '内寻思考，放肆表达。', profile: '个人资料', avatar: 'Kosa Tomoro 的头像',
+  profile: '个人资料', avatar: 'Kosa Tomoro 的头像',
   born: '出生于', experience: '工作经历',
   all: '全部', categories: '文章分类', emptyTitle: '这里的故事，还在路上。',
   emptyIntro: '有了新的发现，就写在这里。', otherWriting: '先读读其他文章',
@@ -89,15 +84,11 @@ const en: Record<keyof typeof zh, string> = {
   curiositiesEmpty: 'Nothing collected yet. The first small fact is on its way.',
   videos: 'Videos', facts: 'Small facts', videoDuration: 'Duration',
   playVideo: 'Play video: {title}', videoPlayer: 'YouTube video: {title}', watchOnYouTube: 'Watch on YouTube',
-  description: 'Notes on software, reading, and everyday life. A place to turn thoughts into words.',
   nav: 'Main navigation', skip: 'Skip to content', newWindow: ' (opens in a new tab)',
   switchLight: 'Switch to light theme', switchDark: 'Switch to dark theme',
   noTranslation: 'This post is not available in English yet', footer: 'Stay curious. Keep writing.', shortcuts: 'Keyboard shortcuts',
   aboutEyebrow: 'A little about me', recent: 'Recent writing',
-  hello: 'Hello, and welcome to my little corner of the web.',
-  introOne: 'I write about things I discover while building software, the engineering problems I think through, and the small moments that reading and everyday life leave behind.',
-  introTwo: 'Writing helps me turn scattered thoughts into something clearer. I hope these pages leave a trace of where I have been—and, occasionally, offer someone else a useful thought.',
-  personalLine: 'Think inward. Express freely.', profile: 'Profile', avatar: 'Kosa Tomoro’s avatar',
+  profile: 'Profile', avatar: 'Kosa Tomoro’s avatar',
   born: 'Born', experience: 'Work experience',
   all: 'All', categories: 'Post categories', emptyTitle: 'Nothing here yet.',
   emptyIntro: 'New posts will appear here.', otherWriting: 'Read other posts',

@@ -1,0 +1,59 @@
+{
+  "tagline": {
+    "zh": "记录与思考",
+    "en": "Notes and reflections"
+  },
+  "description": {
+    "zh": "记录技术实践、阅读与生活。在这里，让想法慢慢长成文字。",
+    "en": "Notes on software, reading, and everyday life. A place to turn thoughts into words."
+  },
+  "motto": "Read, reflect and contemplate.",
+  "personalLine": {
+    "zh": "内寻思考，放肆表达。",
+    "en": "Think inward. Express freely."
+  },
+  "welcome": {
+    "zh": "你好，欢迎来到我的个人博客。",
+    "en": "Hello, and welcome to my little corner of the web."
+  },
+  "intro": {
+    "zh": [
+      "我会在这里记录技术实践中的发现，整理对工程问题的思考，也写下一些关于阅读和生活的片段。",
+      "写作对我来说，是把零散想法慢慢整理清楚的过程。希望这些文字能留下走过的路，也能偶尔给读到它的人一点启发。"
+    ],
+    "en": [
+      "I write about things I discover while building software, the engineering problems I think through, and the small moments that reading and everyday life leave behind.",
+      "Writing helps me turn scattered thoughts into something clearer. I hope these pages leave a trace of where I have been—and, occasionally, offer someone else a useful thought."
+    ]
+  },
+  "avatar": {
+    "jpg": "/images/avatar.jpg",
+    "webp": "/images/avatar.webp",
+    "avif": "/images/avatar.avif",
+    "size": 400
+  },
+  "birth": "2002-12",
+  "experience": [
+    {
+      "start": "2025-06",
+      "end": "2026-12",
+      "company": "ByteDance",
+      "status": "Full-time",
+      "role": "AI4SE"
+    },
+    {
+      "start": "2024-10",
+      "end": "2025-04",
+      "company": "ByteDance",
+      "status": "Intern",
+      "role": "AI4SE"
+    },
+    {
+      "start": "2024-05",
+      "end": "2025-09",
+      "company": "HikVision",
+      "status": "Intern",
+      "role": "Software Engineer (Backend)"
+    }
+  ]
+}

@@ -9,7 +9,7 @@ const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) 
 // Every built page, the site root included: it serves the English home.
 export const builtPages = (dist) => walk(dist).filter((file) => file.endsWith('.html'));
 
-// Internal links, local assets and hreflang alternates must reach built files, and in-page
+// Internal links, local assets (srcset candidates included) and hreflang alternates must reach built files, and in-page
 // anchors (the skip link, table-of-contents entries) must reach an id on the same page.
 export function checkLinks(dist) {
   for (const file of builtPages(dist)) {
@@ -26,6 +26,13 @@ export function checkLinks(dist) {
         assert.ok(html.includes(` id="${id}"`) || html.includes(` id="${decodeURIComponent(id)}"`), `${file}: missing anchor ${value}`);
       } else if (value.startsWith('/') && !value.startsWith('//')) {
         assertBuilt(value);
+      }
+    }
+    // A <source srcset> (the avatar's WebP and AVIF) names one or more candidates, each a URL and a size.
+    for (const [, set] of html.matchAll(/\ssrcset="([^"]+)"/g)) {
+      for (const candidate of set.split(',')) {
+        const url = candidate.trim().split(/\s+/)[0];
+        if (url.startsWith('/') && !url.startsWith('//')) assertBuilt(url);
       }
     }
     for (const [, href] of html.matchAll(/<link rel="alternate" hreflang="[^"]+" href="([^"]+)"/g)) assertBuilt(href);
