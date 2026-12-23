@@ -4,6 +4,7 @@ import Icon from './Icon.astro';
 import ListProgress from './ListProgress.astro';
 import PostList from './PostList.astro';
 import { site } from '../config';
+import { birth, experience, profile } from '../data/profile';
 import { copy, getLocale, localPath } from '../i18n';
 import { getPosts } from '../lib/posts';
 import { lifeList } from '../data/list100';
@@ -18,27 +19,27 @@ const [firstName, ...lastName] = site.name.split(' ');
   <div class="shell about-page">
     <div class="home-kicker">
       <p class="eyebrow">{t.aboutEyebrow}</p>
-      <p class="home-motto">{site.motto}</p>
+      <p class="home-motto">{profile.motto}</p>
     </div>
     <article class="about-hero" aria-labelledby="about-title">
       <header class="about-heading">
         <h1 id="about-title"><span>{firstName}</span>{' '}<span class="name-last">{lastName.join(' ')}</span></h1>
-        <p class="intro-line">{t.personalLine}</p>
+        <p class="intro-line">{profile.personalLine[locale]}</p>
       </header>
       <aside class="about-profile" aria-label={t.profile}>
         <div class="profile-portrait"><picture>
-          <source srcset="/images/avatar.avif" type="image/avif" /><source srcset="/images/avatar.webp" type="image/webp" />
-          <img src={site.avatar} width={site.avatarSize} height={site.avatarSize} alt={t.avatar} fetchpriority="high" />
+          {profile.avatar.avif && <source srcset={profile.avatar.avif} type="image/avif" />}{profile.avatar.webp && <source srcset={profile.avatar.webp} type="image/webp" />}
+          <img src={profile.avatar.jpg} width={profile.avatar.size} height={profile.avatar.size} alt={t.avatar} fetchpriority="high" />
         </picture></div>
         <div class="profile-details">
-          <p class="birth"><span>{t.born}</span><time datetime={site.birthDate}>{site.birth}</time></p>
+          <p class="birth"><span>{t.born}</span><time datetime={birth.datetime}>{birth.label}</time></p>
           <section class="experience" aria-labelledby="experience-title">
             <h2 id="experience-title">{t.experience}</h2>
-            <ol>{site.experience.map(({ period, company, status, role }) => <li><span class="experience-period">{period}</span><strong class="experience-job">{company} ({status})</strong><span class="experience-role">({role})</span></li>)}</ol>
+            <ol>{experience.map(({ period, company, status, role }) => <li><span class="experience-period">{period}</span><strong class="experience-job">{company} ({status})</strong><span class="experience-role">({role})</span></li>)}</ol>
           </section>
         </div>
       </aside>
-      <div class="about-body"><p class="about-welcome">{t.hello}</p><p>{t.introOne}</p><p>{t.introTwo}</p></div>
+      <div class="about-body"><p class="about-welcome">{profile.welcome[locale]}</p>{profile.intro[locale].map((paragraph) => <p>{paragraph}</p>)}</div>
     </article>
     <div class="home-journal">
       {recent.length > 0 && <section class="home-section" aria-labelledby="recent-title">

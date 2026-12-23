@@ -20,7 +20,7 @@
 // Uses an isolated copy of the project, like test-content.mjs, and no extra packages:
 // Chrome is driven over the DevTools protocol with Node's built-in WebSocket.
 import { createServer } from 'node:http';
-import { mkdtempSync, cpSync, symlinkSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, cpSync, symlinkSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, extname, normalize, delimiter, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -196,7 +196,18 @@ let socket;
 try {
   for (const file of ['src', 'public', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(root, file), join(work, file), { recursive: true });
   symlinkSync(join(root, 'node_modules'), join(work, 'node_modules'), 'dir');
-  // An article with a code block, so the copy buttons do not depend on the real posts.
+  // Fixture content only, so these checks never depend on the real posts or videos: one article with a code block
+  // for the copy buttons, and two videos, with covers of their own, for the Curiosities players.
+  for (const folder of ['blog', 'en']) {
+    rmSync(join(work, 'src/content', folder), { recursive: true, force: true });
+    mkdirSync(join(work, 'src/content', folder), { recursive: true });
+  }
+  const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const videos = ['browserVid1', 'browserVid2'].map((youtube, index) => {
+    writeFileSync(join(work, `public/images/videos/${youtube}.png`), cover);
+    return { youtube, date: `2026-02-0${index + 1}`, duration: '1:00', cover: `/images/videos/${youtube}.png`, zh: { tag: '夹具', title: `浏览器视频 ${index + 1}` }, en: { tag: 'Fixture', title: `Browser video ${index + 1}` } };
+  });
+  writeFileSync(join(work, 'src/data/videos.json'), `${JSON.stringify(videos, null, 2)}\n`);
   writeFileSync(join(work, 'src/content/blog/browser-fixture.md'), '---\ntitle: "Browser fixture"\ndescription: "Browser test fixture"\ndate: "2026-02-01"\ncategory: 技术\ntags: [fixture-tag]\ndraft: false\n---\n\n## Code\n\n```js\nconsole.log("copied");\n```\n');
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], {
     cwd: work, encoding: 'utf8',
@@ -368,10 +379,11 @@ try {
   // D. A Curiosities cover plays its video in place: the player takes the cover's box and the focus, a key
   //    meant for the player is no site shortcut, and starting another video puts the first cover back. The
   //    players are pointed at about:blank here, so the test never contacts YouTube; tests/artifacts.test.mjs
-  //    checks the real addresses. It needs two videos in src/data/videos.ts.
+  //    checks the real addresses. The copy holds two fixture videos of its own.
   await open('/curiosities/');
   await until(`document.readyState === 'complete'`, 'the Curiosities page');
-  if (await evaluate(`document.querySelectorAll('.video-media').length`) >= 2) {
+  assert.equal(await evaluate(`document.querySelectorAll('.video-media').length`), 2, 'the Curiosities page should show the two fixture videos');
+  {
     await until(`document.querySelectorAll('.video-cover:not([hidden])').length >= 2`, 'the cover buttons the script shows');
     // On a desktop width the video row keeps to the column: the same edges as the header, the section headings and the facts card.
     // Chrome answers clearDeviceMetricsOverride before the page has its own width back, so a box measured straight

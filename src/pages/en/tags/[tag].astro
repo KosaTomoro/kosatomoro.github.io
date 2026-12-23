@@ -11,7 +11,7 @@ export async function getStaticPaths() {
   for (const tag of tags) {
     const slug = tagSlug(tag, 'en');
     const other = owners.get(slug);
-    if (other) throw new Error(`The tags "${other}" and "${tag}" share the English address /en/tags/${slug}/. Give one of them its own slug in tagTranslations in src/i18n.ts.`);
+    if (other) throw new Error(`The tags "${other}" and "${tag}" share the English address /en/tags/${slug}/. Give one of them its own slug in src/data/tags.json.`);
     owners.set(slug, tag);
   }
   return tags.map(tag => ({ params: { tag: tagSlug(tag, 'en') }, props: { tag } }));
