@@ -116,7 +116,8 @@ export function startConsole(root: HTMLElement) {
     stopPublishing();
     if (editor) {
       // The overview names commits from neither a pull request nor the console once it knows the console's own.
-      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' ? null : publishing.consoleCommits()));
+      // While a publish or undo is unresolved, its commit may be on main before its record says so: wait for it.
+      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()));
       startPublishingFor(editor);
     }
     show(section ?? 'overview');
@@ -131,7 +132,7 @@ export function startConsole(root: HTMLElement) {
     list100 = startList100(root, live, {
       confirm, timeZone, changed: syncUnsaved,
       publish: (keys) => sheet?.open(keys),
-      going: () => sheet?.going() ?? new Set(),
+      mark: (key) => sheet?.mark(key) ?? null,
     });
     sheet = startPublishSheet(root, live, {
       list100, confirm, repo, timeZone,

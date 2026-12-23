@@ -182,17 +182,21 @@ async function readKeepAlive(repo: string, limits: Limits): Promise<KeepAlive> {
  * What a publish needs to follow its commit: the latest runs on main (one request) and, once the run for the commit is
  * under way or done, its jobs (one more). Throws a ReadError as readGitHub does, and honours the same block.
  */
-export async function readProgress(repo: string, sha: string): Promise<{ runs: Run[]; run: Run | null; remaining: number | null; reset: number | null }> {
+export async function readProgress(repo: string, sha: string, held = false): Promise<{ runs: Run[]; run: Run | null; remaining: number | null; reset: number | null }> {
   const blocked = blockedUntil();
   if (Date.now() < blocked) throw { kind: 'rate-limited', reset: blocked } satisfies ReadError;
   const limits: Limits = { remaining: null, reset: null };
   const response = await get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=main&per_page=${runCount}&exclude_pull_requests=true`, limits);
   const runs = (await response.json() as { workflow_runs: RawRun[] }).workflow_runs.map(toRun);
-  // A newer run that deployed carries this commit too, since main only moves forward.
+  // The newest run of this commit (a rerun, or one a person started on it, comes first). When it was cancelled for a
+  // newer push, or (held) the console guard held it back until the owner deploys main, the newest run after it is
+  // followed instead: it is for a later commit, which carries this one too. A run that simply failed is not passed
+  // over: a later run there could be someone running an older commit again.
   const own = runs.find((run) => run.sha === sha) ?? null;
   const index = own ? runs.indexOf(own) : runs.length;
-  const newer = runs.slice(0, index).reverse().find((run) => run.status !== 'completed' || run.conclusion !== 'cancelled') ?? null;
-  const followed = own && own.status === 'completed' && own.conclusion === 'cancelled' && newer ? newer : own;
+  const newer = runs.slice(0, index).find((run) => run.status !== 'completed' || run.conclusion !== 'cancelled') ?? null;
+  const passed = own?.status === 'completed' && (own.conclusion === 'cancelled' || (held && own.conclusion !== 'success'));
+  const followed = own && passed && newer ? newer : own;
   if (followed && followed.status !== 'queued' && followed.status !== 'waiting' && followed.status !== 'pending') followed.jobs = await jobsOf(repo, followed, limits);
   try { localStorage.removeItem(blockKey); } catch {}
   return { runs, run: followed, remaining: limits.remaining, reset: limits.reset };

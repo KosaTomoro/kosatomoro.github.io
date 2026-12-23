@@ -130,7 +130,8 @@ function writeIdea({ p_id, p_body, p_publish, p_revision, p_body_en }) {
 const setUp = { migration: false, function: false, app: false };
 const consoleDatabase = createConsoleDatabase();
 const consoleRpcs = new Set(['save_console_draft', 'delete_console_draft', 'restore_console_draft', 'begin_console_publish', 'stage_console_publish',
-  'finish_console_publish', 'fail_console_publish', 'begin_console_undo', 'revert_console_publish', 'cancel_console_undo', 'set_console_rerun']);
+  'finish_console_publish', 'fail_console_publish', 'mark_console_unknown', 'begin_console_undo', 'stage_console_undo', 'revert_console_publish',
+  'cancel_console_undo', 'set_console_rerun']);
 // The App's key exists only in this process, for this run.
 const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const fixtureGoals = [
@@ -147,9 +148,12 @@ const appGitHub = createGitHubStandIn({
     'src/content/blog/browser-fixture.md': '---\ntitle: "Browser fixture"\ndraft: false\n---\n',
   },
 });
-// How the next run of a console commit ends; a run asked to run again succeeds.
+// How the next run of a console commit ends (success, failure, or guard: held back by the console guard); a run asked
+// to run again succeeds. drop: how many answers to a publish or an undo the browser loses, after the function ran;
+// dropped counts them.
 const runPlan = { next: 'success' };
-let consoleFunction = () => new Response(null, { status: 503 });
+const functionAnswers = { drop: 0, dropped: 0 };
+let consoleFunction = async (_request) => new Response(null, { status: 503 });
 
 const supabase = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -161,6 +165,15 @@ const supabase = createServer(async (request, response) => {
     if (!setUp.function) return response.writeHead(404, { 'Content-Type': 'application/json' }).end('{"code":"NOT_FOUND","message":"Requested function was not found"}');
     const headers = new Headers(Object.entries(request.headers).filter(([, value]) => typeof value === 'string'));
     const answer = await consoleFunction(new Request(`http://127.0.0.1${request.url}`, { method: request.method, headers, body: request.method === 'POST' ? body : undefined }));
+    if (request.method === 'POST' && functionAnswers.drop > 0 && ['publish', 'undo'].includes(JSON.parse(body || '{}').action)) {
+      // The function did its work; its answer breaks off on the way. The headers and part of the body go out first:
+      // with nothing received, Chrome would quietly send the request again on a fresh connection.
+      functionAnswers.drop -= 1;
+      functionAnswers.dropped += 1;
+      response.writeHead(answer.status, Object.fromEntries(answer.headers));
+      response.write('{"ok":');
+      return setTimeout(() => request.socket.destroy(), 50);
+    }
     response.writeHead(answer.status, Object.fromEntries(answer.headers));
     return response.end(Buffer.from(await answer.arrayBuffer()));
   }
@@ -308,7 +321,8 @@ scenarios.failed.commits = [restCommit({ sha: sha('c'), message: 'Change somethi
 // Publishing: main is the App's GitHub stand-in, and every commit on it gets a run, finished by the time anyone asks,
 // as runPlan says; a run asked to run again succeeds.
 const successJobs = (started) => [githubJob('build', started, 53), githubJob('deploy', later(started, 57), 30), githubJob('sign-in-check', later(started, 90), 10)];
-const failedJobs = (started) => [githubJob('build', started, 70, 'failure', 'Run npm run verify'),
+const guardStep = 'Check that a console push changes only console content';
+const failedJobs = (started, step = 'Run npm run verify') => [githubJob('build', started, 70, 'failure', step),
   { name: 'deploy', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] },
   { name: 'sign-in-check', status: 'completed', conclusion: 'skipped', started_at: null, completed_at: null, steps: [] }];
 function publishingScenario() {
@@ -316,14 +330,15 @@ function publishingScenario() {
     if ([...appGitHub.runs.values()].some((run) => run.head_sha === commit.oid)) continue;
     const id = 900 + appGitHub.runs.size;
     const fromConsole = commit.author === 'console-app[bot]';
-    const conclusion = fromConsole ? runPlan.next : 'success';
+    const plan = fromConsole ? runPlan.next : 'success';
     if (fromConsole) runPlan.next = 'success';
-    appGitHub.runs.set(id, { ...githubRun(id, commit.oid, commit.message.split('\n')[0], commit.date, conclusion === 'success' ? 120 : 75, conclusion), run_attempt: 1 });
+    const conclusion = plan === 'success' ? 'success' : 'failure';
+    appGitHub.runs.set(id, { ...githubRun(id, commit.oid, commit.message.split('\n')[0], commit.date, conclusion === 'success' ? 120 : 75, conclusion), run_attempt: 1, failedStep: plan === 'guard' ? guardStep : undefined });
   }
   const runs = [...appGitHub.runs.values()].map((run) => (run.status === 'queued' ? Object.assign(run, { status: 'completed', conclusion: 'success' }) : run)).reverse();
   return {
     main: appGitHub.head().oid, runs, keepAlive: scenarios.live.keepAlive,
-    jobs: Object.fromEntries(runs.map((run) => [run.id, run.conclusion === 'success' ? successJobs(later(run.created_at, 6)) : failedJobs(later(run.created_at, 6))])),
+    jobs: Object.fromEntries(runs.map((run) => [run.id, run.conclusion === 'success' ? successJobs(later(run.created_at, 6)) : failedJobs(later(run.created_at, 6), run.failedStep)])),
     commits: [...appGitHub.commits].reverse().slice(0, 10).map((commit) => restCommit({ sha: commit.oid, message: commit.message, date: commit.date, author: commit.author, committer: commit.committer })),
   };
 }
@@ -1314,7 +1329,7 @@ try {
   await click('[data-publish-close]');
 
   // 29. The overview checks where main's commits came from: merged pull requests and the console's own commits pass,
-  //     and anything else is named, since a later merge would deploy it with its own changes.
+  //     and anything else is named, since the next deploy a person starts (a merge, or Run workflow) would carry it.
   await forget();
   await open('/ideas/admin/#overview');
   await until(deployTitle + " === '网站与 main 一致'", 'the overview with the console\'s commits');
@@ -1324,7 +1339,7 @@ try {
   await forget();
   await open('/ideas/admin/#overview');
   await until(shown('[data-main-warning]'), 'the warning about a commit from elsewhere');
-  assert.match(await evaluate(text('[data-main-warning]')), new RegExp('^main 上有 1 个提交既不是合并的 PR，也不是控制台发布的：' + stray.oid.slice(0, 7) + ' Push straight to main（\\d+月\\d+日 \\d\\d:\\d\\d）。如果不是你自己推送的，请到 GitHub 上检查：之后合并的 PR 会把它一起部署上线。$'));
+  assert.match(await evaluate(text('[data-main-warning]')), new RegExp('^main 上有 1 个提交既不是合并的 PR，也不是控制台发布的：' + stray.oid.slice(0, 7) + ' Push straight to main（\\d+月\\d+日 \\d\\d:\\d\\d）。如果不是你自己推送的，请到 GitHub 上检查：下一次部署会把它一起上线（改了控制台文件以外内容的，要等你合并 PR 或手动运行部署时才会上线）。$'));
 
   // 30. Text typed in a goal's sheet and not saved yet makes leaving the page ask, as unsaved idea text does.
   await open('/ideas/admin/#list100');
@@ -1337,7 +1352,210 @@ try {
   assert.equal(await evaluate(leavingAsks), false, 'and not once it is saved');
   await click('[data-goal-close]');
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, and the warning about a commit from elsewhere.');
+  // 31. Outcomes that are not known are said to be unknown and settled from main; nothing is said to be uncommitted
+  //     before that is known. For a publish and for its undo: GitHub's answer to the function lost while main cannot
+  //     be read, then a reload once it can; the function's answer to the browser lost, then a reload; each with a
+  //     commit made and with none.
+  const sheetText = "document.querySelector('[data-publish-sheet]').innerText";
+  const historyTop = text('[data-history-list] li h3');
+  const historyNote = text('[data-history-list] li .console-publish-note');
+  const newest = () => consoleDatabase.publishes.at(-1);
+  const consoleCommits = () => appGitHub.commits.filter((commit) => commit.author === 'console-app[bot]').length;
+  const activeDraft = (key) => consoleDatabase.drafts.some((draft) => draft.item_key === key && !draft.deleted_at);
+  async function waitFor(check, label, timeout = 15_000) {
+    const deadline = Date.now() + timeout;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error('Timed out waiting for ' + label);
+      await wait(100);
+    }
+  }
+  async function changeStatus(key, status) {
+    await open('/ideas/admin/#list100');
+    await until(shown('[data-list100-editor]'), 'List100');
+    await click('[data-goal-key="' + key + '"] [role="radio"][value="' + status + '"]');
+    await until(publishLabel + " === '发布 · 1'", 'one change to goal ' + key);
+  }
+  async function undoNewest(label) {
+    await open('/ideas/admin/#history');
+    await until(text('[data-history-list] li:first-child button.console-danger') + " === '撤回'", 'the undo button in 发布记录');
+    await press('[data-history-list] li:first-child', '撤回');
+    await answer('yes', label);
+  }
+  consoleDatabase.drafts.length = 0;
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]') + ' && ' + publishLabel + " === '发布'", 'List100 without drafts');
+  assert.equal(await evaluate("document.querySelector('[data-goal-add] svg path').getAttribute('d')"), 'M12 5v14M5 12h14', '新增目标 carries a plus');
+
+  // a) A publish, GitHub's answer lost after its commit, main unreadable meanwhile; then a reload.
+  await changeStatus('3', 'done');
+  assert.match(await evaluate(text('[data-goals-summary]')), /^发布后：/, 'with a change waiting, the summary is the list once published');
+  let commits = consoleCommits();
+  appGitHub.state.downAfterCommit = true;
+  await publishAll(1);
+  await until(publishTitle + " === '结果还不确定'", 'the unknown outcome of the publish');
+  assert.doesNotMatch(await evaluate(sheetText), /没有提交/, 'nothing is said to be uncommitted while that is not known');
+  assert.deepEqual([newest().status, consoleCommits()], ['unknown', commits + 1]);
+  // Meanwhile main cannot be read: List100 falls back to the build's list, says publishing cannot be used right now
+  // (not that it is not set up), and the sidebar counts the list it shows.
+  await until(publishingNotice + "?.startsWith('现在不能发布：暂时连不上 GitHub')", 'the notice while main cannot be read');
+  assert.equal(await evaluate(text('.console-sidebar [data-list100-nav-count]')), (await evaluate(text('[data-list100-static] h2'))).split(' ')[0], 'the sidebar counts the list shown');
+  await click('[data-publish-close]');
+  appGitHub.state.down = false;
+  await open('/ideas/admin/#history');
+  await waitFor(() => newest().status === 'committed', 'the publish settled from main after a reload');
+  await until(historyTop + " === '已上线'", 'the publish live in 发布记录', 20_000);
+  assert.deepEqual([newest().commit_sha, consoleCommits(), activeDraft('3')], [appGitHub.head().oid, commits + 1, false], 'recorded, not made again, the draft gone');
+
+  // b) Its undo, GitHub's answer lost after the undo's commit; then a reload.
+  appGitHub.state.downAfterCommit = true;
+  await undoNewest('undoing a publish whose answer will be lost');
+  await until(publishTitle + " === '撤回的结果还不确定'", 'the unknown outcome of the undo');
+  assert.doesNotMatch(await evaluate(sheetText), /没有撤回|没有提交/);
+  assert.equal(newest().status, 'undo_unknown');
+  await click('[data-publish-close]');
+  appGitHub.state.down = false;
+  await open('/ideas/admin/#history');
+  await waitFor(() => newest().status === 'reverted', 'the undo settled from main after a reload');
+  await until(historyTop + " === '已撤回'", 'the undo in 发布记录');
+  assert.deepEqual([consoleCommits(), activeDraft('3')], [commits + 2, true], 'one undo commit, the change a draft again');
+
+  // c) A publish whose answer the browser loses after the commit: the sheet checks, finds it and follows it.
+  await open('/ideas/admin/#list100');
+  await until(publishLabel + " === '发布 · 1'", 'the undone change waiting again');
+  functionAnswers.drop = 1;
+  await publishAll(1);
+  await until(publishTitle + " === '正在上线' || " + publishTitle + " === '已上线'", 'the publish found after its answer was lost', 20_000);
+  assert.deepEqual([newest().status, consoleCommits(), functionAnswers.dropped], ['committed', commits + 3, 1], 'the answer was lost, the commit found');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#history');
+  await until(historyTop + " === '已上线'", 'the publish live after a reload', 20_000);
+
+  // d) Its undo, the answer lost in the browser.
+  functionAnswers.drop = 1;
+  await undoNewest('undoing with the answer lost');
+  await until(publishTitle + " === '正在撤回' || " + publishTitle + " === '已撤回，网站已更新'", 'the undo found after its answer was lost', 20_000);
+  assert.deepEqual([newest().status, consoleCommits(), functionAnswers.dropped], ['reverted', commits + 4, 2], 'the answer was lost, the undo found');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#history');
+  await until(historyTop + " === '已撤回'", 'the undo in 发布记录 after a reload');
+
+  // e) A publish whose commit request never reached GitHub, which then could not be read; then a reload: known.
+  await open('/ideas/admin/#list100');
+  await until(publishLabel + " === '发布 · 1'", 'the change waiting again');
+  Object.assign(appGitHub.state, { dropCommit: true, downAfterCommit: true });
+  await publishAll(1);
+  await until(publishTitle + " === '结果还不确定'", 'the unknown outcome of a publish that made nothing');
+  assert.doesNotMatch(await evaluate(sheetText), /没有提交/);
+  await click('[data-publish-close]');
+  appGitHub.state.down = false;
+  await open('/ideas/admin/#history');
+  await waitFor(() => newest().status === 'failed' && newest().reason === 'unanswered', 'the publish known to have made nothing');
+  await until(historyTop + " === '没有提交' && " + historyNote + " === 'GitHub 当时没有回答；到 main 上核对后，确认这次没有提交。'", 'the known outcome in 发布记录');
+  assert.deepEqual([consoleCommits(), activeDraft('3')], [commits + 4, true]);
+
+  // f) A publish the function refused (main changed the goal), its answer lost in the browser: known as refused.
+  const third = JSON.parse(appGitHub.head().tree.get('src/data/list100.json'));
+  appGitHub.addCommit('Reword goal 3 on GitHub (#32)', { 'src/data/list100.json': goalsText(third.map((goal) => (goal.id === 3 ? { ...goal, title: { ...goal.title, en: 'The third goal, reworded' } } : goal))) });
+  await open('/ideas/admin/#list100');
+  await until(publishLabel + " === '发布 · 1'", 'the change waiting');
+  functionAnswers.drop = 1;
+  await publishAll(1);
+  await until(text('[data-publish-alert]') + " === '有目标在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。'", 'the refusal found after its answer was lost', 20_000);
+  assert.deepEqual([consoleCommits(), functionAnswers.dropped], [commits + 4, 3]);
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#history');
+  await until(historyTop + " === '没有提交' && " + historyNote + " === '有目标在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。'", 'the refused publish in 发布记录 after a reload');
+  consoleDatabase.drafts.length = 0;
+
+  // g) An undo whose commit request never reached GitHub, which then could not be read; then a reload: known.
+  await changeStatus('2', 'done');
+  await publishAll(1);
+  await until(publishTitle + " === '正在上线' || " + publishTitle + " === '已上线'", 'a publish to undo', 20_000);
+  await click('[data-publish-close]');
+  Object.assign(appGitHub.state, { dropCommit: true, downAfterCommit: true });
+  await undoNewest('an undo that will make nothing');
+  await until(publishTitle + " === '撤回的结果还不确定'", 'the unknown outcome of an undo that made nothing');
+  await click('[data-publish-close]');
+  appGitHub.state.down = false;
+  await open('/ideas/admin/#history');
+  await waitFor(() => newest().status === 'committed' && newest().reason === 'unanswered', 'the undo known to have made nothing');
+  await until(historyNote + " === '撤回没有完成：GitHub 当时没有回答；到 main 上核对后，确认这次没有提交。'", 'the known outcome of the undo in 发布记录');
+  assert.equal(consoleCommits(), commits + 5, 'the publish, and no undo commit');
+
+  // h) An undo the function refused (main changed the goal since), its answer lost in the browser: known as refused.
+  const second = JSON.parse(appGitHub.head().tree.get('src/data/list100.json'));
+  appGitHub.addCommit('Reword goal 2 on GitHub (#33)', { 'src/data/list100.json': goalsText(second.map((goal) => (goal.id === 2 ? { ...goal, title: { ...goal.title, en: 'The second goal, again' } } : goal))) });
+  functionAnswers.drop = 1;
+  await undoNewest('an undo the function refuses');
+  await until(text('[data-publish-alert]') + " === '没有撤回：这些目标在这次发布之后又改过，撤回会覆盖后来的改动，所以没有撤回。'", 'the refused undo found after its answer was lost', 20_000);
+  assert.deepEqual([consoleCommits(), functionAnswers.dropped], [commits + 5, 4]);
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#history');
+  await until(historyNote + " === '撤回没有完成：这些目标在这次发布之后又改过，撤回会覆盖后来的改动，所以没有撤回。'", 'the refused undo in 发布记录 after a reload');
+
+  // 32. A console push the guard holds back (main has other changes since the last deploy): the sheet says why and
+  //     points at running the workflow on GitHub, offers no rerun, and follows the owner's own run to live; a publish
+  //     whose check fails right after that deploy is not counted as carried by it; held back again, the owner's merge
+  //     of a pull request is followed to live instead.
+  await changeStatus('1', 'doing');
+  runPlan.next = 'guard';
+  await publishAll(1);
+  await until(publishTitle + " === '这次没有部署：控制台提交守卫拦下了它'", 'the run held back by the guard', 30_000);
+  const blockedActions = await evaluate("[...document.querySelectorAll('[data-publish-actions] :is(a, button)')].map((item) => [item.firstChild.textContent, item.getAttribute('href')])");
+  assert.deepEqual(blockedActions.map(([label]) => label), ['查看日志', '在 GitHub 上运行']);
+  assert.equal(blockedActions[1][1], 'https://github.com/KosaTomoro/kosatomoro.github.io/actions/workflows/deploy.yml');
+  assert.deepEqual(await evaluate(stepTones), ['ok', 'bad', 'off', 'wait']);
+  await click('[data-publish-close]');
+  const heldHead = appGitHub.head().oid;
+  // The owner runs the workflow on main: a person's run of the same commit, which deploys.
+  appGitHub.runs.set(999, { ...githubRun(999, heldHead, 'Check and deploy blog', new Date().toISOString(), 90, 'success'), event: 'workflow_dispatch', run_attempt: 1 });
+  await open('/ideas/admin/#history');
+  await until(historyTop + " === '已上线'", 'the held-back publish live after the owner\'s run', 20_000);
+  // A publish right after that deploy whose own check fails: the deploy of an earlier commit, however recent, does not
+  // carry it, so 发布记录 says the check failed rather than that it went live with that commit.
+  await changeStatus('1', 'done');
+  runPlan.next = 'failure';
+  await publishAll(1);
+  await until(publishTitle + " === '检查没有通过，网站还是上一版'", 'the failed check right after the owner\'s deploy', 30_000);
+  await click('[data-publish-close]');
+  // 发布记录 judges from the overview's reading: make a fresh one, which lists both runs, then open 发布记录 on it.
+  await forget();
+  await open('/ideas/admin/#overview');
+  await until("document.querySelectorAll('[data-runs] .console-run').length > 0", 'a fresh reading of GitHub');
+  await open('/ideas/admin/#history');
+  await until(historyTop + " === '检查没有通过，网站还是上一版'", 'the failed publish in 发布记录, not carried by the earlier deploy', 20_000);
+  await wait(1_000);
+  assert.equal(await evaluate(historyTop), '检查没有通过，网站还是上一版', 'and it stays so with the reading in');
+  // Held back again, and this time the owner merges a pull request: the sheet follows that later run, which carries
+  // the held commit, to live.
+  await changeStatus('1', 'doing');
+  runPlan.next = 'guard';
+  await publishAll(1);
+  await until(publishTitle + " === '这次没有部署：控制台提交守卫拦下了它'", 'held back again', 30_000);
+  const merged = appGitHub.addCommit('Fix the home page (#34)', { 'README.md': 'Merged after the hold\n' });
+  await until(publishTitle + " === '已上线'", 'the held publish live with the merge', 90_000);
+  assert.ok((await evaluate(text('[data-publish-lede]'))).startsWith('随 ' + merged.oid.slice(0, 7) + ' 一起上线'), 'carried by the merge');
+  await click('[data-publish-close]');
+
+  // 33. The List100 count in the sidebar and on the overview is main's once main's goals are read.
+  const visibleOnMain = JSON.parse(appGitHub.head().tree.get('src/data/list100.json')).filter((goal) => !goal.hidden);
+  await open('/ideas/admin/#overview');
+  await until(text('.console-sidebar [data-list100-nav-count]') + " === '" + visibleOnMain.length + "' && " + text('[data-list100-tile-count]') + " === '" + visibleOnMain.length + "'", 'the counts from main');
+  const tally = (status) => visibleOnMain.filter((goal) => goal.status === status).length;
+  assert.equal(await evaluate(text('[data-list100-tile-note]')), 'main 上现在：' + tally('done') + ' 项已完成 · ' + tally('doing') + ' 项进行中 · ' + tally('todo') + ' 项想做');
+
+  // 34. Escape closes a goal's sheet, and the focus goes back to that goal, drawn anew. (The browser closes the sheet
+  //     only after its cancel event, so the console must not hand the focus back before then.)
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]'), 'List100');
+  const escapeKey = await evaluate("document.querySelector('[data-goal-list] li[data-goal-key]').dataset.goalKey");
+  const escapeOpen = '[data-goal-key="' + escapeKey + '"] .console-goal-open';
+  await evaluate('(() => { const button = document.querySelector(' + JSON.stringify(escapeOpen) + '); button.focus(); button.click(); })()');
+  await until(goalSheetOpen, 'the goal sheet');
+  for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until("!document.querySelector('[data-goal-sheet]').open && !!document.activeElement?.matches(" + JSON.stringify(escapeOpen) + ')', 'the focus back on the goal after Escape');
+
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

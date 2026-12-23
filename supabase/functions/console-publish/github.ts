@@ -1,7 +1,9 @@
 // The GitHub side of the publish function. It signs in as the console's GitHub App with a JWT signed by the App's
 // private key, asks for a token limited to this repository and to the permissions the action needs (an hour at most),
 // reads main and commits to it with GraphQL's createCommitOnBranch, which GitHub signs and attributes to the App, and
-// asks for a failed run's jobs to be run again. A failure is a short code, never GitHub's own text.
+// asks for a failed run's jobs to be run again. A failure is a short code, never GitHub's own text. 'unavailable' means
+// GitHub gave no answer it could be held to (no connection, a server error, a rate limit): after a commit request, the
+// commit may have been made all the same, so the caller looks for it on main. Every other code is GitHub refusing.
 export type GitHubCode =
   | 'unavailable' | 'key_invalid' | 'app_refused' | 'not_installed' | 'not_permitted' | 'rule_refused' | 'moved' | 'refused';
 
@@ -232,8 +234,25 @@ export function createGitHub(config: GitHubConfig) {
       },
     });
     const oid = data.createCommitOnBranch?.commit?.oid;
-    if (!oid || !/^[0-9a-f]{40}$/.test(oid)) throw new GitHubError('refused');
+    // An answer without the commit's oid says nothing about whether it was made.
+    if (!oid || !/^[0-9a-f]{40}$/.test(oid)) throw new GitHubError('unavailable');
     return oid;
+  }
+
+  /** main's commits, newest first, a hundred at a time from the given cursor; next is null after the last page. */
+  async function history(accessToken: string, after: string | null) {
+    const query = `query ConsoleHistory($owner: String!, $name: String!, $ref: String!, $after: String) {
+      repository(owner: $owner, name: $name) {
+        ref(qualifiedName: $ref) {
+          target { ... on Commit { history(first: 100, after: $after) { nodes { oid message } pageInfo { hasNextPage endCursor } } } }
+        }
+      }
+    }`;
+    type Data = { repository: { ref: { target: { history?: { nodes: { oid: string; message: string }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } } | null } | null };
+    const data = await graphql<Data>(accessToken, query, { owner, name, ref: `refs/heads/${config.branch}`, after });
+    const page = data.repository?.ref?.target.history;
+    if (!page) throw new GitHubError('refused');
+    return { nodes: page.nodes, next: page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null };
   }
 
   /**
@@ -276,6 +295,6 @@ export function createGitHub(config: GitHubConfig) {
     if (!response.ok) throw new GitHubError('refused');
   }
 
-  return { token, readMain, readFiles, commit, bypass, run, rerunFailedJobs };
+  return { token, readMain, readFiles, commit, history, bypass, run, rerunFailedJobs };
 }
 export type GitHub = ReturnType<typeof createGitHub>;

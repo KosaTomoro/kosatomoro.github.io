@@ -65,8 +65,11 @@ const tiles = [
         <span class="console-tile-h"><Icon name={tile.icon} size={17} />{tile.name}</span>
         {tile.id === 'ideas'
           ? <strong><span data-ideas-published>–</span><span class="console-unit">{tile.unit}</span></strong>
-          : <strong>{tile.value}<span class="console-unit">{tile.unit}</span></strong>}
-        {tile.id === 'ideas' ? <small data-ideas-tile-note>正在读取…</small> : <small>{tile.note}</small>}
+          : tile.id === 'list100'
+            ? <strong><span data-list100-tile-count>{tile.value}</span><span class="console-unit">{tile.unit}</span></strong>
+            : <strong>{tile.value}<span class="console-unit">{tile.unit}</span></strong>}
+        {tile.id === 'ideas' ? <small data-ideas-tile-note>正在读取…</small>
+          : tile.id === 'list100' ? <small data-list100-tile-note>{tile.note}</small> : <small>{tile.note}</small>}
       </a></li>
     ))}
   </ul>

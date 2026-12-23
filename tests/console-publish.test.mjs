@@ -31,7 +31,8 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 
 function world({ env = {}, allowedPaths } = {}) {
   const db = createConsoleDatabase();
-  const supabase = { migration: true, down: false, requests: [] };
+  // failing: database functions that fail once each time they are listed, as if Supabase did not answer.
+  const supabase = { migration: true, down: false, requests: [], failing: [] };
   const github = createGitHubStandIn({
     repository, appId, publicKey,
     files: {
@@ -56,6 +57,11 @@ function world({ env = {}, allowedPaths } = {}) {
     if (url.pathname === '/rest/v1/rpc/is_site_owner') return json(200, who === 'owner');
     if (url.pathname.startsWith('/rest/v1/rpc/')) {
       if (who !== 'owner') return json(403, { code: '42501', message: 'Console owner access required' });
+      const failing = supabase.failing.indexOf(url.pathname.slice('/rest/v1/rpc/'.length));
+      if (failing >= 0) {
+        supabase.failing.splice(failing, 1);
+        throw new TypeError('fetch failed');
+      }
       const answer = db.rpc(url.pathname.slice('/rest/v1/rpc/'.length), JSON.parse(init.body ?? '{}'));
       return answer ? new Response(answer.body === null ? null : JSON.stringify(answer.body), { status: answer.status }) : json(404, missing);
     }
@@ -202,17 +208,106 @@ test('the same request again, or a second publish at once, never makes a second 
   assert.equal(other.consoleCommits().length, 1);
 });
 
-test('a commit whose answer was lost is found by its trailer, not made again', async () => {
+test('a commit whose answer was lost is found on main at once, by its trailer after the main it started from', async () => {
   const w = world();
   const goal = w.draft({ ...goals[1], status: 'done', completed: '2026-12-24' }, goals[1]);
   w.github.state.loseAnswer = true;
   const lost = await w.publish([goal]);
-  assert.deepEqual([lost.status, lost.body.error], [502, 'github_unavailable']);
-  assert.equal(w.db.publishes[0].status, 'failed');
-  assert.equal(w.db.drafts.length, 1, 'the draft stays while the publish looks failed');
-  const retried = await w.publish([goal], lost.publishId);
-  assert.deepEqual([retried.status, retried.body.publish.status, retried.body.publish.commit_sha], [200, 'committed', w.github.head().oid]);
+  assert.deepEqual([lost.status, lost.body.publish.status, lost.body.publish.commit_sha], [200, 'committed', w.github.head().oid], 'GitHub could be read again, so the commit is known');
+  assert.equal(w.consoleCommits().length, 1, 'one commit');
+  assert.deepEqual(w.db.drafts, []);
+  const again = await w.publish([goal], lost.publishId);
+  assert.deepEqual([again.status, again.body.repeated], [200, true]);
   assert.equal(w.consoleCommits().length, 1, 'still one commit');
+});
+
+test('a publish whose answer was lost while GitHub stays unreachable is unknown, never failed, until main tells', async () => {
+  // The commit was made: the record is unknown and the draft stays, then a reload (settle) finds it on main.
+  const made = world();
+  const goal = made.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  made.github.state.downAfterCommit = true;
+  const lost = await made.publish([goal]);
+  assert.deepEqual([lost.status, lost.body], [502, { ok: false, error: 'outcome_unknown' }], 'nothing is claimed either way');
+  assert.deepEqual([made.db.publishes[0].status, made.db.drafts.length, made.consoleCommits().length], ['unknown', 1, 1]);
+  assert.equal(made.db.publishes[0].base_sha, made.github.commits.at(-2).oid, 'the record keeps the main the attempt started from');
+  const unreadable = await made.call({ action: 'settle', publishId: lost.publishId });
+  assert.equal(unreadable.body.error, 'github_unavailable', 'while main cannot be read, nothing changes');
+  assert.equal(made.db.publishes[0].status, 'unknown');
+  made.github.state.down = false;
+  const settled = await made.call({ action: 'settle', publishId: lost.publishId });
+  assert.deepEqual([settled.body.publish.status, settled.body.publish.commit_sha], ['committed', made.github.head().oid]);
+  assert.deepEqual(made.db.drafts, [], 'the published draft is gone');
+  assert.equal(made.consoleCommits().length, 1, 'nothing committed again');
+
+  // No commit was made (the request never reached GitHub): main's history after the base shows it, so it is known.
+  const none = world();
+  const other = none.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  Object.assign(none.github.state, { dropCommit: true, downAfterCommit: true });
+  const dropped = await none.publish([other]);
+  assert.deepEqual([dropped.status, dropped.body.error, none.db.publishes[0].status], [502, 'outcome_unknown', 'unknown']);
+  none.github.state.down = false;
+  const known = await none.call({ action: 'settle', publishId: dropped.publishId });
+  assert.deepEqual([known.body.publish.status, known.body.publish.reason], ['failed', 'unanswered']);
+  assert.equal(none.db.drafts.length, 1, 'the draft stays');
+  assert.equal(none.consoleCommits().length, 0);
+  // The same request again publishes it, once.
+  const retried = await none.publish([other], dropped.publishId);
+  assert.deepEqual([retried.status, retried.body.publish.status], [200, 'committed']);
+  assert.equal(none.consoleCommits().length, 1);
+
+  // Dropped, but GitHub answers the check: nothing was committed, and that is known at once.
+  const quick = world();
+  const third = quick.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  quick.github.state.dropCommit = true;
+  const refused = await quick.publish([third]);
+  assert.deepEqual([refused.status, refused.body, quick.db.publishes[0].status], [502, { ok: false, error: 'github_unavailable' }, 'failed']);
+
+  // The same request again while unknown: it first looks on main, and records the commit it finds.
+  const repeat = world();
+  const fourth = repeat.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  repeat.github.state.downAfterCommit = true;
+  const first = await repeat.publish([fourth]);
+  repeat.github.state.down = false;
+  const second = await repeat.publish([fourth], first.publishId);
+  assert.deepEqual([second.status, second.body.publish.status], [200, 'committed']);
+  assert.equal(repeat.consoleCommits().length, 1, 'found, not made again');
+});
+
+test('an undo whose answer was lost is unknown until main tells, made or not', async () => {
+  for (const [label, made] of [['the undo committed', true], ['nothing committed', false]]) {
+    const w = world();
+    const published = await w.publish([w.draft({ ...goals[1], status: 'doing' }, goals[1])]);
+    const before = w.consoleCommits().length;
+    Object.assign(w.github.state, { downAfterCommit: true, dropCommit: !made });
+    const lost = await w.call({ action: 'undo', publishId: published.publishId });
+    assert.deepEqual([lost.status, lost.body.error], [502, 'outcome_unknown'], label);
+    const record = w.db.publishes[0];
+    assert.equal(record.status, 'undo_unknown', `${label}: not committed, not reverted, but unknown`);
+    assert.equal(record.undo_base_sha, published.body.publish.commit_sha, 'the undo started from the publish\'s commit');
+    w.github.state.down = false;
+    const settled = await w.call({ action: 'settle', publishId: published.publishId });
+    if (made) {
+      assert.deepEqual([settled.body.publish.status, settled.body.publish.revert_sha], ['reverted', w.github.head().oid]);
+      assert.equal(w.db.drafts.length, 1, 'the change is a draft again');
+      assert.equal(w.consoleCommits().length, before + 1);
+    } else {
+      assert.deepEqual([settled.body.publish.status, settled.body.publish.reason], ['committed', 'unanswered']);
+      assert.equal(w.consoleCommits().length, before, 'nothing was undone');
+      const again = await w.call({ action: 'undo', publishId: published.publishId });
+      assert.deepEqual([again.status, again.body.publish.status], [200, 'reverted'], 'and it can be undone after all');
+    }
+  }
+});
+
+test('a commit whose record could not be written is recorded later, from main', async () => {
+  const w = world();
+  const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  w.supabase.failing.push('finish_console_publish', 'finish_console_publish', 'finish_console_publish');
+  const answer = await w.publish([goal]);
+  assert.deepEqual([answer.status, answer.body.error, answer.body.commit], [502, 'record_failed', w.github.head().oid]);
+  assert.equal(w.db.publishes[0].status, 'unknown', 'left for settle');
+  const settled = await w.call({ action: 'settle', publishId: answer.publishId });
+  assert.deepEqual([settled.body.publish.status, settled.body.publish.commit_sha], ['committed', w.github.head().oid]);
   assert.deepEqual(w.db.drafts, []);
 });
 
@@ -362,6 +457,7 @@ test('a publish or undo left unfinished is settled from main, never committed ag
   // The function stopped after its commit, before the record: the commit is on main, the record still says publishing.
   const publishId = crypto.randomUUID();
   w.db.rpc('begin_console_publish', { p_id: publishId, p_drafts: [{ id: goal.id, revision: 1 }] });
+  w.db.rpc('stage_console_publish', { p_id: publishId, p_base_sha: w.github.head().oid, p_items: [] });
   const stalled = w.db.publishes[0];
   w.github.addCommit(`Publish from console: 1 change\n\n- List100 #2: status todo → doing\n\nConsole-Publish: ${publishId}`, { [list]: listText([goals[0], { ...goals[1], status: 'doing' }, goals[2]]) }, 'console-app[bot]');
   const early = await w.call({ action: 'settle', publishId });

@@ -69,7 +69,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
     begin_console_publish({ p_id, p_drafts }) {
       if (!Array.isArray(p_drafts)) return fail('22023', 'The drafts must be a list');
       const found = publishes.find((record) => record.id === p_id);
-      if (found && !(found.status === 'failed' || (found.status === 'publishing' && age(found.updated_at) >= minutes(3)))) return ok(with_(found, false));
+      if (found && !(['failed', 'unknown'].includes(found.status) || (found.status === 'publishing' && age(found.updated_at) >= minutes(3)))) return ok(with_(found, false));
       if (busyElsewhere(p_id)) return fail('55P03', 'Another publish is under way', 500);
       if (found) {
         Object.assign(found, { status: 'publishing', reason: null, drafts: clone(p_drafts), updated_at: iso() });
@@ -77,7 +77,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
       }
       const record = {
         id: p_id, status: 'publishing', items: [], drafts: clone(p_drafts), base_sha: null, commit_sha: null, revert_sha: null,
-        reason: null, rerun_at: null, created_at: iso(), updated_at: iso(),
+        undo_base_sha: null, reason: null, rerun_at: null, created_at: iso(), updated_at: iso(),
       };
       publishes.push(record);
       return ok(with_(record, true));
@@ -89,7 +89,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
       return ok(record);
     },
     finish_console_publish({ p_id, p_commit_sha }) {
-      const record = publishes.find((item) => item.id === p_id && item.status === 'publishing');
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'unknown'].includes(item.status));
       if (!record) return fail('40001', 'No publish under way with this id', 409);
       Object.assign(record, { status: 'committed', commit_sha: p_commit_sha, reason: null, updated_at: iso() });
       for (const published of record.drafts) {
@@ -104,22 +104,34 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
       return ok(record);
     },
     fail_console_publish({ p_id, p_reason }) {
-      const record = publishes.find((item) => item.id === p_id && item.status === 'publishing');
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'unknown'].includes(item.status));
       if (!record) return fail('40001', 'No publish under way with this id', 409);
       Object.assign(record, { status: 'failed', reason: p_reason, updated_at: iso() });
+      return ok(record);
+    },
+    mark_console_unknown({ p_id }) {
+      const record = publishes.find((item) => item.id === p_id && ['publishing', 'reverting'].includes(item.status));
+      if (!record) return fail('40001', 'No publish or undo under way with this id', 409);
+      Object.assign(record, { status: record.status === 'publishing' ? 'unknown' : 'undo_unknown', updated_at: iso() });
       return ok(record);
     },
     begin_console_undo({ p_id }) {
       const record = publishes.find((item) => item.id === p_id);
       if (!record) return fail('40001', 'No publish with this id', 409);
       if (record.status === 'reverted' || (record.status === 'reverting' && age(record.updated_at) < minutes(3))) return ok(with_(record, false));
-      if (!['committed', 'reverting'].includes(record.status)) return fail('40001', 'Only a committed publish can be undone', 409);
+      if (!['committed', 'reverting', 'undo_unknown'].includes(record.status)) return fail('40001', 'Only a committed publish can be undone', 409);
       if (busyElsewhere(p_id)) return fail('55P03', 'Another publish is under way', 500);
       Object.assign(record, { status: 'reverting', reason: null, updated_at: iso() });
       return ok(with_(record, true));
     },
-    revert_console_publish({ p_id, p_revert_sha }) {
+    stage_console_undo({ p_id, p_base_sha }) {
       const record = publishes.find((item) => item.id === p_id && item.status === 'reverting');
+      if (!record) return fail('40001', 'No undo under way with this id', 409);
+      Object.assign(record, { undo_base_sha: p_base_sha, updated_at: iso() });
+      return ok(record);
+    },
+    revert_console_publish({ p_id, p_revert_sha }) {
+      const record = publishes.find((item) => item.id === p_id && ['reverting', 'undo_unknown'].includes(item.status));
       if (!record) return fail('40001', 'No undo under way with this id', 409);
       Object.assign(record, { status: 'reverted', revert_sha: p_revert_sha, reason: null, updated_at: iso() });
       for (const item of record.items) {
@@ -133,7 +145,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
       return ok(record);
     },
     cancel_console_undo({ p_id, p_reason }) {
-      const record = publishes.find((item) => item.id === p_id && item.status === 'reverting');
+      const record = publishes.find((item) => item.id === p_id && ['reverting', 'undo_unknown'].includes(item.status));
       if (!record) return fail('40001', 'No undo under way with this id', 409);
       Object.assign(record, { status: 'committed', reason: p_reason, updated_at: iso() });
       return ok(record);
@@ -201,7 +213,8 @@ const json = (status, body, headers = {}) => new Response(body === null ? null :
  * GitHub for the publish function: an App (appId, its public key), installed on one repository whose main starts
  * with these files. `state` switches failures on: down (no answer at all), installed, grants (the permissions the
  * App holds), bypass (what the rulesets say), refuseRules (a ruleset refusing the commit), loseAnswer (commit, then
- * fail to answer).
+ * fail to answer), dropCommit (the commit request never arrives) and downAfterCommit (GitHub stops answering after
+ * the next commit request, made or not).
  */
 export function createGitHubStandIn({ repository, appId, publicKey, files, now = () => Date.now(), first = 'Start main' }) {
   const [owner, name] = repository.split('/');
@@ -209,7 +222,8 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
   const runs = new Map();
   const state = {
     down: false, installed: true, grants: { contents: 'write', metadata: 'read', actions: 'write' },
-    bypass: 'always', refuseRules: false, loseAnswer: false, tokensIssued: [], rerunRequests: [], requests: [],
+    bypass: 'always', refuseRules: false, loseAnswer: false, dropCommit: false, downAfterCommit: false,
+    tokensIssued: [], rerunRequests: [], requests: [],
   };
   const oid = (seed) => createHash('sha1').update(`${seed}:${commits.length}:${now()}:${Math.random()}`).digest('hex');
   // author is the GitHub account of the commit's author; committer is web-flow for what GitHub's website and API make
@@ -255,6 +269,14 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       }
       return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
     }
+    if (/query ConsoleHistory/.test(query)) {
+      // Newest first, a page at a time; the cursor is where the next page starts.
+      const all = [...commits].reverse();
+      const from = Number(variables.after ?? 0);
+      const page = all.slice(from, from + 100);
+      const target = { history: { nodes: page.map((commit) => ({ oid: commit.oid, message: commit.message })), pageInfo: { hasNextPage: from + 100 < all.length, endCursor: String(from + 100) } } };
+      return json(200, repo({ ref: variables.ref === 'refs/heads/main' ? { target } : null }));
+    }
     if (/query ConsoleFiles/.test(query)) {
       const out = {};
       for (const [key, expression] of Object.entries(variables)) {
@@ -278,6 +300,11 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       const changes = Object.fromEntries((input.fileChanges.additions ?? []).map((file) => [file.path, Buffer.from(file.contents, 'base64').toString('utf8')]));
       for (const file of input.fileChanges.deletions ?? []) changes[file.path] = null;
       const commit = addCommit(`${input.message.headline}${input.message.body ? `\n\n${input.message.body}` : ''}`, changes, 'console-app[bot]');
+      if (state.downAfterCommit) {
+        state.downAfterCommit = false;
+        state.down = true;
+        throw new TypeError('fetch failed');
+      }
       if (state.loseAnswer) {
         state.loseAnswer = false;
         return json(502, { message: 'Server Error' });
@@ -314,6 +341,15 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
     }
     const permissions = permissionsOf(authorization);
     if (!permissions) return json(401, { message: 'Bad credentials' });
+    if (path === '/graphql' && method === 'POST' && /mutation ConsoleCommit/.test(body.query) && state.dropCommit) {
+      // The request never reaches GitHub: nothing is committed, and the function cannot tell.
+      state.dropCommit = false;
+      if (state.downAfterCommit) {
+        state.downAfterCommit = false;
+        state.down = true;
+      }
+      throw new TypeError('fetch failed');
+    }
     if (path === '/graphql' && method === 'POST') return graphql(body, permissions);
     if (path === `/repos/${repository}/rules/branches/main`) return json(200, [{ type: 'deletion', ruleset_id: 9 }, { type: 'pull_request', ruleset_id: 9 }]);
     if (path === `/repos/${repository}/rulesets/9`) return json(200, { id: 9, name: 'protect-main', current_user_can_bypass: state.bypass });

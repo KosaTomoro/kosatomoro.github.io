@@ -46,7 +46,7 @@ const articles = posts.map((post) => ({ slug: post.id, title: post.data.title, t
     <article class="console-card console-goals-card" aria-labelledby="console-goals-summary">
       <div class="console-card-h">
         <h2 id="console-goals-summary" data-goals-summary></h2>
-        <button class="btn-fill" type="button" data-goal-add><Icon name="checklist" size={15} />新增目标</button>
+        <button class="btn-fill" type="button" data-goal-add><Icon name="plus" size={15} />新增目标</button>
       </div>
       {/* The page's cell grid as it will be once the drafts are published. */}
       <span class="list-progress numbered console-goals-preview" data-goals-preview aria-hidden="true">{Array.from({ length: 100 }, () => <span></span>)}</span>

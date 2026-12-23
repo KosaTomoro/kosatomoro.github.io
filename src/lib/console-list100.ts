@@ -13,8 +13,8 @@ type Options = {
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
   /** Opens the publish sheet with only these goals ticked. */
   publish: (keys: string[]) => void;
-  /** The goals a publish under way is taking live. */
-  going: () => ReadonlySet<string>;
+  /** What to say beside a goal a publish is taking live, or whose outcome is being checked. */
+  mark: (key: string) => string | null;
   /** Unsaved changes appeared or went. */
   changed: () => void;
   timeZone?: string;
@@ -70,6 +70,15 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   const deletedList = $(section, 'data-goals-deleted');
   const addButton = $<HTMLButtonElement>(section, 'data-goal-add');
   const posts = JSON.parse(section.dataset.posts ?? '[]') as Post[];
+  // The List100 count in the sidebar and on the overview's tile, from the page's build until main's goals are read.
+  const counts = [...root.querySelectorAll<HTMLElement>('[data-list100-nav-count], [data-list100-tile-count]')];
+  const tileNote = root.querySelector<HTMLElement>('[data-list100-tile-note]');
+  const built = { counts: counts.map((element) => element.textContent ?? ''), note: tileNote?.textContent ?? '' };
+  /** While the build's read-only list is what List100 shows, the counts are the build's too. */
+  const builtCounts = () => {
+    counts.forEach((element, index) => { element.textContent = built.counts[index]; });
+    if (tileNote) tileNote.textContent = built.note;
+  };
   const slugs = new Set(posts.map((post) => post.slug));
   const { at, clock } = formatter(options.timeZone);
 
@@ -103,7 +112,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.bypass !== 'always' && setup.bypass !== 'unknown') ? 'warn' : '';
     // The notice is a live region: it is only written when what it says changes.
     if (setup.state === 'checking') say(notice, p.checking);
-    else if (setup.state === 'off') say(notice, `${p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
+    else if (setup.state === 'off') say(notice, `${p.paused.includes(setup.reason) ? p.pausedLead : p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
     else say(notice, setup.bypass === 'never' || setup.bypass === 'pull_requests_only' ? p.bypass : p.readyNote);
     staticView.hidden = setup.state === 'ready';
     editorView.hidden = setup.state !== 'ready';
@@ -115,7 +124,8 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     else if (item.pending) words.push(p.marks.changed);
     if (item.main?.hidden && item.goal.hidden) words.push(p.marks.offline);
     else if (item.goal.hidden) words.push('下线待发布');
-    if (options.going().has(item.key)) words.push(p.marks.going);
+    const extra = options.mark(item.key);
+    if (extra) words.push(extra);
     return words;
   }
 
@@ -149,6 +159,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const setup = publishing.setup;
     if (setup.state !== 'ready') {
       closeSheet();
+      builtCounts();
       return;
     }
     current = itemsOf(setup.goals, publishing.drafts, slugs);
@@ -163,7 +174,13 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const hidden = current.filter((item) => item.goal.hidden);
     const count = (status: string) => visible.filter((item) => item.goal.status === status).length;
     const pending = current.filter((item) => item.pending).length;
-    summary.textContent = `${visible.length} 项 · ${count('done')} 项已完成 · ${count('doing')} 项进行中 · ${count('todo')} 项想做${hidden.length ? ` · ${hidden.length} 项已下线` : ''}`;
+    // With changes waiting, the summary and the cells are the list once they are published, and say so; the sidebar
+    // and the overview count what main has now, so the three never contradict each other.
+    summary.textContent = `${pending ? '发布后：' : ''}${visible.length} 项 · ${count('done')} 项已完成 · ${count('doing')} 项进行中 · ${count('todo')} 项想做${hidden.length ? ` · ${hidden.length} 项已下线` : ''}`;
+    const onMain = setup.goals.filter((goal) => !goal.hidden);
+    const tally = (status: string) => onMain.filter((goal) => goal.status === status).length;
+    for (const element of counts) element.textContent = String(onMain.length);
+    if (tileNote) tileNote.textContent = `main 上现在：${tally('done')} 项已完成 · ${tally('doing')} 项进行中 · ${tally('todo')} 项想做`;
     cells.forEach((cell, index) => {
       const item = visible[index];
       cell.className = item?.goal.status ?? '';
@@ -500,10 +517,17 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       if (leftover === s && !s.dirty && !s.saving) leftover = null;
       options.changed();
       render();
-      // The focus goes back to the goal the sheet was for, drawn anew, or to 新增目标 for a draft deleted.
-      if (!sheet.open && (!document.activeElement || document.activeElement === document.body)) {
-        (list.querySelector<HTMLElement>(`[data-goal-key="${s.key}"] .console-goal-open`) ?? addButton).focus({ preventScroll: true });
-      }
+      // The focus goes back to the goal the sheet was for, drawn anew, or to 新增目标 for a draft deleted. After Escape
+      // this runs before the browser has closed the sheet, which it does once the cancel event is over: wait for that.
+      // Right after closing, the focus may still sit in the closed sheet until the browser drops it.
+      const refocus = () => {
+        const active = document.activeElement;
+        if (!sheet.open && (!active || active === document.body || sheet.contains(active))) {
+          (list.querySelector<HTMLElement>(`[data-goal-key="${s.key}"] .console-goal-open`) ?? addButton).focus({ preventScroll: true });
+        }
+      };
+      if (sheet.open) setTimeout(refocus);
+      else refocus();
     });
   }
   function closeSheet() {
@@ -554,6 +578,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       notice.textContent = readOnlyText;
       staticView.hidden = false;
       editorView.hidden = true;
+      builtCounts();
     },
   };
 }

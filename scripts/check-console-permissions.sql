@@ -201,6 +201,61 @@ begin
 end;
 $$;
 
+-- An answer lost after a commit: the record is unknown, never failed, until main's history tells. It keeps the main its
+-- attempt started from, does not hold other publishes up, and settles either way; the same holds for an undo.
+do $$
+declare
+  lost constant uuid := '40000000-0000-4000-8000-000000000005';
+  other constant uuid := '40000000-0000-4000-8000-000000000006';
+  record jsonb;
+begin
+  perform public.fail_console_publish('40000000-0000-4000-8000-000000000004', 'conflict');
+  perform public.begin_console_publish(lost, '[]');
+  perform public.stage_console_publish(lost, repeat('1', 40), '[]');
+  record := public.mark_console_unknown(lost);
+  assert record->>'status' = 'unknown' and record->>'base_sha' = repeat('1', 40), 'A lost answer did not make the publish unknown';
+  record := public.begin_console_publish(other, '[]');
+  assert (record->>'started')::boolean, 'An unknown publish held the next one up';
+  perform public.fail_console_publish(other, 'conflict');
+  record := public.begin_console_publish(lost, '[]');
+  assert (record->>'started')::boolean and record->>'status' = 'publishing' and record->>'base_sha' = repeat('1', 40),
+    'An unknown publish did not start again with the main its attempt started from';
+  perform public.mark_console_unknown(lost);
+  record := public.finish_console_publish(lost, repeat('2', 40));
+  assert record->>'status' = 'committed' and record->>'commit_sha' = repeat('2', 40), 'An unknown publish found on main was not recorded';
+
+  -- The undo of it: staged, its answer lost, then not found on main after its base.
+  perform public.begin_console_undo(lost);
+  record := public.stage_console_undo(lost, repeat('3', 40));
+  assert record->>'undo_base_sha' = repeat('3', 40), 'The undo was not staged';
+  record := public.mark_console_unknown(lost);
+  assert record->>'status' = 'undo_unknown', 'A lost answer did not make the undo unknown';
+  begin
+    perform public.set_console_rerun(lost, true);
+    raise exception 'An undo of unknown outcome was run again';
+  exception when serialization_failure then
+    null;
+  end;
+  record := public.cancel_console_undo(lost, 'stopped');
+  assert record->>'status' = 'committed' and record->>'reason' = 'stopped', 'An undo known not to have committed did not leave the publish committed';
+  -- Again, and this time found on main.
+  record := public.begin_console_undo(lost);
+  assert (record->>'started')::boolean and record->>'undo_base_sha' = repeat('3', 40);
+  perform public.mark_console_unknown(lost);
+  record := public.begin_console_undo(lost);
+  assert (record->>'started')::boolean and record->>'status' = 'reverting', 'An undo of unknown outcome did not start again';
+  perform public.mark_console_unknown(lost);
+  record := public.revert_console_publish(lost, repeat('4', 40));
+  assert record->>'status' = 'reverted' and record->>'revert_sha' = repeat('4', 40), 'An undo found on main was not recorded';
+  begin
+    perform public.mark_console_unknown(lost);
+    raise exception 'A finished undo was made unknown';
+  exception when serialization_failure then
+    null;
+  end;
+end;
+$$;
+
 -- A visitor reads nothing and calls nothing.
 set local role anon;
 do $$
@@ -235,6 +290,12 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  begin
+    perform public.mark_console_unknown(gen_random_uuid());
+    raise exception 'A visitor changed a publish record';
+  exception when insufficient_privilege then
+    null;
+  end;
 end;
 $$;
 
@@ -261,6 +322,18 @@ begin
   begin
     perform public.begin_console_publish(gen_random_uuid(), '[]');
     raise exception 'Another account started a publish';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.stage_console_undo('40000000-0000-4000-8000-000000000002', repeat('5', 40));
+    raise exception 'Another account staged an undo';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.mark_console_unknown('40000000-0000-4000-8000-000000000002');
+    raise exception 'Another account changed a publish record';
   exception when insufficient_privilege then
     null;
   end;

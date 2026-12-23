@@ -73,7 +73,9 @@ const tabs = [
           <li><a href={`#${item.id}`} data-nav={item.id}>
             <Icon name={item.icon} size={18} /><span class="console-nav-label">{sectionCopy[item.id].name}</span>
             {item.id === 'ideas' && <span class="console-unsaved" data-unsaved-mark hidden>{c.unsaved}</span>}
-            {item.id === 'ideas' ? <span class="console-count" data-ideas-nav-count></span> : 'count' in item && <span class="console-count">{item.count}</span>}
+            {item.id === 'ideas' ? <span class="console-count" data-ideas-nav-count></span>
+              : item.id === 'list100' ? <span class="console-count" data-list100-nav-count>{item.count}</span>
+                : 'count' in item && <span class="console-count">{item.count}</span>}
           </a></li>
         ))}
       </ul>

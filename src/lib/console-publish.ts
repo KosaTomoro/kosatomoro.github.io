@@ -17,9 +17,10 @@ export type Draft = {
 };
 export type Change = { kind: 'list100'; key: string; change: 'add' | 'edit' | 'status' | 'hide' | 'show'; before: Goal | null; after: Goal };
 export type Publish = {
-  id: string; status: 'publishing' | 'committed' | 'failed' | 'reverting' | 'reverted'; items: Change[];
+  /** unknown and undo_unknown: the function could not tell whether its commit landed; settle finds out from main. */
+  id: string; status: 'publishing' | 'unknown' | 'committed' | 'failed' | 'reverting' | 'undo_unknown' | 'reverted'; items: Change[];
   drafts: { id: string; revision: number }[]; base_sha: string | null; commit_sha: string | null; revert_sha: string | null;
-  reason: string | null; rerun_at: string | null; created_at: string; updated_at: string;
+  undo_base_sha: string | null; reason: string | null; rerun_at: string | null; created_at: string; updated_at: string;
 };
 export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type Setup =
@@ -45,7 +46,10 @@ export function stable(value: unknown): string {
 export const sameGoal = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
 
 const draftColumns = 'id,kind,item_key,data,base,revision,created_at,updated_at,deleted_at';
-const publishColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,reason,rerun_at,created_at,updated_at';
+const publishColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,undo_base_sha,reason,rerun_at,created_at,updated_at';
+/** A record whose outcome main has to settle: unknown, or under way with no answer for three minutes. */
+export const unsettled = (record: Publish) => record.status === 'unknown' || record.status === 'undo_unknown'
+  || ((record.status === 'publishing' || record.status === 'reverting') && Date.now() - Date.parse(record.updated_at) > 3 * 60_000);
 // PostgREST answers 404 for a table it does not know: the migration has not run.
 const missingTable = (error: { code?: string } | null, status: number) =>
   !!error && (status === 404 || error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST202');
@@ -167,17 +171,19 @@ export function startPublishing(ideasClient: IdeasClient) {
     return loading;
   }
 
-  // A publish or undo whose function stopped (no answer for three minutes) is settled from main: the commit it made,
-  // found by its trailer, is recorded, or the record says it stopped. Nothing is committed by this.
+  // A publish or undo whose outcome is unknown, or whose function stopped (no answer for three minutes), is settled
+  // from main: the commit it made, found by its trailer, is recorded, or, once main's history shows none, the record
+  // says nothing was committed. Nothing is committed by this. Every load does it, so a reload or another device ends
+  // with the record, the drafts and the history matching main.
   let settling = false;
   async function settle() {
     if (settling) return;
-    const stalled = publishes.filter((record) => (record.status === 'publishing' || record.status === 'reverting') && Date.now() - Date.parse(record.updated_at) > 3 * 60_000);
-    if (!stalled.length) return;
+    const due = publishes.filter(unsettled);
+    if (!due.length) return;
     settling = true;
     try {
-      for (const record of stalled) await call({ action: 'settle', publishId: record.id });
-      await readPublishes();
+      for (const record of due) await call({ action: 'settle', publishId: record.id });
+      await Promise.all([readPublishes(), readDrafts()]);
       emit();
     } finally {
       settling = false;
@@ -232,6 +238,15 @@ export function startPublishing(ideasClient: IdeasClient) {
     get deleted() { return drafts.filter((draft) => draft.deleted_at && Date.now() - Date.parse(draft.deleted_at) < thirtyDays); },
     get publishes() { return publishes; },
     get recordsRead() { return recordsRead; },
+    /** Some publish or undo is under way or its outcome is not known yet. */
+    unresolved: () => publishes.some((record) => ['publishing', 'unknown', 'reverting', 'undo_unknown'].includes(record.status)),
+    /** Has the function settle one record from main now, then reads the records and drafts again. */
+    async settleOne(publishId: string) {
+      const answer = await call({ action: 'settle', publishId });
+      await Promise.all([readPublishes(), readDrafts()]);
+      emit();
+      return answer;
+    },
     /** The commits the console made, publishes and undos, for the overview's check of main. */
     consoleCommits() {
       return new Set(publishes.flatMap((record) => [record.commit_sha, record.revert_sha]).filter((sha): sha is string => !!sha));

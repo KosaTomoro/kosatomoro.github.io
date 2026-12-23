@@ -137,15 +137,19 @@ $$;
 -- items holds what each change did ({ kind, key, change, before, after }), drafts the drafts it published
 -- ({ id, revision }), and reason a short code when the last attempt stopped (a conflict, invalid content, GitHub
 -- unavailable; for an undo that stopped, the record stays committed and keeps the reason).
+-- A commit's answer can be lost after GitHub made it. base_sha and undo_base_sha are the main each last attempt
+-- started from, so whether its commit landed can be told from main's history after them (by the commit's
+-- Console-Publish or Console-Undo trailer); until then the record is unknown or undo_unknown, never failed.
 create table public.console_publishes (
   id uuid primary key,
   status text not null default 'publishing'
-    check (status in ('publishing', 'committed', 'failed', 'reverting', 'reverted')),
+    check (status in ('publishing', 'unknown', 'committed', 'failed', 'reverting', 'undo_unknown', 'reverted')),
   items jsonb not null default '[]' check (jsonb_typeof(items) = 'array'),
   drafts jsonb not null default '[]' check (jsonb_typeof(drafts) = 'array'),
   base_sha text check (base_sha ~ '^[0-9a-f]{40}$'),
   commit_sha text check (commit_sha ~ '^[0-9a-f]{40}$'),
   revert_sha text check (revert_sha ~ '^[0-9a-f]{40}$'),
+  undo_base_sha text check (undo_base_sha ~ '^[0-9a-f]{40}$'),
   reason text check (reason ~ '^[a-z_]{1,40}$'),
   rerun_at timestamptz,
   created_at timestamptz not null default now(),
@@ -163,8 +167,10 @@ create policy "The owner reads the console publishes"
   using ((select public.is_site_owner()));
 
 -- Starts a publish, one at a time. The same id again (a double click, a retry after a lost answer) returns the record
--- with started false, so the function never commits twice; a failed publish, or one abandoned for three minutes (an
--- Edge Function stops after 150 seconds), starts again. Another publish or undo under way refuses with 55P03.
+-- with started false while it is under way, so the function never commits twice; a failed or unknown publish, or one
+-- abandoned for three minutes (an Edge Function stops after 150 seconds), starts again, keeping the main its last
+-- attempt started from, so the function can first look for that attempt's commit. Another publish or undo under way
+-- refuses with 55P03.
 create function public.begin_console_publish(p_id uuid, p_drafts jsonb)
 returns jsonb
 language plpgsql
@@ -183,7 +189,7 @@ begin
   perform pg_advisory_xact_lock(hashtext('console_publish'));
 
   select * into saved from public.console_publishes where id = p_id;
-  if found and not (saved.status = 'failed'
+  if found and not (saved.status in ('failed', 'unknown')
     or (saved.status = 'publishing' and saved.updated_at < now() - interval '3 minutes')) then
     return to_jsonb(saved) || jsonb_build_object('started', false);
   end if;
@@ -251,7 +257,7 @@ begin
 
   update public.console_publishes
   set status = 'committed', commit_sha = p_commit_sha, reason = null, updated_at = now()
-  where id = p_id and status = 'publishing'
+  where id = p_id and status in ('publishing', 'unknown')
   returning * into saved;
   if not found then
     raise exception 'No publish under way with this id' using errcode = '40001';
@@ -270,7 +276,8 @@ begin
 end;
 $$;
 
--- The function stopped before committing (a conflict, invalid content, GitHub unavailable): the drafts stay.
+-- Nothing was committed, and that is known (a conflict, invalid content, GitHub refusing or unreachable before the
+-- commit, or main's history after base_sha without the commit): the drafts stay.
 create function public.fail_console_publish(p_id uuid, p_reason text)
 returns jsonb
 language plpgsql
@@ -285,7 +292,7 @@ begin
   end if;
   update public.console_publishes
   set status = 'failed', reason = p_reason, updated_at = now()
-  where id = p_id and status = 'publishing'
+  where id = p_id and status in ('publishing', 'unknown')
   returning * into saved;
   if not found then
     raise exception 'No publish under way with this id' using errcode = '40001';
@@ -294,8 +301,34 @@ begin
 end;
 $$;
 
+-- The function stopped without knowing whether its commit landed (GitHub's answer was lost and main could not be read
+-- after it): a publish becomes unknown, an undo undo_unknown, until main's history tells.
+create function public.mark_console_unknown(p_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  saved public.console_publishes;
+begin
+  if not public.is_site_owner() then
+    raise exception 'Console owner access required' using errcode = '42501';
+  end if;
+  update public.console_publishes
+  set status = case status when 'publishing' then 'unknown' else 'undo_unknown' end, updated_at = now()
+  where id = p_id and status in ('publishing', 'reverting')
+  returning * into saved;
+  if not found then
+    raise exception 'No publish or undo under way with this id' using errcode = '40001';
+  end if;
+  return to_jsonb(saved);
+end;
+$$;
+
 -- Starts undoing a committed publish, with the same rules as starting one: a repeated request gets started false, an
--- undo abandoned for three minutes starts again, and nothing else may be under way.
+-- undo whose outcome is unknown or that was abandoned for three minutes starts again (keeping the main its last attempt
+-- started from), and nothing else may be under way.
 create function public.begin_console_undo(p_id uuid)
 returns jsonb
 language plpgsql
@@ -317,7 +350,7 @@ begin
   if saved.status = 'reverted' or (saved.status = 'reverting' and saved.updated_at >= now() - interval '3 minutes') then
     return to_jsonb(saved) || jsonb_build_object('started', false);
   end if;
-  if saved.status not in ('committed', 'reverting') then
+  if saved.status not in ('committed', 'reverting', 'undo_unknown') then
     raise exception 'Only a committed publish can be undone' using errcode = '40001';
   end if;
   if exists (
@@ -332,6 +365,30 @@ begin
   where id = p_id
   returning * into saved;
   return to_jsonb(saved) || jsonb_build_object('started', true);
+end;
+$$;
+
+-- Before each undo commit attempt: the main it starts from, after which its commit would be found.
+create function public.stage_console_undo(p_id uuid, p_base_sha text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  saved public.console_publishes;
+begin
+  if not public.is_site_owner() then
+    raise exception 'Console owner access required' using errcode = '42501';
+  end if;
+  update public.console_publishes
+  set undo_base_sha = p_base_sha, updated_at = now()
+  where id = p_id and status = 'reverting'
+  returning * into saved;
+  if not found then
+    raise exception 'No undo under way with this id' using errcode = '40001';
+  end if;
+  return to_jsonb(saved);
 end;
 $$;
 
@@ -352,7 +409,7 @@ begin
 
   update public.console_publishes
   set status = 'reverted', revert_sha = p_revert_sha, reason = null, updated_at = now()
-  where id = p_id and status = 'reverting'
+  where id = p_id and status in ('reverting', 'undo_unknown')
   returning * into saved;
   if not found then
     raise exception 'No undo under way with this id' using errcode = '40001';
@@ -368,7 +425,8 @@ begin
 end;
 $$;
 
--- The undo stopped before committing (main changed those items since, GitHub unavailable): the publish stays.
+-- The undo committed nothing, and that is known (main changed those items since, GitHub refusing or unreachable before
+-- the commit, or main's history after undo_base_sha without the commit): the publish stays.
 create function public.cancel_console_undo(p_id uuid, p_reason text)
 returns jsonb
 language plpgsql
@@ -383,7 +441,7 @@ begin
   end if;
   update public.console_publishes
   set status = 'committed', reason = p_reason, updated_at = now()
-  where id = p_id and status = 'reverting'
+  where id = p_id and status in ('reverting', 'undo_unknown')
   returning * into saved;
   if not found then
     raise exception 'No undo under way with this id' using errcode = '40001';
@@ -431,7 +489,9 @@ revoke all on function public.begin_console_publish(uuid, jsonb) from public, an
 revoke all on function public.stage_console_publish(uuid, text, jsonb) from public, anon, authenticated;
 revoke all on function public.finish_console_publish(uuid, text) from public, anon, authenticated;
 revoke all on function public.fail_console_publish(uuid, text) from public, anon, authenticated;
+revoke all on function public.mark_console_unknown(uuid) from public, anon, authenticated;
 revoke all on function public.begin_console_undo(uuid) from public, anon, authenticated;
+revoke all on function public.stage_console_undo(uuid, text) from public, anon, authenticated;
 revoke all on function public.revert_console_publish(uuid, text) from public, anon, authenticated;
 revoke all on function public.cancel_console_undo(uuid, text) from public, anon, authenticated;
 revoke all on function public.set_console_rerun(uuid, boolean) from public, anon, authenticated;
@@ -442,7 +502,9 @@ grant execute on function public.begin_console_publish(uuid, jsonb) to authentic
 grant execute on function public.stage_console_publish(uuid, text, jsonb) to authenticated;
 grant execute on function public.finish_console_publish(uuid, text) to authenticated;
 grant execute on function public.fail_console_publish(uuid, text) to authenticated;
+grant execute on function public.mark_console_unknown(uuid) to authenticated;
 grant execute on function public.begin_console_undo(uuid) to authenticated;
+grant execute on function public.stage_console_undo(uuid, text) to authenticated;
 grant execute on function public.revert_console_publish(uuid, text) to authenticated;
 grant execute on function public.cancel_console_undo(uuid, text) to authenticated;
 grant execute on function public.set_console_rerun(uuid, boolean) to authenticated;

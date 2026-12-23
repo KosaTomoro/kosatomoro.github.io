@@ -87,8 +87,10 @@ const fromPullRequest = (commit: Commit) => commit.committer === 'web-flow' && c
   && (commit.authorType !== 'Bot' || commit.author === 'dependabot[bot]');
 /**
  * Commits on main that came neither from a merged pull request nor from the console (its publish records hold the
- * commits it made). A leaked App key could put one there: the guard keeps it from deploying, but a later merge would
- * deploy it too, so the overview says so.
+ * commits it made): another app on the bypass list, or a leaked App key, could put one there. One that changes only the
+ * console's own file goes live with the next deploy. One that changes anything else is held back from every run a bot
+ * starts, but a run a person starts (merging a pull request, or Run workflow) deploys main as it is, so the overview
+ * names them all.
  */
 export function unexplainedCommits(commits: Commit[], consoleCommits: ReadonlySet<string>) {
   return commits.filter((commit) => Date.parse(commit.date) >= checkedSince && !fromPullRequest(commit) && !consoleCommits.has(commit.sha));
@@ -283,7 +285,7 @@ export function startOverview(root: HTMLElement, client: IdeasClient, consoleCom
       link.append(code);
       warning.append(index ? '、' : '', link, ` ${commit.headline}（${at(commit.date)}）`);
     });
-    warning.append('。如果不是你自己推送的，请到 GitHub 上检查：之后合并的 PR 会把它一起部署上线。');
+    warning.append('。如果不是你自己推送的，请到 GitHub 上检查：下一次部署会把它一起上线（改了控制台文件以外内容的，要等你合并 PR 或手动运行部署时才会上线）。');
   }
 
   function renderError(error: ReadError, previous: Snapshot | null) {

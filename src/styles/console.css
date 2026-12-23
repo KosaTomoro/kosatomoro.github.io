@@ -258,6 +258,7 @@
 .console-publish-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; --sep: 52px; }
 .console-publish-row .console-run-icon { margin-top: 2px; }
 .console-publish-items { margin: 4px 0 0; padding: 0 0 0 1.1em; font-size: var(--fs-sm); line-height: 1.6; color: var(--prose); }
+.console-publish-note { margin-top: 2px; font-size: var(--fs-sm); line-height: 1.6; color: var(--secondary); }
 .console-publish-row .console-meta a { color: var(--accent); }
 .console-publish-row .console-meta code { font: 500 var(--fs-xs)/1.6 var(--mono); }
 .console-history > li.console-empty-row { padding: 14px 16px; font-size: var(--fs-md); color: var(--muted); }

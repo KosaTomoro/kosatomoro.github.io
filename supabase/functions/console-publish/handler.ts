@@ -28,7 +28,7 @@ export type Code =
   | 'github_unavailable' | 'github_refused' | 'supabase_unavailable' | 'record_failed'
   | 'drafts_changed' | 'conflict' | 'undo_conflict' | 'main_invalid' | 'main_busy' | 'no_changes'
   | 'busy' | 'in_progress' | 'not_committed' | 'already_rerun' | 'not_failed' | 'not_latest'
-  | 'invalid_content' | 'path_not_allowed';
+  | 'invalid_content' | 'path_not_allowed' | 'outcome_unknown';
 
 const statuses: Record<Code, number> = {
   bad_request: 400, origin_refused: 403, too_large: 413, method_not_allowed: 405,
@@ -37,7 +37,7 @@ const statuses: Record<Code, number> = {
   github_unavailable: 502, github_refused: 502, supabase_unavailable: 502, record_failed: 502,
   drafts_changed: 409, conflict: 409, undo_conflict: 409, main_invalid: 409, main_busy: 409, no_changes: 409,
   busy: 409, in_progress: 409, not_committed: 409, already_rerun: 409, not_failed: 409, not_latest: 409,
-  invalid_content: 422, path_not_allowed: 422,
+  invalid_content: 422, path_not_allowed: 422, outcome_unknown: 502,
 };
 
 /** Why an action stopped: a code, the goals it concerns, and for a commit that was made, its oid. */
@@ -55,6 +55,14 @@ class Stop extends Error {
 }
 /** The database refused with 40001: what that means depends on the call. */
 class Refused extends Error {}
+/** A commit request got no answer GitHub can be held to: the commit may be on main, after `base`. */
+class Unanswered extends Error {
+  base: string;
+  constructor(base: string) {
+    super('unanswered');
+    this.base = base;
+  }
+}
 
 const fromGitHub: Record<GitHubCode, Code> = {
   unavailable: 'github_unavailable', refused: 'github_refused', moved: 'main_busy', key_invalid: 'key_invalid',
@@ -64,12 +72,13 @@ const toStop = (error: unknown) =>
   error instanceof Stop ? error : error instanceof GitHubError ? new Stop(fromGitHub[error.code]) : new Stop('supabase_unavailable');
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const recordColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,undo_base_sha,reason,rerun_at,created_at,updated_at';
 const maxBody = 16_384;
 
 type PublishRecord = {
   id: string; status: string; items: unknown; drafts: unknown; base_sha: string | null; commit_sha: string | null;
-  revert_sha: string | null; reason: string | null; rerun_at: string | null; created_at: string; updated_at: string;
-  started?: boolean;
+  revert_sha: string | null; undo_base_sha: string | null; reason: string | null; rerun_at: string | null;
+  created_at: string; updated_at: string; started?: boolean;
 };
 /** What an answer says about a publish: its state, never its content. */
 const brief = (record: PublishRecord) => ({
@@ -127,13 +136,18 @@ function database(url: string, key: string, token: string, fetcher: typeof fetch
 }
 type Database = ReturnType<typeof database>;
 
-/** A record update after a commit, tried three times, since the commit is already on main. */
-async function recordCommit(save: () => Promise<PublishRecord>, commit: string) {
+/**
+ * A record update after a commit, tried three times, since the commit is already on main. If it still fails, the record
+ * is left for settle, which finds the commit by its trailer: marked unknown when that can be written, or found after
+ * three minutes when not.
+ */
+async function recordCommit(save: () => Promise<PublishRecord>, commit: string, markUnknown: () => Promise<unknown>) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await save();
     } catch (error) {
       if (attempt < 2 && error instanceof Stop && error.code === 'supabase_unavailable') continue;
+      await markUnknown().catch(() => {});
       const stop = new Stop('record_failed');
       stop.commit = commit;
       throw stop;
@@ -189,7 +203,57 @@ export function createHandler(options: HandlerOptions) {
     }
   }
 
-  async function publishDrafts(db: Database, gh: GitHub, id: string, wanted: { id: string; revision: number }[]) {
+  /**
+   * Whether this publish's or undo's commit is on main after `base`, the main its last attempt started from: found (by
+   * its trailer), absent (base reached without it, so no commit was made) or unsure (base not within 500 commits).
+   * Without a base no attempt was made, so none can have committed.
+   */
+  async function findCommit(gh: GitHub, token: string, kind: 'publish' | 'undo', id: string, base: string | null):
+    Promise<{ state: 'found'; oid: string } | { state: 'absent' } | { state: 'unsure' }> {
+    if (!base) return { state: 'absent' };
+    let after: string | null = null;
+    for (let page = 0; page < 5; page += 1) {
+      const { nodes, next } = await gh.history(token, after);
+      for (const node of nodes) {
+        if (hasTrailer(node.message, kind, id)) return { state: 'found', oid: node.oid };
+        if (node.oid === base) return { state: 'absent' };
+      }
+      if (!next) break;
+      after = next;
+    }
+    return { state: 'unsure' };
+  }
+
+  /**
+   * After a commit request that got no answer: look on main. Found, the record says committed (or reverted); absent,
+   * it says nothing was committed, which is then known; unsure, or main unreadable, it says unknown, and the console
+   * settles it later. Only the first two answer the request with a result.
+   */
+  async function afterUnanswered(db: Database, gh: GitHub, token: string, kind: 'publish' | 'undo', id: string, base: string): Promise<[number, Record<string, unknown>]> {
+    let found: Awaited<ReturnType<typeof findCommit>>;
+    try {
+      found = await findCommit(gh, token, kind, id, base);
+    } catch {
+      found = { state: 'unsure' };
+    }
+    const markUnknown = () => db.rpc('mark_console_unknown', { p_id: id });
+    if (found.state === 'found') {
+      const oid = found.oid;
+      const saved = await recordCommit(() => (kind === 'publish'
+        ? db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: oid })
+        : db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: oid })), oid, markUnknown);
+      return [200, { ok: true, publish: brief(saved) }];
+    }
+    if (found.state === 'absent') {
+      await db.rpc(kind === 'publish' ? 'fail_console_publish' : 'cancel_console_undo', { p_id: id, p_reason: 'github_unavailable' }).catch(() => {});
+      throw new Stop('github_unavailable');
+    }
+    await markUnknown().catch(() => {});
+    throw new Stop('outcome_unknown');
+  }
+
+  async function publishDrafts(db: Database, gh: GitHub, record: PublishRecord, wanted: { id: string; revision: number }[]) {
+    const id = record.id;
     const rows = await db.select<Draft[]>(
       `console_drafts?select=id,kind,item_key,data,base,revision&deleted_at=is.null&id=in.(${wanted.map((draft) => draft.id).join(',')})`,
     );
@@ -202,25 +266,31 @@ export function createHandler(options: HandlerOptions) {
     const files = [...new Set(rows.map((row) => kindPaths[row.kind as Kind]))];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
     const token = await gh.token({ contents: 'write' });
+    // Started again (after a lost answer, an unknown outcome or a stop): the last attempt's commit may be on main.
+    if (record.base_sha) {
+      const found = await findCommit(gh, token, 'publish', id, record.base_sha);
+      if (found.state === 'found') return { commit: found.oid, token };
+      if (found.state === 'unsure') throw new Unanswered(record.base_sha);
+    }
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const main = await gh.readMain(token, files);
-      // A commit made for this publish whose answer was lost: record that one rather than commit again.
-      const made = main.messages.find((commit) => hasTrailer(commit.message, 'publish', id));
-      if (made) return made.oid;
       const applied = applyList100(main.files[kindPaths.list100], rows);
       if (!applied.ok) throw new Stop(applied.error, applied.keys, applied.detail);
       if (!applied.changes.length) throw new Stop('no_changes', applied.unchanged.map((draft) => draft.item_key));
       await checkArticles(gh, token, main.head, applied.posts);
       await db.rpc('stage_console_publish', { p_id: id, p_base_sha: main.head, p_items: applied.changes });
       try {
-        return await gh.commit(token, {
+        const commit = await gh.commit(token, {
           expectedHead: main.head, ...commitMessage('publish', id, applied.changes),
           files: [{ path: kindPaths.list100, text: applied.text }],
         });
+        return { commit, token };
       } catch (error) {
         // main moved between reading and committing: read it again, and check the goals again against it.
         if (error instanceof GitHubError && error.code === 'moved') continue;
-        throw error;
+        // Any other answer is GitHub refusing: nothing was committed.
+        if (error instanceof GitHubError && error.code !== 'unavailable') throw error;
+        throw Object.assign(new Unanswered(main.head), { token });
       }
     }
     throw new Stop('main_busy');
@@ -234,24 +304,31 @@ export function createHandler(options: HandlerOptions) {
     if (unpublished.length) throw new Stop('invalid_content', unpublished.map((post) => post.key), 'post');
   }
 
-  async function undoPublish(gh: GitHub, id: string, changes: Change[]) {
+  async function undoPublish(db: Database, gh: GitHub, record: PublishRecord, changes: Change[]) {
+    const id = record.id;
     if (!paths.includes(kindPaths.list100)) throw new Stop('path_not_allowed');
     const token = await gh.token({ contents: 'write' });
+    if (record.undo_base_sha) {
+      const found = await findCommit(gh, token, 'undo', id, record.undo_base_sha);
+      if (found.state === 'found') return { commit: found.oid, token };
+      if (found.state === 'unsure') throw new Unanswered(record.undo_base_sha);
+    }
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const main = await gh.readMain(token, [kindPaths.list100]);
-      const made = main.messages.find((commit) => hasTrailer(commit.message, 'undo', id));
-      if (made) return made.oid;
       const undone = undoList100(main.files[kindPaths.list100], changes);
       if (!undone.ok) throw new Stop(undone.error, undone.keys);
       await checkArticles(gh, token, main.head, undone.posts);
+      await db.rpc('stage_console_undo', { p_id: id, p_base_sha: main.head });
       try {
-        return await gh.commit(token, {
+        const commit = await gh.commit(token, {
           expectedHead: main.head, ...commitMessage('undo', id, changes),
           files: [{ path: kindPaths.list100, text: undone.text }],
         });
+        return { commit, token };
       } catch (error) {
         if (error instanceof GitHubError && error.code === 'moved') continue;
-        throw error;
+        if (error instanceof GitHubError && error.code !== 'unavailable') throw error;
+        throw Object.assign(new Unanswered(main.head), { token });
       }
     }
     throw new Stop('main_busy');
@@ -278,10 +355,12 @@ export function createHandler(options: HandlerOptions) {
         return [200, { ok: true, repeated: true, publish: brief(record) }];
       }
       try {
-        const commit = await publishDrafts(db, gh, id, drafts);
-        const saved = await recordCommit(() => db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: commit }), commit);
+        const { commit } = await publishDrafts(db, gh, record, drafts);
+        const saved = await recordCommit(() => db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: commit }), commit,
+          () => db.rpc('mark_console_unknown', { p_id: id }));
         return [200, { ok: true, publish: brief(saved) }];
       } catch (error) {
+        if (error instanceof Unanswered) return await afterUnanswered(db, gh, (error as Unanswered & { token?: string }).token ?? await gh.token({ contents: 'read' }), 'publish', id, error.base);
         const stop = toStop(error);
         if (stop.code !== 'record_failed') await db.rpc('fail_console_publish', { p_id: id, p_reason: stop.code }).catch(() => {});
         throw stop;
@@ -304,29 +383,44 @@ export function createHandler(options: HandlerOptions) {
         if (!changes.length || !changes.every((change) => change && change.kind === 'list100' && typeof change.key === 'string' && change.after && typeof change.after === 'object')) {
           throw new Stop('main_invalid');
         }
-        const commit = await undoPublish(gh, id, changes);
-        const saved = await recordCommit(() => db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: commit }), commit);
+        const { commit } = await undoPublish(db, gh, record, changes);
+        const saved = await recordCommit(() => db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: commit }), commit,
+          () => db.rpc('mark_console_unknown', { p_id: id }));
         return [200, { ok: true, publish: brief(saved) }];
       } catch (error) {
+        if (error instanceof Unanswered) return await afterUnanswered(db, gh, (error as Unanswered & { token?: string }).token ?? await gh.token({ contents: 'read' }), 'undo', id, error.base);
         const stop = toStop(error);
         if (stop.code !== 'record_failed') await db.rpc('cancel_console_undo', { p_id: id, p_reason: stop.code }).catch(() => {});
         throw stop;
       }
     }
 
-    // A publish or undo left unfinished for three minutes (its function stopped): record the commit it made, found on
-    // main by its trailer, or that it made none. It never commits anything itself.
+    // A publish or undo whose outcome is unknown, or that was left unfinished for three minutes (its function stopped):
+    // record the commit it made, found on main by its trailer after the main its last attempt started from, or that it
+    // made none once main's history shows that. It never commits anything itself; while main cannot tell, it stays as
+    // it is (a stalled one becomes unknown).
     if (action === 'settle') {
-      const [record] = await db.select<PublishRecord[]>(`console_publishes?select=id,status,updated_at&id=eq.${id}`);
+      const [record] = await db.select<PublishRecord[]>(`console_publishes?select=${recordColumns}&id=eq.${id}`);
       if (!record) throw new Stop('not_committed');
+      const unknown = record.status === 'unknown' || record.status === 'undo_unknown';
       const stalled = (record.status === 'publishing' || record.status === 'reverting') && now() - Date.parse(record.updated_at) > 3 * 60_000;
-      if (!stalled) return [200, { ok: true, publish: brief(record) }];
-      const undoing = record.status === 'reverting';
+      if (!unknown && !stalled) return [200, { ok: true, publish: brief(record) }];
+      const undoing = record.status === 'reverting' || record.status === 'undo_unknown';
       const token = await gh.token({ contents: 'read' });
-      const made = (await gh.readMain(token, [])).messages.find((commit) => hasTrailer(commit.message, undoing ? 'undo' : 'publish', id));
-      const saved = undoing
-        ? made ? await db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: made.oid }) : await db.rpc<PublishRecord>('cancel_console_undo', { p_id: id, p_reason: 'stopped' })
-        : made ? await db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: made.oid }) : await db.rpc<PublishRecord>('fail_console_publish', { p_id: id, p_reason: 'stopped' });
+      const found = await findCommit(gh, token, undoing ? 'undo' : 'publish', id, undoing ? record.undo_base_sha : record.base_sha);
+      let saved: PublishRecord;
+      if (found.state === 'found') {
+        saved = undoing
+          ? await db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: found.oid })
+          : await db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: found.oid });
+      } else if (found.state === 'absent') {
+        const reason = unknown ? 'unanswered' : 'stopped';
+        saved = undoing
+          ? await db.rpc<PublishRecord>('cancel_console_undo', { p_id: id, p_reason: reason })
+          : await db.rpc<PublishRecord>('fail_console_publish', { p_id: id, p_reason: reason });
+      } else {
+        saved = stalled ? await db.rpc<PublishRecord>('mark_console_unknown', { p_id: id }) : record;
+      }
       return [200, { ok: true, publish: brief(saved) }];
     }
 
