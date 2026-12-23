@@ -423,8 +423,10 @@ try {
   let nextId = 0;
   const pending = new Map();
   const notCached = [];
-  // Uncaught exceptions in the page, reported with any wait that times out.
+  // Uncaught exceptions in the page, and its requests to the Supabase stand-in still waiting for an answer, reported
+  // with any wait that times out.
   const pageErrors = [];
+  const inFlight = new Map();
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === 'Fetch.requestPaused') {
@@ -442,6 +444,10 @@ try {
       }
       return;
     }
+    if (message.method === 'Network.requestWillBeSent' && message.params.request.url.startsWith(supabaseUrl)) {
+      inFlight.set(message.params.requestId, `${message.params.request.method} ${new URL(message.params.request.url).pathname}`);
+    }
+    if (message.method === 'Network.loadingFinished' || message.method === 'Network.loadingFailed') inFlight.delete(message.params.requestId);
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails;
       pageErrors.push(details.exception?.description?.split('\n')[0] ?? details.text);
@@ -462,6 +468,7 @@ try {
   });
   await send('Page.enable');
   await send('Runtime.enable');
+  await send('Network.enable');
   await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] });
   async function evaluate(expression, sessionId = undefined) {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
@@ -480,7 +487,8 @@ try {
     }
     const page = await evaluate(`JSON.stringify({ url: location.href, main: document.querySelector('main')?.innerText.slice(0, 300), dialog: document.querySelector('dialog[open]')?.innerText.slice(0, 300) })`).catch((error) => error.message);
     const recent = requests.slice(-6).map((entry) => `${entry.method} ${entry.path} ${entry.body?.slice(0, 160) ?? ''}`);
-    throw new Error(`Timed out waiting for ${label}. Last value: ${JSON.stringify(last)}. Page: ${page}. Page errors: ${JSON.stringify(pageErrors.slice(-5))}. Last requests to the Supabase stand-in: ${JSON.stringify(recent)}`);
+    const locks = await evaluate(`navigator.locks?.query().then((state) => JSON.stringify({ held: state.held.map((lock) => lock.name), waiting: state.pending.map((lock) => lock.name) }))`).catch((error) => error.message);
+    throw new Error(`Timed out waiting for ${label}. Last value: ${JSON.stringify(last)}. Page: ${page}. Page errors: ${JSON.stringify(pageErrors.slice(-5))}. Last requests to the Supabase stand-in: ${JSON.stringify(recent)}. Unanswered in the browser: ${JSON.stringify([...inFlight.values()])}. Locks: ${locks}`);
   }
   // Waits until the new document has replaced the old one, so a check never reads the page being left.
   async function open(path) {
