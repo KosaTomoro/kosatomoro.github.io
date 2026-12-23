@@ -423,6 +423,8 @@ try {
   let nextId = 0;
   const pending = new Map();
   const notCached = [];
+  // Uncaught exceptions in the page, reported with any wait that times out.
+  const pageErrors = [];
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.method === 'Fetch.requestPaused') {
@@ -439,6 +441,10 @@ try {
         }, message.sessionId);
       }
       return;
+    }
+    if (message.method === 'Runtime.exceptionThrown') {
+      const details = message.params.exceptionDetails;
+      pageErrors.push(details.exception?.description?.split('\n')[0] ?? details.text);
     }
     if (message.method === 'Page.backForwardCacheNotUsed') {
       notCached.push(message.params.notRestoredExplanations.map((reason) => reason.reason).join(', '));
@@ -472,8 +478,9 @@ try {
       } catch (error) { last = error.message; } // The page may be between documents.
       await wait(100);
     }
-    const page = await evaluate(`JSON.stringify({ url: location.href, main: document.querySelector('main')?.innerText.slice(0, 300) })`).catch((error) => error.message);
-    throw new Error(`Timed out waiting for ${label}. Last value: ${JSON.stringify(last)}. Page: ${page}`);
+    const page = await evaluate(`JSON.stringify({ url: location.href, main: document.querySelector('main')?.innerText.slice(0, 300), dialog: document.querySelector('dialog[open]')?.innerText.slice(0, 300) })`).catch((error) => error.message);
+    const recent = requests.slice(-6).map((entry) => `${entry.method} ${entry.path} ${entry.body?.slice(0, 160) ?? ''}`);
+    throw new Error(`Timed out waiting for ${label}. Last value: ${JSON.stringify(last)}. Page: ${page}. Page errors: ${JSON.stringify(pageErrors.slice(-5))}. Last requests to the Supabase stand-in: ${JSON.stringify(recent)}`);
   }
   // Waits until the new document has replaced the old one, so a check never reads the page being left.
   async function open(path) {
