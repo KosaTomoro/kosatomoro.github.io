@@ -298,7 +298,9 @@ try {
   writeFileSync(join(work, 'src/content/blog/browser-fixture.md'), '---\ntitle: "Browser fixture"\ndescription: "Browser test fixture"\ndate: "2026-02-01"\ncategory: 技术\ntags: [fixture-tag]\ndraft: false\n---\n\n## Code\n\n```js\nconsole.log("copied");\n```\n');
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], {
     cwd: work, encoding: 'utf8',
-    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1', PUBLIC_SUPABASE_URL: supabaseUrl, PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' },
+    // GITHUB_SHA is the commit the console says its counts come from; GitHub Actions sets its own, so pin it here to
+    // the commit the GitHub stand-in reports as live.
+    env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1', PUBLIC_SUPABASE_URL: supabaseUrl, PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', GITHUB_SHA: sha('a') },
   });
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const site = await listen(pages);
@@ -843,7 +845,7 @@ try {
   assert.equal(await evaluate(text('[data-ideas-published]')), String(publishedIdeas.length));
   assert.equal(await evaluate(text('[data-ideas-tile-note]')), `${publishedIdeas.filter((idea) => idea.body_en).length} 条有英文版 · ${ideas.filter((idea) => !idea.published_at).length} 份私人草稿`);
   assert.equal(await evaluate(`document.querySelector('.console-tile strong').firstChild.textContent`), '1', 'the copy holds one article');
-  assert.match(await evaluate(text('[data-counts-note]')), /^按本页面构建时的内容统计（本地构建）$/);
+  assert.equal(await evaluate(text('[data-counts-note]')), '按本页面构建时的内容统计（aaaaaaa）', 'the counts name the commit the page was built from, which is live');
   const afterLive = github.reads.length;
   await open('/ideas/admin/#overview');
   await until(`${deployTitle} === '网站与 main 一致'`, 'the overview from the stored reading');
