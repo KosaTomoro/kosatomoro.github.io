@@ -1,17 +1,31 @@
+import type { User } from '@supabase/supabase-js';
 import { getLocale, ideasCopy } from '../i18n';
-import { connectIdeas, signInToIdeas } from './ideas-client';
+import { connectIdeas, signInToIdeas, type IdeasClient } from './ideas-client';
 import { fetchPublishedIdeas, ideaColumns, ideaRow, ideasEndpoint, type Idea } from './ideas-timeline';
 
-export function initializeIdeasEditor(root: HTMLElement) {
+// The console (src/lib/console.ts) runs the editor as its Ideas section and follows it through these: the owner's
+// panel opening once the owner is signed in and the ideas have loaded, closing on sign-out, any change to the fields
+// or the editor's state, and the ideas table changing through the editor (a draft saved or deleted, an idea published,
+// translated or deleted), after which the console reads its counts again.
+export type EditorHooks = { opened?: (user: User) => void; closed?: () => void; changed?: () => void; written?: () => void };
+export type IdeasEditor = {
+  client: IdeasClient;
+  /** Whether the fields hold text that has not been saved. */
+  unsaved: () => boolean;
+  /** Asks in the editor's alert; resolves true for the action. */
+  confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
+};
+
+export function initializeIdeasEditor(root: HTMLElement, hooks: EditorHooks = {}): IdeasEditor | null {
   const connection = connectIdeas(root);
   const publicEndpoint = ideasEndpoint(root);
-  if (!connection || !publicEndpoint) return;
+  if (!connection || !publicEndpoint) return null;
   const client = connection;
   const endpoint = publicEndpoint;
 
   const locale = getLocale(location.pathname);
   const t = ideasCopy(locale);
-  const form = root.querySelector<HTMLFormElement>('form')!;
+  const form = root.querySelector<HTMLFormElement>('form.ideas-compose')!;
   const input = root.querySelector<HTMLTextAreaElement>('#ideas-body')!;
   const englishInput = root.querySelector<HTMLTextAreaElement>('#ideas-body-en')!;
   const composeLabel = root.querySelector<HTMLElement>('[data-compose-label]')!;
@@ -60,6 +74,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
     newIdea.disabled = saving;
     save.hidden = publish.hidden = !!translating;
     saveTranslation.hidden = !translating;
+    hooks.changed?.();
   }
 
   function fill(body: string, english: string) {
@@ -215,12 +230,14 @@ export function initializeIdeasEditor(root: HTMLElement) {
         feedback.textContent = '';
       }
       status.textContent = draft ? t.draftDeleted : t.deleted;
+      hooks.written?.();
     } catch (error) {
       if (signedOut) return;
       if (draft && (error as { code?: string } | null)?.code === '40001') {
         // Published from another device in the meantime: it is no longer a draft to delete.
         drafts = drafts.filter(item => item.id !== idea.id);
         status.textContent = t.publishedElsewhere;
+        hooks.written?.();
       } else {
         status.textContent = t.deleteError;
       }
@@ -267,6 +284,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
       render();
       authStatus.textContent = '';
       panel.hidden = false;
+      hooks.opened?.(data.session.user);
     } catch {
       if (!signedOut) authStatus.textContent = t.loadError;
     }
@@ -315,6 +333,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
     login.hidden = false;
     login.disabled = false;
     authStatus.textContent = t.loginPrompt;
+    hooks.closed?.();
   });
 
   input.addEventListener('input', () => {
@@ -347,6 +366,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
         recent = recent.map(item => item.id === data.id ? { ...item, body_en: data.body_en } : item);
         resetCompose();
         feedback.textContent = t.translationSaved;
+        hooks.written?.();
         render();
       } catch {
         if (!signedOut) feedback.textContent = t.writeError;
@@ -394,6 +414,7 @@ export function initializeIdeasEditor(root: HTMLElement) {
         fill(saved.body, saved.body_en ?? '');
         feedback.textContent = t.saved;
       }
+      hooks.written?.();
       render();
     } catch {
       if (!signedOut) feedback.textContent = t.writeError;
@@ -404,4 +425,5 @@ export function initializeIdeasEditor(root: HTMLElement) {
   });
 
   void load();
+  return { client, unsaved, confirm };
 }

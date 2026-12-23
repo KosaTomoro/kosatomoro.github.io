@@ -1,0 +1,40 @@
+---
+// About, read-only until its phase: the home page's text, birth month and work history as they are live.
+import { consoleCopy as c } from '../../lib/console-copy';
+import { birth, experience, profile } from '../../data/profile';
+const pairs = [
+  ['首页标题短句', profile.tagline],
+  ['站点简介', profile.description],
+  ['个人短句', profile.personalLine],
+  ['欢迎语', profile.welcome],
+] as const;
+---
+<section class="console-section" id="about" data-section="about" aria-labelledby="console-title" hidden>
+  <p class="console-later">{c.readOnly}</p>
+  <div class="console-section-h">
+    <h2>首页的文字</h2>
+    <span class="console-links">
+      <a class="text-link chev" href="/zh/" target="_blank" rel="noopener noreferrer">中文首页<span class="sr-only">{c.newWindow}</span></a>
+      <a class="text-link chev" href="/en/" target="_blank" rel="noopener noreferrer">English<span class="sr-only">{c.newWindow}</span></a>
+    </span>
+  </div>
+  <dl class="group console-fields">
+    {pairs.map(([name, value]) => (
+      <div><dt>{name}</dt><dd><p>{value.zh}</p><p lang="en">{value.en}</p></dd></div>
+    ))}
+    <div><dt>座右铭</dt><dd><p lang="en">{profile.motto}</p><p class="console-fine">只有一种语言，两个首页都显示</p></dd></div>
+    <div><dt>简介</dt><dd>{profile.intro.zh.map((paragraph) => <p>{paragraph}</p>)}{profile.intro.en.map((paragraph) => <p lang="en">{paragraph}</p>)}</dd></div>
+    <div><dt>出生年月</dt><dd><p><time datetime={birth.datetime}>{birth.label}</time></p></dd></div>
+  </dl>
+  <div class="console-section-h"><h2>工作经历 · {experience.length} 段</h2><span class="console-fine">按开始时间从新到旧</span></div>
+  <ul class="group console-list">
+    {experience.map((job) => (
+      <li class="console-row">
+        <div class="console-row-main">
+          <h3>{job.company} <span class="console-muted">({job.status})</span></h3>
+          <p class="console-meta"><span>{job.role}</span><span>{job.period}</span></p>
+        </div>
+      </li>
+    ))}
+  </ul>
+</section>

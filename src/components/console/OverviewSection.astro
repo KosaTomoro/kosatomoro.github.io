@@ -1,0 +1,78 @@
+---
+// The overview: the deploy state read from GitHub Actions (src/lib/console-overview.ts), the Ideas database and its
+// keep-alive, and what is live. The content counts are the page's own build: the commit that built it when GitHub
+// Actions did, which is the live site once that run has deployed.
+import Icon from '../Icon.astro';
+import { repository, site } from '../../config';
+import { consoleCopy as c, sectionCopy } from '../../lib/console-copy';
+import type { Post } from '../../lib/posts';
+import { orderedVideos } from '../../data/videos';
+import { orderedCuriosities } from '../../data/curiosities';
+import { lifeList } from '../../data/list100';
+import { birth, profile, experience } from '../../data/profile';
+interface Props { posts: Post[] }
+const { posts } = Astro.props;
+const translated = posts.filter((post) => post.translation).length;
+const status = (value: string) => lifeList.filter((item) => item.status === value).length;
+const tiles = [
+  { id: 'articles', icon: 'doc', name: sectionCopy.articles.name, value: posts.length, unit: '篇已上线',
+    note: posts.length ? `${translated} 篇有英文版` : '还没有上线的文章' },
+  { id: 'ideas', icon: 'lightbulb', name: sectionCopy.ideas.name, unit: '条已发布' },
+  { id: 'curiosities', icon: 'sparkles', name: '影像', value: orderedVideos.length, unit: '支已上线',
+    note: orderedVideos[0] ? `最新：${orderedVideos[0].zh.title}` : '还没有上线的视频' },
+  { id: 'curiosities', icon: 'sparkles', name: '小知识', value: orderedCuriosities.length, unit: '条已上线',
+    note: orderedCuriosities[0] ? `最新：${orderedCuriosities[0].zh.title}` : '还没有上线的小知识' },
+  { id: 'list100', icon: 'checklist', name: 'List100', value: lifeList.length, unit: '项',
+    note: `${status('done')} 项已完成 · ${status('doing')} 项进行中 · ${status('todo')} 项想做` },
+  { id: 'about', icon: 'person-circle', name: sectionCopy.about.name, value: experience.length, unit: '段工作经历',
+    note: `简介 ${profile.intro.zh.length} 段 · 出生于 ${birth.label}` },
+] as const;
+---
+<section class="console-section" id="overview" data-section="overview" aria-labelledby="console-title">
+  <div class="console-overview-top">
+    <article class="console-card console-deploy" data-deploy aria-labelledby="console-deploy-title">
+      <div class="console-deploy-head">
+        <span class="console-state" data-deploy-state data-tone="busy" aria-hidden="true"></span>
+        <div class="console-deploy-text">
+          <h2 id="console-deploy-title" data-deploy-title>{c.overview.loading}</h2>
+          <p data-deploy-detail hidden></p>
+          <p class="console-commit" data-deploy-commit hidden></p>
+        </div>
+      </div>
+      <ol class="console-jobs" data-deploy-jobs hidden></ol>
+      <p class="console-note" data-deploy-note hidden></p>
+      <div class="console-actions">
+        <a class="btn-fill" href={`${site.url}/`} target="_blank" rel="noopener noreferrer">{c.overview.viewSite}<Icon name="arrow-up-right" size={13} /><span class="sr-only">{c.newWindow}</span></a>
+        <button class="btn-fill" type="button" data-deploy-refresh><Icon name="arrow-clockwise" size={15} />{c.overview.refresh}</button>
+        <span class="console-fine" data-deploy-time role="status"></span>
+      </div>
+    </article>
+    <article class="console-card console-database" aria-labelledby="console-database-title">
+      <div class="console-card-h"><h2 id="console-database-title"><Icon name="cylinder" size={18} />{c.overview.database}</h2></div>
+      <p class="console-fine">灵感存在 Supabase 的免费项目里。一周没有数据库活动，免费项目会被自动暂停，网站上的灵感时间线就会报错。</p>
+      <dl class="console-kv">
+        <div><dt>{c.overview.keepAlive}</dt><dd data-keepalive>{c.overview.loading}</dd></div>
+        <div><dt>已发布</dt><dd data-ideas-published-detail>正在读取…</dd></div>
+      </dl>
+    </article>
+  </div>
+
+  <div class="console-section-h"><h2>{c.overview.content}</h2><span class="console-fine" data-counts-note>按本页面构建时的内容统计</span></div>
+  <ul class="console-tiles">
+    {tiles.map((tile) => (
+      <li><a class="console-tile" href={`#${tile.id}`}>
+        <span class="console-tile-h"><Icon name={tile.icon} size={17} />{tile.name}</span>
+        {tile.id === 'ideas'
+          ? <strong><span data-ideas-published>–</span><span class="console-unit">{tile.unit}</span></strong>
+          : <strong>{tile.value}<span class="console-unit">{tile.unit}</span></strong>}
+        {tile.id === 'ideas' ? <small data-ideas-tile-note>正在读取…</small> : <small>{tile.note}</small>}
+      </a></li>
+    ))}
+  </ul>
+
+  <div class="console-section-h">
+    <h2 data-runs-heading>{c.overview.recent}</h2>
+    <a class="text-link chev" href={`https://github.com/${repository}/actions/workflows/deploy.yml`} target="_blank" rel="noopener noreferrer">{c.overview.allRuns}<span class="sr-only">{c.newWindow}</span></a>
+  </div>
+  <ul class="group console-runs" data-runs></ul>
+</section>

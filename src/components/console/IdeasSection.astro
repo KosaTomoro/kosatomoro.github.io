@@ -1,0 +1,44 @@
+---
+// Ideas, the editor as it was at /ideas/admin/, now one section of the console: the same form for the Chinese text
+// and its optional English version, private drafts, and the latest published ideas. src/lib/ideas-editor.ts runs it
+// unchanged, through the same data-* hooks; signing in and out moved to the console's top bar and gate.
+import { ideasCopy } from '../../i18n';
+const t = ideasCopy('zh');
+---
+<section class="console-section ideas-page" id="ideas" data-section="ideas" aria-labelledby="console-title" hidden>
+  <div class="ideas-workspace">
+    <form class="ideas-compose">
+      <div class="ideas-heading">
+        <label for="ideas-body" data-compose-label>{t.write}</label>
+        <button class="text-link" type="button" data-new hidden>{t.newIdea}</button>
+      </div>
+      <label class="ideas-field" for="ideas-body">{t.chinese}</label>
+      <textarea id="ideas-body" rows="4" maxlength="500" required placeholder={t.placeholder}></textarea>
+      <div>
+        <label class="ideas-field" for="ideas-body-en">{t.english} <span class="ideas-optional">{t.optional}</span></label>
+        <textarea id="ideas-body-en" rows="4" maxlength="500" lang="en" placeholder={t.placeholderEn}></textarea>
+      </div>
+      <div class="ideas-actions">
+        <button class="btn" type="submit" data-save>{t.save}</button>
+        <button class="btn-prominent" type="submit" data-publish>{t.publish}</button>
+        <button class="btn-prominent" type="submit" data-save-translation hidden>{t.saveEnglish}</button>
+      </div>
+      <p class="ideas-status" data-feedback role="status"></p>
+    </form>
+    <section aria-labelledby="ideas-drafts">
+      <div class="ideas-heading"><h2 id="ideas-drafts" tabindex="-1">{t.drafts}</h2><span class="ideas-meta">{t.private}</span></div>
+      <p class="ideas-status" data-draft-status role="status"></p>
+      <p class="ideas-status" data-empty-drafts>{t.emptyDrafts}</p>
+      <ul class="ideas-list group" data-drafts></ul>
+    </section>
+  </div>
+  <section class="ideas-recent" aria-labelledby="ideas-recent">
+    <div class="ideas-heading">
+      <h2 id="ideas-recent" tabindex="-1">{t.published}</h2>
+      <span class="ideas-meta">{t.public} · <a class="text-link" href="/ideas/" target="_blank" rel="noopener noreferrer">{t.timeline}<span class="sr-only">（在新窗口打开）</span></a></span>
+    </div>
+    <p class="ideas-status" data-delete-status role="status"></p>
+    <p class="ideas-status" data-empty-feed>{t.empty}</p>
+    <ul class="ideas-list group" data-feed></ul>
+  </section>
+</section>

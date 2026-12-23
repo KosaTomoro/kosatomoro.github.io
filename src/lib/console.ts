@@ -1,0 +1,211 @@
+// The console's shell (src/components/ConsolePage.astro). It refuses to run inside another page's frame, switches
+// sections by the address's hash, follows the site's theme and glass controls as the site header does elsewhere (the
+// console has no site header), and runs the Ideas editor, which also signs the owner in and out, and the overview.
+import { initializeIdeasEditor, type IdeasEditor } from './ideas-editor';
+import { startOverview, type Overview } from './console-overview';
+import { consoleCopy as c, isSection, sectionCopy, type Section } from './console-copy';
+
+// The section to come back to after GitHub sends the author back to /ideas/admin/, which has no hash.
+const returnKey = 'console:section';
+
+export function startConsole(root: HTMLElement) {
+  // GitHub Pages cannot send frame-ancestors or X-Frame-Options, so the refusal happens here: framed by any page,
+  // the console shows a note and a link that opens it on its own, and never starts: no sign-in, nothing to click.
+  if (window.top !== window.self) {
+    for (const child of root.children) (child as HTMLElement).hidden = true;
+    root.querySelector<HTMLElement>('[data-framed]')!.hidden = false;
+    document.querySelector<HTMLElement>('.skip-link')?.setAttribute('hidden', '');
+    return;
+  }
+  followTheme();
+  lightControls();
+
+  const title = root.querySelector<HTMLElement>('#console-title')!;
+  const lede = root.querySelector<HTMLElement>('[data-console-lede]')!;
+  const gate = root.querySelector<HTMLElement>('[data-gate]')!;
+  const status = root.querySelector<HTMLElement>('[data-auth-status]')!;
+  const sections = new Map([...root.querySelectorAll<HTMLElement>('[data-section]')].map((element) => [element.dataset.section as Section, element]));
+  const links = [...root.querySelectorAll<HTMLAnchorElement>('[data-nav]')];
+  const logoutAll = [...root.querySelectorAll<HTMLButtonElement>('[data-logout-all]')];
+  const baseTitle = document.title;
+  const gateTitle = title.textContent ?? '';
+  const gateLede = lede.textContent ?? '';
+  let open = false;
+  let current: Section = 'overview';
+  let overview: Overview | undefined;
+  let editor: IdeasEditor | null = null;
+
+  const fromHash = (): Section | null => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    return isSection(id) ? id : null;
+  };
+
+  function show(section: Section, moved = false) {
+    current = section;
+    for (const [id, element] of sections) element.hidden = id !== section;
+    // 更多 stays lit on the tab bar while one of its sections shows.
+    const lit = (target: string) => target === section || (target === 'more' && (section === 'list100' || section === 'about'));
+    for (const link of links) {
+      const here = link.closest('.console-tabbar') ? lit(link.dataset.nav!) : link.dataset.nav === section;
+      if (here) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    title.textContent = sectionCopy[section].name;
+    lede.textContent = sectionCopy[section].lede;
+    document.title = `${sectionCopy[section].name} · ${baseTitle}`;
+    if (moved) {
+      scrollTo(0, 0);
+      title.focus({ preventScroll: true });
+    }
+    if (section === 'overview') overview?.shown();
+  }
+
+  addEventListener('hashchange', () => {
+    const section = fromHash();
+    // Other hashes, such as the skip link's #main, leave the section alone.
+    if (open && section && section !== current) show(section, true);
+  });
+
+  // Unsaved idea text survives moving between sections, so moving asks nothing. The Ideas entry says the text is
+  // there, and leaving the page while it is (reloading, closing the tab) asks the browser's own question. The
+  // listener is only attached while there is unsaved text, so it never keeps the page from the back/forward cache.
+  const warnBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+  let warning = false;
+  function syncUnsaved() {
+    const dirty = open && !!editor?.unsaved();
+    for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !dirty;
+    if (dirty !== warning) {
+      warning = dirty;
+      if (dirty) addEventListener('beforeunload', warnBeforeLeaving);
+      else removeEventListener('beforeunload', warnBeforeLeaving);
+    }
+  }
+
+  function opened(user: { user_metadata?: Record<string, unknown> }) {
+    open = true;
+    root.dataset.view = 'console';
+    gate.hidden = true;
+    for (const element of root.querySelectorAll<HTMLElement>('[data-owner-only]')) element.hidden = false;
+    const login = user.user_metadata?.user_name ?? user.user_metadata?.preferred_username;
+    for (const name of root.querySelectorAll<HTMLElement>('[data-account-name]')) name.textContent = typeof login === 'string' && login ? login : c.account.owner;
+    for (const button of logoutAll) button.disabled = false;
+    let section = fromHash();
+    let returned: string | null = null;
+    try {
+      returned = sessionStorage.getItem(returnKey);
+      sessionStorage.removeItem(returnKey);
+    } catch {}
+    if (!section && returned && isSection(returned)) {
+      section = returned;
+      history.replaceState(history.state, '', `${location.pathname}${location.search}#${section}`);
+    }
+    overview?.stop();
+    if (editor) overview = startOverview(root, editor.client);
+    show(section ?? 'overview');
+    syncUnsaved();
+  }
+
+  function closed() {
+    open = false;
+    root.dataset.view = 'gate';
+    gate.hidden = false;
+    for (const element of root.querySelectorAll<HTMLElement>('[data-owner-only]')) element.hidden = true;
+    for (const name of root.querySelectorAll<HTMLElement>('[data-account-name]')) name.textContent = c.account.owner;
+    overview?.stop();
+    overview = undefined;
+    title.textContent = gateTitle;
+    lede.textContent = gateLede;
+    document.title = baseTitle;
+    syncUnsaved();
+  }
+
+  editor = initializeIdeasEditor(root, { opened, closed, changed: syncUnsaved, written: () => overview?.countsChanged() });
+  if (!editor) return;
+  const { client, confirm, unsaved } = editor;
+
+  // Coming back from GitHub lands on /ideas/admin/ without a hash, so remember the section the sign-in started from.
+  root.querySelector('[data-login]')?.addEventListener('click', () => {
+    try { sessionStorage.setItem(returnKey, fromHash() ?? 'overview'); } catch {}
+  }, { capture: true });
+
+  // Signing out everywhere revokes every refresh token, so a session copied from this browser stops working too.
+  for (const button of logoutAll) {
+    button.addEventListener('click', async () => {
+      const question = unsaved() ? c.account.confirmLogoutAllUnsaved : c.account.confirmLogoutAll;
+      if (!(await confirm(question, c.account.logoutAllAction, c.account.cancel))) return;
+      for (const item of logoutAll) item.disabled = true;
+      try {
+        const { error } = await client.auth.signOut({ scope: 'global' });
+        if (error) throw error;
+      } catch {
+        for (const item of logoutAll) item.disabled = false;
+        status.textContent = c.account.logoutAllError;
+      }
+    });
+  }
+}
+
+// The theme switch, as the site header runs it on every other page: the saved choice, a cross-fade where the browser
+// can, and a page restored from the back/forward cache following a choice made meanwhile.
+function followTheme() {
+  const toggle = document.querySelector<HTMLButtonElement>('.theme-toggle');
+  if (!toggle) return;
+  const updateLabel = () => {
+    const label = document.documentElement.dataset.theme === 'dark' ? toggle.dataset.light! : toggle.dataset.dark!;
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  };
+  const setTheme = (value: string) => {
+    document.documentElement.dataset.theme = value;
+    document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!.content = value;
+    updateLabel();
+  };
+  toggle.hidden = false;
+  updateLabel();
+  let theme = document.documentElement.dataset.theme;
+  let fading = 0;
+  toggle.addEventListener('click', () => {
+    const next = theme = theme === 'dark' ? 'light' : 'dark';
+    const page = document.documentElement;
+    const apply = () => setTheme(next);
+    if ('startViewTransition' in document && matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      page.classList.add('lg-theming');
+      fading++;
+      const fade = document.startViewTransition(apply);
+      fade.ready.catch(() => {});
+      fade.finished.then(() => { if (!--fading) page.classList.remove('lg-theming'); });
+    } else apply();
+    try { localStorage.setItem('theme', next); } catch {}
+  });
+  addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    let saved: string | null = null;
+    try { saved = localStorage.getItem('theme'); } catch {}
+    if ((saved !== 'light' && saved !== 'dark') || saved === theme) return;
+    theme = saved;
+    setTheme(saved);
+  });
+}
+
+// The glass controls' pointer light and press swell, from the contract in src/styles/liquid-glass.css; the site header
+// runs the same delegated listeners on every other page.
+function lightControls() {
+  const glow = (event: Event) => {
+    const { type, target, key, repeat, clientX, clientY, pointerType } = event as PointerEvent & KeyboardEvent;
+    const control = (target as Element).closest?.<HTMLElement>('a[href],button,summary');
+    const keyed = type === 'keydown';
+    if (!control || +getComputedStyle(control).getPropertyValue('--lg-press') !== 1
+      || (keyed ? repeat || (key !== 'Enter' && (key !== ' ' || control.localName === 'a')) : type === 'pointerover' && pointerType === 'touch')) return;
+    const box = control.getBoundingClientRect();
+    control.dataset.lg = '';
+    control.style.setProperty('--lg-x', `${keyed ? box.width / 2 : clientX - box.left}px`);
+    control.style.setProperty('--lg-y', `${keyed ? box.height / 2 : clientY - box.top}px`);
+    if (keyed || type === 'pointerdown') control.dataset.lgDown = '';
+  };
+  for (const type of ['pointerover', 'pointermove', 'pointerdown', 'keydown']) addEventListener(type, glow);
+  // Safari on iOS applies :active, which lights a pressed row, only once a touch listener exists.
+  addEventListener('touchstart', () => {}, { passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'keyup', 'pagehide']) {
+    addEventListener(type, () => document.querySelectorAll<HTMLElement>('[data-lg-down]').forEach((control) => delete control.dataset.lgDown));
+  }
+}

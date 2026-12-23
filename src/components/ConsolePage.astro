@@ -1,0 +1,141 @@
+---
+// The owner's console at /ideas/admin/: one page, its sections switched by the address's hash (#overview, #ideas…),
+// so it keeps the one address Supabase sends the author back to after signing in. Before sign-in, or for an account
+// that is not the owner, it shows only the sign-in state. Ideas is the one section that writes anything; the others
+// list what is live, read-only, until their phases. The interface is in Chinese, as the editor always was.
+import Base from '../layouts/Base.astro';
+import Icon from './Icon.astro';
+import OverviewSection from './console/OverviewSection.astro';
+import ArticlesSection from './console/ArticlesSection.astro';
+import IdeasSection from './console/IdeasSection.astro';
+import CuriositiesSection from './console/CuriositiesSection.astro';
+import List100Section from './console/List100Section.astro';
+import AboutSection from './console/AboutSection.astro';
+import MoreSection from './console/MoreSection.astro';
+import { repository, site as identity } from '../config';
+import { copy, ideasCopy } from '../i18n';
+import { ideasConfig } from '../lib/ideas-config';
+import { consoleCopy as c, sectionCopy } from '../lib/console-copy';
+import { getPosts } from '../lib/posts';
+import { orderedVideos } from '../data/videos';
+import { orderedCuriosities } from '../data/curiosities';
+import { lifeList } from '../data/list100';
+import '../styles/liquid-glass.css';
+import '../styles/ideas.css';
+import '../styles/console.css';
+
+const t = ideasCopy('zh');
+const site = copy('zh');
+const posts = await getPosts('zh');
+// The commit this page was built from, which GitHub Actions provides; a local build has none.
+const commit = /^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : undefined;
+// Scripts and styles from this site only (the build adds the hashes of the inline ones), requests only to the
+// Supabase project and GitHub's API, images from this site, and no frames, plugins or <base>. A page cannot refuse
+// to be framed from a meta tag, so the console's script does that. The dev server gets no policy: it injects its own.
+const csp = import.meta.env.DEV ? undefined : [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  `connect-src ${[ideasConfig?.url, 'https://api.github.com'].filter(Boolean).join(' ')}`,
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
+const navigation = [
+  { id: 'overview', icon: 'square-grid' },
+  { id: 'articles', icon: 'doc', count: posts.length },
+  { id: 'ideas', icon: 'lightbulb' },
+  { id: 'curiosities', icon: 'sparkles', count: orderedVideos.length + orderedCuriosities.length },
+  { id: 'list100', icon: 'checklist', count: lifeList.length },
+  { id: 'about', icon: 'person-circle' },
+] as const;
+// Phones show four sections and 更多, which holds List100, About and the account.
+const tabs = [
+  { id: 'overview', icon: 'square-grid' },
+  { id: 'articles', icon: 'doc' },
+  { id: 'ideas', icon: 'lightbulb' },
+  { id: 'curiosities', icon: 'sparkles' },
+  { id: 'more', icon: 'ellipsis' },
+] as const;
+---
+<Base title={c.title} noindex alternate={null} bare csp={csp}>
+  <div class="console" data-ideas-editor data-url={ideasConfig?.url} data-key={ideasConfig?.key} data-repo={repository} data-commit={commit} data-timezone={identity.timezone} data-view="gate">
+    <nav class="console-sidebar" aria-label={c.nav} data-owner-only hidden>
+      <div class="console-brand"><Icon name="sunrise" variant="app" size={30} /><span><b>{c.title}</b><small>{c.site}</small></span></div>
+      <ul class="console-nav">
+        {navigation.map((item) => (
+          <li><a href={`#${item.id}`} data-nav={item.id}>
+            <Icon name={item.icon} size={18} /><span class="console-nav-label">{sectionCopy[item.id].name}</span>
+            {item.id === 'ideas' && <span class="console-unsaved" data-unsaved-mark hidden>{c.unsaved}</span>}
+            {item.id === 'ideas' ? <span class="console-count" data-ideas-nav-count></span> : 'count' in item && <span class="console-count">{item.count}</span>}
+          </a></li>
+        ))}
+      </ul>
+      <div class="console-account" data-account>
+        <p><span data-account-name>{c.account.owner}</span><small>{c.account.signedIn} · {c.account.owner}</small></p>
+        <button class="text-link" type="button" data-logout-all>{c.account.logoutAll}</button>
+      </div>
+    </nav>
+    <div class="console-column">
+      <header class="console-top">
+        <span class="console-top-mark"><Icon name="sunrise" variant="app" size={44} /></span>
+        <div class="console-title">
+          <h1 id="console-title" tabindex="-1">{c.title}</h1>
+          <p data-console-lede>{c.site}</p>
+        </div>
+        <div class="console-tools">
+          <button class="icon-button theme-toggle" type="button" aria-label={site.switchLight} data-light={site.switchLight} data-dark={site.switchDark} hidden>
+            <span class="theme-moon"><Icon name="moon" size={18} /></span><span class="theme-sun"><Icon name="sun" size={18} /></span>
+          </button>
+          <button class="btn" type="button" data-logout hidden>{t.signOut}</button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1" class="console-main">
+        {/* The editor's status: signing in, a missing account or a failed load before the console opens, and a
+            failed sign-out after. */}
+        <p class="ideas-status console-status" data-auth-status role="status">{ideasConfig ? t.loading : c.gate.unavailable}</p>
+        <section class="console-gate" data-gate aria-label={c.title}>
+          <p>{c.gate.lede}</p>
+          <button class="btn-prominent" type="button" data-login hidden>{t.login}</button>
+          <noscript><p class="ideas-status">{c.gate.noScript}</p></noscript>
+          <a class="text-link chev" href="/zh/">{c.gate.back}</a>
+        </section>
+        <div class="console-sections" data-owner-panel hidden>
+          <OverviewSection posts={posts} />
+          <ArticlesSection posts={posts} />
+          <IdeasSection />
+          <CuriositiesSection />
+          <List100Section />
+          <AboutSection />
+          <MoreSection />
+        </div>
+      </main>
+    </div>
+    <nav class="console-tabbar" aria-label={c.nav} data-owner-only hidden>
+      {tabs.map((tab) => (
+        <a href={`#${tab.id}`} data-nav={tab.id}>
+          <span class="console-tab-icon"><Icon name={tab.icon} size={22} />{tab.id === 'ideas' && <span class="console-tab-dot" data-unsaved-mark hidden><span class="sr-only">{c.unsaved}</span></span>}</span>
+          <span>{sectionCopy[tab.id].short ?? sectionCopy[tab.id].name}</span>
+        </a>
+      ))}
+    </nav>
+    {/* The question before dropping unsaved text, deleting an idea or signing out everywhere: an iOS alert. It sits
+        outside the sections, so it can open whichever section is showing. */}
+    <dialog class="ideas-dialog" aria-labelledby="ideas-confirm-question" data-confirm-dialog>
+      <p id="ideas-confirm-question" data-confirm-question></p>
+      <form method="dialog" class="ideas-actions">
+        <button class="btn-fill" value="cancel" autofocus data-confirm-cancel>{t.cancelDelete}</button>
+        <button class="btn-fill" value="confirm" data-confirm-action>{t.confirmDeleteAction}</button>
+      </form>
+    </dialog>
+    <p class="console-framed" data-framed hidden>{c.gate.framed} <a href="/ideas/admin/" target="_blank" rel="noopener noreferrer">{c.gate.openDirectly}</a></p>
+  </div>
+</Base>
+
+<script>
+  import { startConsole } from '../lib/console';
+  const root = document.querySelector<HTMLElement>('[data-ideas-editor]');
+  if (root) startConsole(root);
+</script>

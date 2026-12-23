@@ -7,3 +7,7 @@ export const site = {
   timezone: 'Asia/Shanghai',
   github: 'https://github.com/KosaTomoro',
 } as const;
+
+// The GitHub repository that builds and deploys the site. The console reads its Actions runs (GitHub's public API,
+// without credentials); only the console page reads this, at build time, so no page script carries it.
+export const repository = 'KosaTomoro/kosatomoro.github.io';

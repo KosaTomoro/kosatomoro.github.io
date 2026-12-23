@@ -1,0 +1,47 @@
+name: Keep Supabase awake
+
+# Supabase pauses a free project after about a week without database activity, and the Ideas timeline then shows a
+# load error. Once a day this reads one published idea, the same request a visitor's browser makes on /ideas/. That
+# is a query on a real table, which counts as activity. A failed read fails the run, so a paused or unreachable
+# project shows in Actions and in the console's overview.
+#
+# It needs no secret and no token. The Supabase origin and publishable key come from the live Ideas page, where the
+# deploy built them in from the PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_PUBLISHABLE_KEY repository variables. Passing
+# the variables to a step would print them: Actions writes a step's env values, and the expressions in its script,
+# into the run's public log. Here both are masked before anything could print them, and nothing echoes them.
+#
+# GitHub runs scheduled workflows from the default branch only, and stops them after 60 days without activity in a
+# public repository. Run it by hand from the Actions tab (Run workflow) to check it at any time.
+on:
+  schedule:
+    - cron: '23 2 * * *' # every day at 02:23 UTC, 10:23 in Shanghai
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  read-one-idea:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read one published idea
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=Supabase keep-alive failed::$1"; exit 1; }
+          site=https://kosatomoro.space
+          page=$(curl --fail --silent --show-error --max-time 30 "$site/ideas/") || fail "Could not load $site/ideas/, so the Supabase configuration could not be read."
+          url=$(grep -o 'data-url="https://[^"]*"' <<<"$page" | head -n 1 | cut -d '"' -f 2 || true)
+          key=$(grep -o 'data-key="sb_publishable_[^"]*"' <<<"$page" | head -n 1 | cut -d '"' -f 2 || true)
+          [[ -n "$url" && -n "$key" ]] || fail "The live Ideas page carries no Supabase configuration, so Ideas is off on the site. Check the PUBLIC_SUPABASE_URL and PUBLIC_SUPABASE_PUBLISHABLE_KEY repository variables and the last deploy."
+          echo "::add-mask::$url"
+          echo "::add-mask::${url#https://}"
+          echo "::add-mask::$key"
+          # Silent: an error message from curl would name the host.
+          status=$(curl --silent --output idea.json --write-out '%{http_code}' --max-time 30 \
+            --header "apikey: $key" --header 'accept: application/json' \
+            "$url/rest/v1/ideas?select=id&published_at=not.is.null&order=published_at.desc&limit=1") \
+            || fail "The request to Supabase did not complete: no connection, or no answer within 30 seconds."
+          [[ "$status" == 200 ]] || fail "Supabase answered HTTP $status to the read of one published idea. If the project is paused, restore it in the Supabase dashboard."
+          jq -e 'type == "array" and length == 1' idea.json > /dev/null || fail "Supabase answered, but not with one published idea."
+          echo "Read one published idea from Supabase."

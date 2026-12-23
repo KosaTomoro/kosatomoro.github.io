@@ -13,8 +13,13 @@ interface Props {
   home?: boolean;
   /** An article's tags in the page's language, for its structured data. */
   keywords?: string[];
+  /** The owner's console: it brings its own navigation and main element, so the site header and footer stay out. */
+  bare?: boolean;
+  /** A Content-Security-Policy for the page, written first in the head. The build adds the hashes of the page's
+      inline scripts and styles (scripts/csp.mjs). */
+  csp?: string;
 }
-const { title, article = false, published, updated, noindex = false, home = false, keywords = [], locale = getLocale(Astro.url.pathname), alternate = otherPath(Astro.url.pathname) } = Astro.props;
+const { title, article = false, published, updated, noindex = false, home = false, keywords = [], bare = false, csp, locale = getLocale(Astro.url.pathname), alternate = otherPath(Astro.url.pathname) } = Astro.props;
 const t = copy(locale);
 const description = Astro.props.description ?? profile.description[locale];
 // Pages lead with their own title; the home page leads with the name.
@@ -45,6 +50,7 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
 <html lang={htmlLanguage(locale)} data-theme="dark">
   <head>
     <meta charset="utf-8" />
+    {csp && <meta http-equiv="Content-Security-Policy" content={csp} />}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
     {/* Match the browser canvas and the page to a saved light theme before styles load. */}
@@ -89,9 +95,9 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
   </head>
   <body class:list={{ 'article-page': article }}>
     <a href="#main" class="skip-link">{t.skip}</a>
-    <Header locale={locale} alternate={alternate} />
-    <main id="main" tabindex="-1"><slot /></main>
-    <footer class="site-footer shell">
+    {bare ? <slot /> : <Header locale={locale} alternate={alternate} />}
+    {!bare && <main id="main" tabindex="-1"><slot /></main>}
+    {!bare && <footer class="site-footer shell">
       <div class="footer-identity"><a class="footer-name" href={localPath('/', locale)}>{site.name}</a><span>© {year} · {t.footer}</span></div>
       <div class="footer-links">
         <a href={site.github} target="_blank" rel="noopener noreferrer">GitHub<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>
@@ -100,6 +106,6 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
         {/* Single-key shortcuts can be switched off (WCAG 2.1.4); the header script shows and runs this. */}
         <button class="shortcut-toggle" type="button" aria-pressed="true" hidden>{t.shortcuts}</button>
       </div>
-    </footer>
+    </footer>}
   </body>
 </html>
