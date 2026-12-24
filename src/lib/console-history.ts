@@ -1,9 +1,10 @@
 // 发布记录 (src/components/console/HistorySection.astro): the console's publish records, newest first. Each says what
-// it changed, its commit, and how it ended: published and live, a check that failed, nothing committed and why, or
+// it changed (List100 goals, videos, facts), its commit, and how it ended: published and live, a check that failed, nothing committed and why, or
 // undone. A committed publish can be undone from here; the one being followed opens its progress.
 import { publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
-import type { Publish, Publishing } from './console-publish';
+import { describeChange } from './console-curiosities';
+import type { Goal, Publish, Publishing } from './console-publish';
 import type { PublishSheet } from './console-sheet';
 import { cachedSnapshot, deployed } from './console-github';
 import type { Run } from './console-github';
@@ -60,7 +61,8 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
 
   function row(record: Publish) {
     const { tone, text, note } = state(record);
-    const changes = record.items.map((item) => el('li', {}, describe(item.change, item.before, item.after)));
+    const changes = record.items.map((item) => el('li', {}, (item.kind ?? 'list100') === 'list100'
+      ? describe(item.change, item.before as Goal | null, item.after as Goal) : describeChange(item)));
     const commits = el('p', { class: 'console-meta' },
       el('span', {}, at(record.created_at)),
       record.commit_sha ? el('span', {}, '提交 ', commitLink(options.repo, record.commit_sha)) : null,

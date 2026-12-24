@@ -1,11 +1,13 @@
 // The console's shell (src/components/ConsolePage.astro). It refuses to run inside another page's frame, switches
 // sections by the address's hash, follows the site's theme and glass controls as the site header does elsewhere (the
 // console has no site header), and runs the Ideas editor, which also signs the owner in and out, the overview, and
-// publishing: List100's editor, the publish sheet and 发布记录, which wait for the owner's setup before they write.
+// publishing: List100's and 没用的小玩意's editors, the publish sheet and 发布记录, which wait for the owner's setup before
+// they write.
 import { initializeIdeasEditor, type IdeasEditor } from './ideas-editor';
 import { startOverview, type Overview } from './console-overview';
 import { startPublishing, type Publishing } from './console-publish';
 import { startList100, type List100 } from './console-list100';
+import { startCuriosities, type CuriositiesEditor } from './console-curiosities';
 import { startPublishSheet, type PublishSheet } from './console-sheet';
 import { startHistory } from './console-history';
 import { consoleCopy as c, isSection, sectionCopy, type Section } from './console-copy';
@@ -41,6 +43,7 @@ export function startConsole(root: HTMLElement) {
   let editor: IdeasEditor | null = null;
   let publishing: Publishing | undefined;
   let list100: List100 | undefined;
+  let curiosities: CuriositiesEditor | undefined;
   let sheet: PublishSheet | undefined;
   let records: ReturnType<typeof startHistory> | undefined;
 
@@ -85,7 +88,7 @@ export function startConsole(root: HTMLElement) {
   let warning = false;
   function syncUnsaved() {
     const ideas = open && !!editor?.unsaved();
-    const dirty = ideas || (open && !!list100?.unsaved());
+    const dirty = ideas || (open && (!!list100?.unsaved() || !!curiosities?.unsaved()));
     for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !ideas;
     if (dirty !== warning) {
       warning = dirty;
@@ -131,12 +134,17 @@ export function startConsole(root: HTMLElement) {
     publishing = live;
     list100 = startList100(root, live, {
       confirm, timeZone, changed: syncUnsaved,
+      publish: (keys) => sheet?.open(keys.map((key) => `list100:${key}`)),
+      mark: (key) => sheet?.mark('list100', key) ?? null,
+    });
+    curiosities = startCuriosities(root, live, {
+      confirm, timeZone, changed: syncUnsaved,
       publish: (keys) => sheet?.open(keys),
-      mark: (key) => sheet?.mark(key) ?? null,
+      mark: (kind, key) => sheet?.mark(kind, key) ?? null,
     });
     sheet = startPublishSheet(root, live, {
-      list100, confirm, repo, timeZone,
-      changed: () => { records?.render(); list100?.render(); },
+      list100, curiosities, confirm, repo, timeZone,
+      changed: () => { records?.render(); list100?.render(); curiosities?.render(); },
     });
     records = startHistory(root, live, sheet, { repo, timeZone });
     live.on(() => overview?.publishesChanged());
@@ -147,8 +155,9 @@ export function startConsole(root: HTMLElement) {
     records?.stop();
     sheet?.stop();
     list100?.stop();
+    curiosities?.stop();
     publishing?.stop();
-    records = sheet = list100 = publishing = undefined;
+    records = sheet = list100 = curiosities = publishing = undefined;
   }
 
   function closed() {

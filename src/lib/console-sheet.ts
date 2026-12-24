@@ -1,6 +1,7 @@
 // The publish button in the console's top bar and the publish sheet (src/components/console/Sheets.astro). The button
 // is hidden until publishing is set up; then it is gold with the number of changes waiting, and glass with the time
-// while a publish runs. The sheet is a checklist of the changes, each with its checks and ticked by default; once the
+// while a publish runs. The sheet is a checklist of the changes (List100's goals, 没用的小玩意's videos and facts, in one
+// commit), each with its checks and ticked by default; once the
 // publish function has committed, it follows the commit through GitHub Actions (src/lib/console-github.ts's
 // readProgress, anonymous like the overview) step by step: committed, checked and built, deployed, live. A failed
 // check offers its log, one rerun and undoing the commit; a refusal before any commit marks the goals it concerns.
@@ -9,10 +10,11 @@
 // committed once that is known. When the console guard holds a push back, it says why and waits for the owner's own
 // deploy, which carries the change. Closing the sheet changes nothing: the button and 发布记录 show where things are.
 import { duration, publishCopy as p } from './console-copy';
-import { describe, type Item } from './console-goals';
+import { describe } from './console-goals';
 import { deployed, readProgress, type Job, type ReadError, type Run } from './console-github';
-import type { Answer, Publish, Publishing } from './console-publish';
+import type { Answer, Kind, Publish, Publishing } from './console-publish';
 import type { List100 } from './console-list100';
+import { pageOf, type CuriositiesEditor, type PendingChange } from './console-curiosities';
 import { commitLink, el, external, formatter } from './console-dom';
 
 /** checking: the outcome is not known yet; blocked: the guard held the run back. Both are followed further. */
@@ -25,6 +27,8 @@ type Track = {
 };
 type Options = {
   list100: List100;
+  /** 没用的小玩意's editor, whose videos and facts are published alongside List100's goals. */
+  curiosities: CuriositiesEditor;
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
   repo: string;
   timeZone?: string;
@@ -35,17 +39,20 @@ export type PublishSheet = ReturnType<typeof startPublishSheet>;
 
 const retryable = new Set(['github_unavailable', 'supabase_unavailable', 'main_busy', 'busy', 'unanswered', 'stopped', 'not_started']);
 const unsure = new Set(['outcome_unknown', 'function_unreachable']);
-const changeWords = {
-  add: () => 'add', edit: () => 'edit', hide: () => 'take offline', show: () => 'put back online',
-  status: (item: Item) => `status ${item.main?.status} → ${item.goal.status}`,
-};
+const kinds: Kind[] = ['list100', 'video', 'fact'];
+/** How the sheet names an item: kind:key. The Phase 2 function names a List100 goal by its ID alone. */
+const qualified = (key: string) => (key.includes(':') ? key : `list100:${key}`);
+const keyOf = (item: { kind: Kind; key: string }) => `${item.kind}:${item.key}`;
+/** The order the function lists changes in (content.ts): by kind, then by ID. */
+const byOrder = (a: PendingChange, b: PendingChange) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind)
+  || (a.kind === 'video' ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : Number(a.key) - Number(b.key));
 // How long a check of an unknown outcome waits before the next one.
 const checkWaits = [1500, 3000, 6000, 10_000, 20_000, 30_000];
 
 /** The commit message the publish function will write (content.ts's commitMessage), shown before publishing. */
-function messageFor(chosen: Item[]) {
-  const sorted = [...chosen].sort((a, b) => a.id - b.id);
-  const lines = sorted.map((item) => `- List100 #${item.key}: ${changeWords[item.change ?? 'edit'](item)}`);
+function messageFor(chosen: PendingChange[]) {
+  const sorted = [...chosen].sort(byOrder);
+  const lines = sorted.map((item) => item.line);
   return `Publish from console: ${sorted.length} change${sorted.length === 1 ? '' : 's'}\n\n${lines.join('\n')}\n\nConsole-Publish: <发布编号>`;
 }
 
@@ -65,7 +72,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const progressNote = $(sheet, 'data-publish-progress-note');
   const actions = $(sheet, 'data-publish-actions');
   const { clock } = formatter(options.timeZone);
-  const { list100, repo } = options;
+  const { list100, curiosities, repo } = options;
 
   let selection = new Set<string>();
   let marked: { keys: string[]; text: string; retry: boolean } | null = null;
@@ -78,7 +85,18 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const outcomes = new Map<string, Outcome>();
   const resumed = new Set<string>();
 
-  const pending = () => list100.items().filter((item) => item.pending && item.draft);
+  const words = { add: 'add', edit: 'edit', status: 'edit', hide: 'take offline', show: 'put back online' } as const;
+  /** Every change waiting to be published, in the order the function lists them: List100's goals, videos, facts. */
+  const pending = (): PendingChange[] => [
+    ...list100.items().filter((item) => item.pending && item.draft).map((item): PendingChange => ({
+      kind: 'list100', key: item.key, draft: item.draft!, change: item.change ?? 'edit', problems: item.problems,
+      text: describe(item.change ?? 'edit', item.main, item.goal),
+      checks: item.problems[0] ? `✗ ${item.problems[0].message}` : `✓ ${item.goal.hidden && !item.main?.hidden ? '下线后编号仍然保留' : '两种语言都已填写'}`,
+      line: `- List100 #${item.key}: ${item.change === 'status' ? `status ${item.main?.status} → ${item.goal.status}` : words[item.change ?? 'edit']}`,
+      page: pageOf.list100,
+    })),
+    ...curiosities.pending(),
+  ].sort(byOrder);
   const blocked = () => publishing.setup.state === 'ready' && (publishing.setup.bypass === 'never' || publishing.setup.bypass === 'pull_requests_only');
   const final = (outcome: Outcome) => outcome === 'live' || outcome === 'failed' || outcome === 'cancelled' || outcome === 'silent';
   const underWay = () => sending || (!!track && !final(track.outcome))
@@ -134,26 +152,26 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     listView.hidden = false;
     progressView.hidden = true;
     const items = pending();
-    for (const key of selection) if (!items.some((item) => item.key === key)) selection.delete(key);
+    for (const key of selection) if (!items.some((item) => keyOf(item) === key)) selection.delete(key);
     title.textContent = '发布到网站';
     lede.textContent = items.length ? '勾选这次要上线的改动。提交后约 2 分钟上线；检查没有通过时，网站保持原样。' : '没有等待发布的改动。';
     itemList.replaceChildren(...items.map((item) => {
-      const id = `console-publish-${item.key}`;
-      const box = el('input', { type: 'checkbox', id, checked: selection.has(item.key) }) as HTMLInputElement;
+      // A goal's box keeps the id the Phase 2 console gave it; a video's or fact's says its kind.
+      const id = item.kind === 'list100' ? `console-publish-${item.key}` : `console-publish-${item.kind}-${item.key}`;
+      const box = el('input', { type: 'checkbox', id, checked: selection.has(keyOf(item)) }) as HTMLInputElement;
       box.addEventListener('change', () => {
-        if (box.checked) selection.add(item.key);
-        else selection.delete(item.key);
+        if (box.checked) selection.add(keyOf(item));
+        else selection.delete(keyOf(item));
         renderList();
       });
       const problem = item.problems[0];
-      const flagged = marked?.keys.includes(item.key);
-      const checks = problem ? `✗ ${problem.message}` : `✓ ${item.goal.hidden && !item.main?.hidden ? '下线后编号仍然保留' : '两种语言都已填写'}`;
+      const flagged = marked?.keys.includes(keyOf(item));
       return el('li', { class: 'console-check-item', 'data-problem': problem || flagged ? '' : undefined },
         box,
-        el('label', { for: id }, describe(item.change ?? 'edit', item.main, item.goal), el('small', {}, checks), flagged ? el('small', { class: 'console-check-flag' }, marked!.text) : null));
+        el('label', { for: id }, item.text, el('small', {}, item.checks), flagged ? el('small', { class: 'console-check-flag' }, marked!.text) : null));
     }));
     if (!items.length) itemList.append(el('li', { class: 'console-empty-row' }, '所有改动都已经发布了。'));
-    const chosen = items.filter((item) => selection.has(item.key));
+    const chosen = items.filter((item) => selection.has(keyOf(item)));
     message.textContent = chosen.length ? messageFor(chosen) : '（没有勾选改动）';
     const invalid = chosen.some((item) => item.problems.length);
     if (marked) showAlert(marked.text);
@@ -169,7 +187,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   function showRefusal(error: string, keys: string[] = []) {
     track = null;
     if (!retryable.has(error)) attempt = null;
-    marked = { keys, text: p.failed[error] ?? p.failedFallback, retry: retryable.has(error) };
+    marked = { keys: keys.map(qualified), text: p.failed[error] ?? p.failedFallback, retry: retryable.has(error) };
     renderList();
   }
 
@@ -179,7 +197,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     marked = null;
     updateButton();
     await list100.flush();
-    const chosen = pending().filter((item) => selection.has(item.key));
+    await curiosities.flush();
+    const chosen = pending().filter((item) => selection.has(keyOf(item)));
     if (!chosen.length || chosen.some((item) => item.problems.length)) {
       sending = false;
       renderList();
@@ -193,7 +212,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const started = Date.now();
     track = { publishId, sha: '', kind: 'publish', started, committed: 0, run: null, outcome: 'publishing', note: '', until: 0, checks: 0 };
     renderProgress();
-    const answer = await publishing.publish(publishId, chosen.map((item) => item.draft!));
+    const answer = await publishing.publish(publishId, chosen.map((item) => item.draft as Parameters<Publishing['publish']>[1][number]));
     sending = false;
     const record = answer.ok ? answer.publish as Publish : null;
     if (record?.commit_sha) {
@@ -369,7 +388,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     progressNote.textContent = t.note;
     const record = publishing.publishes.find((item) => item.id === t.publishId);
     const log = run && (t.outcome === 'failed' || t.outcome === 'cancelled' || t.outcome === 'blocked') ? link(run.url, '查看日志') : null;
-    const page = t.outcome === 'live' ? link(`/list-100/?v=${(run?.sha ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
+    const shows = record?.items.some((item) => item.kind !== 'list100') ? pageOf.video : pageOf.list100;
+    const page = t.outcome === 'live' ? link(`${shows}?v=${(run?.sha ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
     const canRerun = t.outcome === 'failed' && t.kind === 'publish' && run?.sha === t.sha && record?.status === 'committed' && !record.rerun_at;
     const canUndo = (t.outcome === 'failed' || t.outcome === 'cancelled') && t.kind === 'publish' && record?.status === 'committed';
     setActions(
@@ -393,11 +413,14 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       // The console guard held this commit's run back: a person's deploy of main will carry it, so keep watching.
       const held = !!run && run.sha === t.sha && run.status === 'completed' && !deployed(run)
         && !!run.jobs?.some((job) => job.name === 'build' && job.failedStep === p.guardStep);
+      // Only a read made knowing the run was held looks for a later run of main that carries the commit. The first
+      // time it is found held (on a reload, the later run may have deployed long ago), read again at once.
+      const heldNow = held && !t.held;
       if (held) t.held = true;
       t.outcome = !run ? 'waiting' : run.status !== 'completed' ? 'running' : deployed(run) ? 'live'
         : held ? 'blocked' : run.conclusion === 'cancelled' ? 'cancelled' : 'failed';
       if (t.note && !t.note.startsWith(p.failed.record_failed)) t.note = '';
-      if (held) wait = 30_000;
+      if (held) wait = heldNow ? 0 : 30_000;
       if (remaining !== null && remaining <= 10) {
         wait = 60_000;
         t.note = `本小时还能匿名查询 GitHub ${remaining} 次，查看进度会放慢。`;
@@ -437,8 +460,10 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   async function undo(publishId: string) {
     const record = publishing.publishes.find((item) => item.id === publishId);
     if (!record || record.status !== 'committed') return;
-    const adds = record.items.filter((item) => !item.before).map((item) => `#${item.key}`);
-    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失；如果之后删除它的草稿，编号就会空出来。` : ''}`;
+    const named = (item: Publish['items'][number]) => (item.kind === 'video' ? `视频《${(item.after as { zh?: { title?: string } }).zh?.title ?? item.key}》` : item.kind === 'fact' ? `小知识 #${item.key}` : `#${item.key}`);
+    const adds = record.items.filter((item) => !item.before).map(named);
+    const covers = record.items.some((item) => item.kind === 'video' && (!item.before || (item.before as { cover?: string }).cover !== (item.after as { cover?: string }).cover));
+    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失；如果之后删除它的草稿，编号就会空出来。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}`;
     if (!(await options.confirm(question, '撤回', '取消'))) return;
     if (!sheet.open) sheet.showModal();
     clearTimeout(track?.timer);
@@ -458,7 +483,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     else {
       track = null;
       const error = answer.ok ? 'function_unreachable' : answer.error;
-      const keys = !answer.ok && answer.keys?.length ? `（${answer.keys.map((key) => `#${key}`).join('、')}）` : '';
+      const name = (key: string) => { const [kind, id] = qualified(key).split(/:(.*)/s); return kind === 'video' ? `视频 ${id}` : kind === 'fact' ? `小知识 #${id}` : `#${id}`; };
+      const keys = !answer.ok && answer.keys?.length ? `（${answer.keys.map(name).join('、')}）` : '';
       marked = null;
       renderList();
       showAlert(`没有撤回：${p.failed[error] ?? p.failedFallback}${keys}`);
@@ -489,7 +515,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
 
   function open(keys?: string[]) {
     if (publishing.setup.state !== 'ready') return;
-    selection = new Set(keys ?? pending().map((item) => item.key));
+    selection = new Set(keys ?? pending().map(keyOf));
     marked = null;
     if (track && final(track.outcome)) track = null;
     if (track) renderProgress();
@@ -510,9 +536,9 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     undo,
     /** How a publish's commit ended, as far as this tab followed it. */
     outcome: (sha: string | null) => (sha ? outcomes.get(sha) : undefined),
-    /** What List100 says beside a goal a publish is taking live, or whose outcome is being checked. */
-    mark(key: string): string | null {
-      const holds = (record: Publish | undefined) => !!record?.items.some((item) => item.key === key);
+    /** What an editor says beside an item a publish is taking live, or whose outcome is being checked. */
+    mark(kind: Kind, key: string): string | null {
+      const holds = (record: Publish | undefined) => !!record?.items.some((item) => (item.kind ?? 'list100') === kind && item.key === key);
       if (publishing.publishes.some((record) => (record.status === 'unknown' || record.status === 'undo_unknown') && holds(record))) return p.marks.checking;
       if (!track || final(track.outcome)) return null;
       if (!holds(publishing.publishes.find((item) => item.id === track!.publishId))) return null;

@@ -6,7 +6,7 @@
 // a draft never published can be, and stays restorable for 30 days.
 import { publishCopy as p } from './console-copy';
 import { check, freeId, items as itemsOf, ordered, statuses, tidy, today, type Field, type Item, type Post } from './console-goals';
-import { sameGoal, type Goal, type Publishing } from './console-publish';
+import { about, sameGoal, type Goal, type Publishing } from './console-publish';
 import { el, external, formatter } from './console-dom';
 
 type Options = {
@@ -545,8 +545,8 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   const unlisten = publishing.onMessage((message) => {
     const s = session;
     if (!s) return;
-    if (message.type === 'editing' && message.key === s.key && !s.conflict) showAlert(p.otherTab);
-    if (message.type === 'saved' && message.key === s.key && (message.id !== s.draftId || message.revision !== s.revision)) {
+    if (message.type === 'editing' && about(message, 'list100', s.key) && !s.conflict) showAlert(p.otherTab);
+    if (message.type === 'saved' && about(message, 'list100', s.key) && (message.id !== s.draftId || message.revision !== s.revision)) {
       if (s.dirty || s.saving) {
         s.conflict = true;
         showAlert(p.conflict, true);

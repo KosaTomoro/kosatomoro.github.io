@@ -18,11 +18,11 @@ const tiles = [
   { id: 'articles', icon: 'doc', name: sectionCopy.articles.name, value: posts.length, unit: '篇已上线',
     note: posts.length ? `${translated} 篇有英文版` : '还没有上线的文章' },
   { id: 'ideas', icon: 'lightbulb', name: sectionCopy.ideas.name, unit: '条已发布' },
-  { id: 'curiosities', icon: 'sparkles', name: '影像', value: orderedVideos.length, unit: '支已上线',
+  { id: 'curiosities', hook: 'videos', icon: 'sparkles', name: '影像', value: orderedVideos.length, unit: '支已上线',
     note: orderedVideos[0] ? `最新：${orderedVideos[0].zh.title}` : '还没有上线的视频' },
-  { id: 'curiosities', icon: 'sparkles', name: '小知识', value: orderedCuriosities.length, unit: '条已上线',
+  { id: 'curiosities', hook: 'facts', icon: 'sparkles', name: '小知识', value: orderedCuriosities.length, unit: '条已上线',
     note: orderedCuriosities[0] ? `最新：${orderedCuriosities[0].zh.title}` : '还没有上线的小知识' },
-  { id: 'list100', icon: 'checklist', name: 'List100', value: lifeList.length, unit: '项',
+  { id: 'list100', hook: 'list100', icon: 'checklist', name: 'List100', value: lifeList.length, unit: '项',
     note: `${status('done')} 项已完成 · ${status('doing')} 项进行中 · ${status('todo')} 项想做` },
   { id: 'about', icon: 'person-circle', name: sectionCopy.about.name, value: experience.length, unit: '段工作经历',
     note: `简介 ${profile.intro.zh.length} 段 · 出生于 ${birth.label}` },
@@ -63,13 +63,14 @@ const tiles = [
     {tiles.map((tile) => (
       <li><a class="console-tile" href={`#${tile.id}`}>
         <span class="console-tile-h"><Icon name={tile.icon} size={17} />{tile.name}</span>
+        {/* The counts that follow main once the console has read it: data-list100-, data-videos- and data-facts-tile-count. */}
         {tile.id === 'ideas'
           ? <strong><span data-ideas-published>–</span><span class="console-unit">{tile.unit}</span></strong>
-          : tile.id === 'list100'
-            ? <strong><span data-list100-tile-count>{tile.value}</span><span class="console-unit">{tile.unit}</span></strong>
+          : 'hook' in tile
+            ? <strong><span {...{ [`data-${tile.hook}-tile-count`]: true }}>{tile.value}</span><span class="console-unit">{tile.unit}</span></strong>
             : <strong>{tile.value}<span class="console-unit">{tile.unit}</span></strong>}
         {tile.id === 'ideas' ? <small data-ideas-tile-note>正在读取…</small>
-          : tile.id === 'list100' ? <small data-list100-tile-note>{tile.note}</small> : <small>{tile.note}</small>}
+          : 'hook' in tile ? <small {...{ [`data-${tile.hook}-tile-note`]: true }}>{tile.note}</small> : <small>{tile.note}</small>}
       </a></li>
     ))}
   </ul>

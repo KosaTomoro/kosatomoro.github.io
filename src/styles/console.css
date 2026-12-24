@@ -197,14 +197,37 @@
 }
 .console-segmented button:focus-visible { outline: 2px solid var(--lg-focus); outline-offset: 1px; }
 /* A goal opens its sheet from its title; its status switches in place. */
-.console-goal-open { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.console-goal-open:hover { color: var(--accent); }
-.console-goal-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-xs); }
+:is(.console-goal-open, .console-item-open) { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+:is(.console-goal-open, .console-item-open):hover { color: var(--accent); }
+:is(.console-goal-open, .console-item-open):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--r-xs); }
 .console-row-status { margin-top: 10px; }
 .console-mark { color: var(--accent); }
-[data-goal-hidden] h3 { color: var(--secondary); }
+[data-goal-hidden] h3, [data-item-hidden] h3 { color: var(--secondary); }
 [data-goal-hidden] .console-check { border-style: dashed; }
 .console-row-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+/* 没用的小玩意's editor: videos with their covers, facts numbered as the page numbers them. */
+/* Wrapped below the heading on a phone, the actions keep to the trailing edge, where they sit beside it otherwise. */
+.console-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); margin-inline-start: auto; }
+.console-head-actions .btn-fill svg, .console-section-h .btn-fill svg { color: currentColor; }
+.console-list > li.console-video.console-item { --sep: 196px; grid-template-columns: 24px 128px minmax(0, 1fr); align-items: start; }
+.console-cover-empty { display: grid; place-items: center; width: 128px; height: 72px; border-radius: var(--r-xs); background: var(--fill); font: 500 var(--fs-xs)/1.4 var(--sans); color: var(--muted); text-align: center; }
+.console-cover { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); gap: var(--s-3) var(--s-4); align-items: start; }
+.console-cover-frame { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-md); background: var(--fill); overflow: hidden; }
+.console-cover-frame img { width: 100%; height: 100%; object-fit: cover; }
+.console-cover-frame [data-cover-empty] { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-2); font-size: var(--fs-sm); color: var(--muted); text-align: center; }
+.console-cover-side { display: grid; gap: var(--s-2); justify-items: start; }
+.console-cover-buttons { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.console-crop { display: grid; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-lg); background: var(--fill); }
+.console-crop canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: calc(var(--r-lg) - var(--s-3)); background: var(--card); cursor: grab; touch-action: none; }
+.console-crop canvas:active { cursor: grabbing; }
+.console-crop canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.console-crop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
+.console-crop-controls label { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-crop-controls input[type='range'] { flex: 1 1 160px; accent-color: var(--accent); }
+.console-crop-controls .console-cover-buttons { margin-left: auto; }
+.console-field-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.console-field-row input { flex: 1 1 240px; }
+.console-field input[readonly] { background: var(--fill); color: var(--secondary); }
 .console-danger, .console-danger:hover, .btn-fill.console-danger:hover { color: var(--danger); }
 /* The sheets: solid cards over a dimmed page, the action row at their foot. */
 .console-sheet { width: min(680px, 100% - 32px); max-height: min(92dvh, 900px); padding: 0; border: 0; border-radius: var(--r-xl); background: var(--grain), var(--card); box-shadow: var(--card-edge), 0 24px 60px -12px rgb(0 0 0 / .45); color: var(--text); overflow: auto; overscroll-behavior: contain; }
@@ -313,6 +336,10 @@
   .console-run .console-dur { grid-column: 2; }
   .console-video { --sep: 16px; grid-template-columns: 96px minmax(0, 1fr); }
   .console-video img { width: 96px; height: 54px; }
+  .console-list > li.console-video.console-item { --sep: 56px; grid-template-columns: 24px 96px minmax(0, 1fr); }
+  .console-cover-empty { width: 96px; height: 54px; }
+  .console-cover { grid-template-columns: minmax(0, 1fr); }
+  .console-crop-controls .console-cover-buttons { margin-left: 0; }
   .console-video .console-chip { grid-column: 2; justify-self: start; }
   .console-row:has(> .console-chip) { grid-template-columns: minmax(0, 1fr); }
   .console-video:has(> .console-chip) { grid-template-columns: 96px minmax(0, 1fr); }

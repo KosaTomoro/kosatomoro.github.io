@@ -1,8 +1,10 @@
 // Stand-ins for the services behind the console's publishing, shared by tests/console-publish.test.mjs (the publish
 // function in Node) and scripts/test-browser.mjs (the console in Chrome). Neither contacts a real service.
 //
-// The database mirrors supabase/migrations/20261224000000_console_publishing.sql: the drafts with their revisions and
-// the publish records, with the same answers and error codes. The SQL itself is checked on Postgres by
+// The database mirrors supabase/migrations/20261224000000_console_publishing.sql and, unless it is told it is the
+// Phase 2 database (phase: 2), 20261225000000_console_curiosities.sql: the drafts with their revisions and the publish
+// records, with the same answers and error codes, and the private uploads bucket as Storage serves it (the owner only;
+// WebP and JPEG of 500 KB at most, named as the policy says). The SQL itself is checked on Postgres by
 // scripts/check-console-permissions.sql; this copy only lets the function and the console be driven without one.
 //
 // GitHub plays the parts the function uses: the App's installation and its tokens (checking the JWT against the App's
@@ -22,9 +24,17 @@ export function stable(value) {
 const clone = (value) => structuredClone(value);
 const minutes = (count) => count * 60_000;
 
-export function createConsoleDatabase({ now = () => Date.now() } = {}) {
+const draftKeys = { list100: /^(100|[1-9][0-9]?)$/, video: /^[A-Za-z0-9_-]{11}$/, fact: /^[1-9][0-9]{0,8}$/ };
+const uploadName = /^covers\/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$/;
+
+export function createConsoleDatabase({ now = () => Date.now(), phase = 3 } = {}) {
   const drafts = [];
   const publishes = [];
+  /** The uploads bucket: object name → { bytes, type }. */
+  const uploads = new Map();
+  // The phase can change during a test, as the owner runs the second migration.
+  const settings = { phase };
+  const kindsNow = () => (settings.phase >= 3 ? ['list100', 'video', 'fact'] : ['list100']);
   const iso = () => new Date(now()).toISOString();
   const age = (time) => now() - Date.parse(time);
   const ok = (body) => ({ status: 200, body: clone(body) });
@@ -35,7 +45,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
 
   const calls = {
     save_console_draft({ p_id, p_kind, p_key, p_data, p_base, p_revision }) {
-      if (p_kind !== 'list100' || !/^(100|[1-9][0-9]?)$/.test(p_key)) return fail('23514', 'new row violates check constraint');
+      if (!kindsNow().includes(p_kind) || !draftKeys[p_kind].test(p_key)) return fail('23514', 'new row violates check constraint');
       let saved;
       if (p_revision === null || p_revision === undefined) {
         if (!drafts.some((draft) => draft.id === p_id) && !drafts.some((draft) => active(draft) && draft.kind === p_kind && draft.item_key === p_key)) {
@@ -160,9 +170,58 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
     },
   };
 
+  calls.console_capabilities = () => ok({ version: 3, kinds: kindsNow(), uploads: 'console-uploads' });
+
   /** PostgREST's answer to a call of one of the console's functions, or null for another name. */
   function rpc(name, args) {
+    if (name === 'console_capabilities' && settings.phase < 3) return null;
     return Object.hasOwn(calls, name) ? calls[name](args ?? {}) : null;
+  }
+
+  /**
+   * Storage's answer for the uploads bucket, as its HTTP API gives it: an upload (POST, the bytes as the body), a
+   * download (GET, by /object/ or /object/authenticated/), a listing of a folder (POST /object/list/, with its prefix)
+   * and a removal (DELETE with prefixes). Only the owner reaches anything; for anyone else an object is not there, as
+   * row level security makes it. An upload's created_at is the database's clock, or `created` when a test sets it.
+   */
+  function storage(method, path, { owner, body, type } = {}) {
+    const error = (status, code, message) => ({ status, body: { statusCode: String(status), error: code, message } });
+    if (path === '/storage/v1/object/list/console-uploads' && method === 'POST') {
+      if (settings.phase < 3) return error(404, 'Bucket not found', 'Bucket not found');
+      const options = body instanceof Uint8Array ? JSON.parse(Buffer.from(body).toString('utf8') || '{}') : body;
+      const folder = `${String(options?.prefix ?? '').replace(/\/$/, '')}/`;
+      const files = owner ? [...uploads].filter(([name]) => name.startsWith(folder) && !name.slice(folder.length).includes('/')) : [];
+      return {
+        status: 200,
+        body: files.map(([name, file]) => ({
+          name: name.slice(folder.length), id: file.id, created_at: file.created, updated_at: file.created,
+          metadata: { size: file.bytes.length, mimetype: file.type },
+        })),
+      };
+    }
+    const match = path.match(/^\/storage\/v1\/object\/(?:authenticated\/)?console-uploads(?:\/(.*))?$/);
+    if (!match) return error(400, 'invalid_request', 'Unexpected storage request');
+    if (settings.phase < 3) return error(404, 'Bucket not found', 'Bucket not found');
+    const name = match[1] ? decodeURIComponent(match[1]) : '';
+    if (method === 'DELETE' && !name) {
+      const removed = [];
+      for (const prefix of body?.prefixes ?? []) if (owner && uploads.delete(prefix)) removed.push({ name: prefix });
+      return { status: 200, body: removed };
+    }
+    if (method === 'GET') {
+      const found = owner ? uploads.get(name) : undefined;
+      return found ? { status: 200, bytes: Buffer.from(found.bytes), type: found.type } : error(400, 'not_found', 'Object not found');
+    }
+    if (method === 'POST') {
+      if (!owner || !uploadName.test(name)) return error(403, 'Unauthorized', 'new row violates row-level security policy');
+      if (!['image/webp', 'image/jpeg'].includes(type)) return error(415, 'invalid_mime_type', `mime type ${type} is not supported`);
+      if (body.length > 512000) return error(413, 'Payload too large', 'The object exceeded the maximum allowed size');
+      // Storage answers a name taken already with a 400 whose body says 409.
+      if (uploads.has(name)) return { status: 400, body: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } };
+      uploads.set(name, { bytes: Buffer.from(body), type, id: crypto.randomUUID(), created: iso() });
+      return { status: 200, body: { Key: `console-uploads/${name}`, Id: crypto.randomUUID() } };
+    }
+    return error(400, 'invalid_request', 'Unexpected storage request');
   }
 
   /** PostgREST's answer to a read of console_drafts or console_publishes, with the filters the console and function use. */
@@ -202,7 +261,7 @@ export function createConsoleDatabase({ now = () => Date.now() } = {}) {
     return { status: 200, body: result.map((row) => (columns[0] === '*' ? clone(row) : Object.fromEntries(columns.map((column) => [column, clone(row[column] ?? null)])))) };
   }
 
-  return { drafts, publishes, rpc, select };
+  return { drafts, publishes, uploads, rpc, select, storage, setPhase: (value) => { settings.phase = value; } };
 }
 
 const json = (status, body, headers = {}) => new Response(body === null ? null : JSON.stringify(body), {
@@ -211,10 +270,11 @@ const json = (status, body, headers = {}) => new Response(body === null ? null :
 
 /**
  * GitHub for the publish function: an App (appId, its public key), installed on one repository whose main starts
- * with these files. `state` switches failures on: down (no answer at all), installed, grants (the permissions the
- * App holds), bypass (what the rulesets say), refuseRules (a ruleset refusing the commit), loseAnswer (commit, then
- * fail to answer), dropCommit (the commit request never arrives) and downAfterCommit (GitHub stops answering after
- * the next commit request, made or not).
+ * with these files (text, or a Buffer for an image). `state` switches failures on: down (no answer at all), installed,
+ * grants (the permissions the App holds), bypass (what the rulesets say), refuseRules (a ruleset refusing the commit),
+ * loseAnswer (commit, then fail to answer), dropCommit (the commit request never arrives), downAfterCommit (GitHub
+ * stops answering after the next commit request, made or not) and lateCommit (the request's answer is lost and the
+ * commit is not on main yet; releaseLateCommit() makes it, as GitHub finishing it a moment later).
  */
 export function createGitHubStandIn({ repository, appId, publicKey, files, now = () => Date.now(), first = 'Start main' }) {
   const [owner, name] = repository.split('/');
@@ -222,9 +282,12 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
   const runs = new Map();
   const state = {
     down: false, installed: true, grants: { contents: 'write', metadata: 'read', actions: 'write' },
-    bypass: 'always', refuseRules: false, loseAnswer: false, dropCommit: false, downAfterCommit: false,
+    bypass: 'always', refuseRules: false, loseAnswer: false, dropCommit: false, downAfterCommit: false, lateCommit: false,
     tokensIssued: [], rerunRequests: [], requests: [],
   };
+  let late = null;
+  const binary = (path) => /\.(?:webp|jpe?g|png|gif|avif)$/i.test(path);
+  const textOf = (value) => (typeof value === 'string' ? value : null);
   const oid = (seed) => createHash('sha1').update(`${seed}:${commits.length}:${now()}:${Math.random()}`).digest('hex');
   // author is the GitHub account of the commit's author; committer is web-flow for what GitHub's website and API make
   // (pull-request merges, createCommitOnBranch), which GitHub signs.
@@ -265,7 +328,14 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       const tip = head();
       const target = { oid: tip.oid, history: { nodes: [...commits].reverse().slice(0, 30).map((commit) => ({ oid: commit.oid, message: commit.message })) } };
       for (const [key, path] of Object.entries(variables)) {
-        if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: tip.tree.get(path), isTruncated: false } } : null;
+        if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: textOf(tip.tree.get(path)), isTruncated: false } } : null;
+      }
+      if (variables.folder) {
+        // The folder's files, one level down, as GitHub's tree entries; null when the folder does not exist.
+        const prefix = `${variables.folder}/`;
+        const entries = [...tip.tree].filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+          .map(([path, value]) => ({ name: path.slice(prefix.length), type: 'blob', object: { byteSize: Buffer.byteLength(value) } }));
+        target.folder = entries.length ? { object: { entries } } : null;
       }
       return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
     }
@@ -283,7 +353,7 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
         if (!/^f\d+$/.test(key)) continue;
         const [at, path] = expression.split(/:(.*)/s);
         const commit = commits.find((item) => item.oid === at);
-        out[key] = commit?.tree.has(path) ? { text: commit.tree.get(path), isTruncated: false } : null;
+        out[key] = commit?.tree.has(path) ? { text: textOf(commit.tree.get(path)), isTruncated: false } : null;
       }
       return json(200, repo(out));
     }
@@ -297,9 +367,19 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       if (state.refuseRules) {
         return json(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'UNPROCESSABLE', message: 'Repository rule violations found\n\nChanges must be made through a pull request.' }] });
       }
-      const changes = Object.fromEntries((input.fileChanges.additions ?? []).map((file) => [file.path, Buffer.from(file.contents, 'base64').toString('utf8')]));
+      const changes = Object.fromEntries((input.fileChanges.additions ?? []).map((file) => {
+        const bytes = Buffer.from(file.contents, 'base64');
+        return [file.path, binary(file.path) ? bytes : bytes.toString('utf8')];
+      }));
       for (const file of input.fileChanges.deletions ?? []) changes[file.path] = null;
-      const commit = addCommit(`${input.message.headline}${input.message.body ? `\n\n${input.message.body}` : ''}`, changes, 'console-app[bot]');
+      const message = `${input.message.headline}${input.message.body ? `\n\n${input.message.body}` : ''}`;
+      if (state.lateCommit) {
+        // The answer is lost, and the commit is not on main yet: GitHub is still making it.
+        state.lateCommit = false;
+        late = { message, changes, parent: head().oid };
+        throw new TypeError('fetch failed');
+      }
+      const commit = addCommit(message, changes, 'console-app[bot]');
       if (state.downAfterCommit) {
         state.downAfterCommit = false;
         state.down = true;
@@ -367,5 +447,44 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
     return json(404, { message: `Unexpected request ${method} ${path}` });
   }
 
-  return { state, commits, runs, head, addCommit, fetch };
+  /** GitHub finishes the commit whose answer was lost (lateCommit), if main has not moved since it was asked for. */
+  function releaseLateCommit() {
+    const pending = late;
+    late = null;
+    if (!pending || pending.parent !== head().oid) return null;
+    return addCommit(pending.message, pending.changes, 'console-app[bot]');
+  }
+
+  return { state, commits, runs, head, addCommit, fetch, releaseLateCommit };
 }
+
+// Images as the encoders write their headers: a WebP (lossy, lossless or extended) or a JPEG of a given size, padded
+// to a given length. Enough for everything the function and the build read from a file.
+export function webp(width, height, { kind = 'VP8X', length = 64 } = {}) {
+  const data = Buffer.alloc(Math.max(length, 40));
+  data.write('RIFF', 0);
+  data.writeUInt32LE(data.length - 8, 4);
+  data.write('WEBP', 8);
+  data.write(kind, 12);
+  data.writeUInt32LE(data.length - 20, 16);
+  if (kind === 'VP8X') {
+    data.writeUIntLE(width - 1, 24, 3);
+    data.writeUIntLE(height - 1, 27, 3);
+  } else if (kind === 'VP8 ') {
+    data.set([0x9d, 0x01, 0x2a], 23);
+    data.writeUInt16LE(width, 26);
+    data.writeUInt16LE(height, 28);
+  } else {
+    data[20] = 0x2f;
+    data.writeUInt32LE(((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14), 21);
+  }
+  return data;
+}
+export function jpeg(width, height, length = 64) {
+  const head = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+    0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+  return Buffer.from([...head, ...new Array(Math.max(0, length - head.length - 2)).fill(0), 0xff, 0xd9]);
+}
+
+/** The name a console cover gets: its video, the start of its SHA-256, its type. */
+export const coverName = (youtube, bytes, extension = 'webp') => `${youtube}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;

@@ -35,6 +35,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join, extname, normalize, delimiter, sep } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { linkNodeModules } from './link-node-modules.mjs';
 import { createConsoleDatabase, createGitHubStandIn } from '../tests/console-stand-ins.mjs';
@@ -53,10 +54,11 @@ if (!chrome) {
   process.exit(0);
 }
 
+// The raw bytes: a cover upload is an image, which a text decoding would spoil.
 const readBody = (request) => new Promise((done) => {
-  let data = '';
-  request.on('data', (chunk) => { data += chunk; });
-  request.on('end', () => done(data));
+  const chunks = [];
+  request.on('data', (chunk) => { chunks.push(chunk); });
+  request.on('end', () => done(Buffer.concat(chunks)));
 });
 const listen = (server) => new Promise((done) => {
   server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`));
@@ -131,7 +133,7 @@ const setUp = { migration: false, function: false, app: false };
 const consoleDatabase = createConsoleDatabase();
 const consoleRpcs = new Set(['save_console_draft', 'delete_console_draft', 'restore_console_draft', 'begin_console_publish', 'stage_console_publish',
   'finish_console_publish', 'fail_console_publish', 'mark_console_unknown', 'begin_console_undo', 'stage_console_undo', 'revert_console_publish',
-  'cancel_console_undo', 'set_console_rerun']);
+  'cancel_console_undo', 'set_console_rerun', 'console_capabilities']);
 // The App's key exists only in this process, for this run.
 const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const fixtureGoals = [
@@ -141,10 +143,24 @@ const fixtureGoals = [
   { id: 4, status: 'todo', title: { zh: '下线的目标', en: 'A goal taken offline' }, hidden: true },
 ];
 const goalsText = (goals) => `${JSON.stringify(goals, null, 2)}\n`;
+// The fixture videos (the build's copy has the same two, with these covers) and facts: never the site's real ones.
+const fixtureCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const fixtureVideos = ['browserVid1', 'browserVid2'].map((youtube, index) => ({
+  youtube, date: `2026-02-0${index + 1}`, duration: '1:00', cover: `/images/videos/${youtube}.png`,
+  zh: { tag: '夹具', title: `浏览器视频 ${index + 1}` }, en: { tag: 'Fixture', title: `Browser video ${index + 1}` },
+}));
+const fixtureFacts = [2, 1].map((id) => ({
+  id, date: `2026-02-0${id}`,
+  zh: { topic: '夹具', title: `浏览器小知识 ${id}`, body: `第 ${id} 条的正文。` }, en: { topic: 'Fixture', title: `Browser fact ${id}`, body: `Body of fact ${id}.` },
+}));
 const appGitHub = createGitHubStandIn({
   repository: 'KosaTomoro/kosatomoro.github.io', appId: '424242', publicKey: appKey.publicKey, first: 'Start the fixture site (#1)',
   files: {
     'src/data/list100.json': goalsText(fixtureGoals),
+    'src/data/videos.json': goalsText(fixtureVideos),
+    'src/data/curiosities.json': goalsText(fixtureFacts),
+    'public/images/videos/browserVid1.png': fixtureCover,
+    'public/images/videos/browserVid2.png': fixtureCover,
     'src/content/blog/browser-fixture.md': '---\ntitle: "Browser fixture"\ndraft: false\n---\n',
   },
 });
@@ -157,7 +173,8 @@ let consoleFunction = async (_request) => new Response(null, { status: 503 });
 
 const supabase = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
-  const body = await readBody(request);
+  const raw = await readBody(request);
+  const body = raw.toString('utf8');
   // The publish function as Supabase serves it: before it is deployed, a 404 without CORS headers, which the browser
   // cannot read; once it is, the real handler, which answers CORS itself.
   if (url.pathname === '/functions/v1/console-publish') {
@@ -260,6 +277,15 @@ const supabase = createServer(async (request, response) => {
       return json(200, rows);
     }
     default: {
+      if (url.pathname.startsWith('/storage/v1/object/')) {
+        if (!setUp.migration) return json(400, { statusCode: '404', error: 'Bucket not found', message: 'Bucket not found' });
+        const answer = consoleDatabase.storage(request.method, url.pathname, {
+          owner: auth.owner, type: request.headers['content-type'],
+          body: request.method === 'POST' ? raw : request.method === 'DELETE' && body ? JSON.parse(body) : undefined,
+        });
+        if (answer.bytes) return response.writeHead(200, { 'Content-Type': answer.type }).end(answer.bytes);
+        return json(answer.status, answer.body);
+      }
       // The console's tables and functions: PostgREST's answers before the migration, and the stand-in's after it.
       const call = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/)?.[1];
       const table = url.pathname.match(/^\/rest\/v1\/(console_drafts|console_publishes)$/)?.[1];
@@ -267,6 +293,8 @@ const supabase = createServer(async (request, response) => {
         if (!setUp.migration) return json(404, call ? { code: 'PGRST202', message: `Could not find the function public.${call} in the schema cache` } : { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` });
         if (!auth.owner) return call ? json(403, { code: '42501', message: 'Console owner access required' }) : json(200, []);
         const answer = call ? consoleDatabase.rpc(call, JSON.parse(body || '{}')) : consoleDatabase.select(table, url.searchParams);
+        // A function the database does not have (the Phase 2 database has no console_capabilities), as PostgREST says it.
+        if (!answer) return json(404, { code: 'PGRST202', message: `Could not find the function public.${call} in the schema cache` });
         return answer.body === null ? response.writeHead(answer.status).end() : json(answer.status, answer.body);
       }
       return json(404, { message: `Unexpected request ${request.method} ${url.pathname}` });
@@ -274,6 +302,34 @@ const supabase = createServer(async (request, response) => {
   }
 });
 const supabaseUrl = await listen(supabase);
+
+// --- Stand-in for YouTube -------------------------------------------------------------
+// A video's title comes from YouTube's oEmbed answer and its cover from its thumbnail. Chrome hands every request to a
+// YouTube address to this script (the Fetch domain): it answers those two for the fixture video, refuses anything else
+// and notes it, so nothing ever reaches YouTube (youtube.unexpected must stay empty). The thumbnail is a JPEG the test
+// draws in the page, so it is a real image the console can decode.
+const youtube = { answered: [], unexpected: [], thumbnail: null };
+const youtubeTitles = { browserVid3: '替身视频的 YouTube 标题' };
+const youtubeHosts = /^(?:[\w-]+\.)*(?:youtube\.com|youtube-nocookie\.com|ytimg\.com|googlevideo\.com|youtu\.be)$/;
+function youtubeAnswer(url) {
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  if (url.hostname === 'www.youtube.com' && url.pathname === '/oembed') {
+    const id = new URL(url.searchParams.get('url') ?? 'about:blank').searchParams.get('v');
+    youtube.answered.push(`oembed ${id}`);
+    return youtubeTitles[id]
+      ? { status: 200, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: youtubeTitles[id], type: 'video', author_name: 'Fixture' }) }
+      : { status: 404, headers: cors, body: 'Not Found' };
+  }
+  const thumbnail = url.hostname === 'i.ytimg.com' && url.pathname.match(/^\/vi\/([\w-]{11})\/(maxresdefault|sddefault|hqdefault)\.jpg$/);
+  if (thumbnail) {
+    youtube.answered.push(`thumbnail ${thumbnail[1]} ${thumbnail[2]}`);
+    return youtubeTitles[thumbnail[1]] && youtube.thumbnail
+      ? { status: 200, headers: { ...cors, 'Content-Type': 'image/jpeg' }, body: youtube.thumbnail }
+      : { status: 404, headers: cors, body: 'Not Found' };
+  }
+  youtube.unexpected.push(url.href);
+  return null;
+}
 
 // --- Stand-in for GitHub's API ---------------------------------------------------------
 // The console reads its deploy runs from api.github.com. Chrome hands those requests to this script instead (the
@@ -390,12 +446,8 @@ try {
     rmSync(join(work, 'src/content', folder), { recursive: true, force: true });
     mkdirSync(join(work, 'src/content', folder), { recursive: true });
   }
-  const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  const videos = ['browserVid1', 'browserVid2'].map((youtube, index) => {
-    writeFileSync(join(work, `public/images/videos/${youtube}.png`), cover);
-    return { youtube, date: `2026-02-0${index + 1}`, duration: '1:00', cover: `/images/videos/${youtube}.png`, zh: { tag: '夹具', title: `浏览器视频 ${index + 1}` }, en: { tag: 'Fixture', title: `Browser video ${index + 1}` } };
-  });
-  writeFileSync(join(work, 'src/data/videos.json'), `${JSON.stringify(videos, null, 2)}\n`);
+  for (const video of fixtureVideos) writeFileSync(join(work, `public${video.cover}`), fixtureCover);
+  writeFileSync(join(work, 'src/data/videos.json'), goalsText(fixtureVideos));
   writeFileSync(join(work, 'src/content/blog/browser-fixture.md'), '---\ntitle: "Browser fixture"\ndescription: "Browser test fixture"\ndate: "2026-02-01"\ncategory: 技术\ntags: [fixture-tag]\ndraft: false\n---\n\n## Code\n\n```js\nconsole.log("copied");\n```\n');
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], {
     cwd: work, encoding: 'utf8',
@@ -412,6 +464,8 @@ try {
       ...(setUp.app ? { CONSOLE_GITHUB_APP_ID: '424242', CONSOLE_GITHUB_PRIVATE_KEY: appKey.privateKey } : {}),
     })[name],
     origins: [site], githubApi: 'https://github.test', log: () => {},
+    // GitHub's silence about a commit counts as nothing committed only after two minutes; four seconds here.
+    settleAfter: 4000,
     fetch: (input, init) => (new URL(typeof input === 'string' ? input : input.url).origin === 'https://github.test' ? appGitHub.fetch(input, init) : fetch(input, init)),
   });
 
@@ -448,6 +502,17 @@ try {
       // Answered in the tab that asked: the test's own page, or a second tab (message.sessionId).
       const { requestId, request } = message.params;
       const url = new URL(request.url);
+      if (youtubeHosts.test(url.hostname)) {
+        const answer = youtubeAnswer(url);
+        if (!answer) void send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, message.sessionId);
+        else {
+          void send('Fetch.fulfillRequest', {
+            requestId, responseCode: answer.status, responseHeaders: Object.entries(answer.headers).map(([name, value]) => ({ name, value })),
+            body: Buffer.from(answer.body).toString('base64'),
+          }, message.sessionId);
+        }
+        return;
+      }
       github.reads.push(url.pathname + url.search);
       if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, message.sessionId);
       else {
@@ -484,7 +549,9 @@ try {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Network.enable');
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] });
+  const youtubePatterns = ['*://*.youtube.com/*', '*://youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.ytimg.com/*', '*://*.googlevideo.com/*', '*://youtu.be/*']
+    .map((urlPattern) => ({ urlPattern, requestStage: 'Request' }));
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] });
   async function evaluate(expression, sessionId = undefined) {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -1245,7 +1312,7 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: other } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Runtime.enable', {}, other);
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }] }, other);
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] }, other);
   await send('Page.navigate', { url: site + '/ideas/admin/#list100' }, other);
   await until(shown('[data-list100-editor]'), 'List100 in the second tab', 15_000, other);
   await click('[data-goal-key="3"] .console-goal-open');
@@ -1564,7 +1631,216 @@ try {
   for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await until("!document.querySelector('[data-goal-sheet]').open && !!document.activeElement?.matches(" + JSON.stringify(escapeOpen) + ')', 'the focus back on the goal after Escape');
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal.');
+  // --- 没用的小玩意 ---------------------------------------------------------------------------------------------------
+  const curiositiesNotice = text('[data-curiosities-notice]');
+  const videoSheetOpen = "document.querySelector('[data-video-sheet]').open";
+  const factSheetOpen = "document.querySelector('[data-fact-sheet]').open";
+  const itemState = (sheet) => text(`[data-${sheet}-sheet] [data-item-state]`);
+  const rowKeys = (kind) => `[...document.querySelectorAll('[data-${kind}-list] li[data-${kind}-key]')].map((row) => row.dataset.${kind}Key).join()`;
+  const draftOfKind = (kind, key) => consoleDatabase.drafts.find((draft) => draft.kind === kind && draft.item_key === key && !draft.deleted_at);
+  const onMainNow = (path) => JSON.parse(appGitHub.head().tree.get(path));
+  /** A picture drawn in the page and encoded by Chrome, so it is a real image: its bytes as base64. */
+  const picture = (width, height, type) => evaluate(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = ${width};
+    canvas.height = ${height};
+    const context = canvas.getContext('2d');
+    const gradient = context.createLinearGradient(0, 0, ${width}, ${height});
+    gradient.addColorStop(0, '#b8562f');
+    gradient.addColorStop(1, '#e7c76a');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, ${width}, ${height});
+    context.fillStyle = '#2b2620';
+    context.font = '64px sans-serif';
+    context.fillText('stand-in', 48, 120);
+    const blob = await new Promise((done) => canvas.toBlob(done, '${type}', 0.9));
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  })()`);
+
+  // 35. Which update the console waits for. With no function, 没用的小玩意 says what List100 says. With the Phase 2
+  //     function (the real one, from the commit that brought the Phase 2 migration), List100 works and 没用的小玩意 stays
+  //     read-only and asks for the function to be deployed again; the Phase 2 database with this function asks for
+  //     the second migration; with both up to date it is editable, and its counts follow main.
+  setUp.function = false;
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-static]') + ' && ' + curiositiesNotice + "?.startsWith('发布还没有设置好：连不上发布函数')", 'no function: the read-only lists');
+  setUp.function = true;
+  const phase2Commit = spawnSync('git', ['log', '--diff-filter=A', '--format=%H', '--', 'supabase/migrations/20261224000000_console_publishing.sql'], { cwd: root, encoding: 'utf8' }).stdout.trim().split('\n').at(-1);
+  assert.match(phase2Commit, /^[0-9a-f]{40}$/, 'the commit that brought the Phase 2 function is in the history');
+  for (const file of ['console-publish/handler.ts', 'console-publish/content.ts', 'console-publish/github.ts', 'console-publish/config.ts', '_shared/content-schema.ts', '_shared/dates.ts']) {
+    const shown = spawnSync('git', ['show', `${phase2Commit}:supabase/functions/${file}`], { cwd: root, encoding: 'utf8' });
+    assert.equal(shown.status, 0, shown.stderr);
+    mkdirSync(join(work, 'phase2', file, '..'), { recursive: true });
+    writeFileSync(join(work, 'phase2', file), shown.stdout);
+  }
+  const { createHandler: createPhase2Handler } = await import(pathToFileURL(join(work, 'phase2/console-publish/handler.ts')).href);
+  const currentFunction = consoleFunction;
+  consoleFunction = createPhase2Handler({
+    env: (name) => ({ SUPABASE_URL: supabaseUrl, SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: 'sb_publishable_test' }), CONSOLE_GITHUB_APP_ID: '424242', CONSOLE_GITHUB_PRIVATE_KEY: appKey.privateKey })[name],
+    origins: [site], githubApi: 'https://github.test', log: () => {},
+    fetch: (input, init) => (new URL(typeof input === 'string' ? input : input.url).origin === 'https://github.test' ? appGitHub.fetch(input, init) : fetch(input, init)),
+  });
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-static]') + ' && ' + curiositiesNotice + " === '没用的小玩意还不能编辑：发布函数还是上一个版本，用原来的部署命令重新部署一次 console-publish 就可以了。下面是网站上现在的内容，只能查看；List100 照常可以编辑和发布。'", 'the Phase 2 function: what to update');
+  assert.ok(!(await evaluate(shown('[data-video-add]'))), 'nothing to add with');
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]'), 'List100 with the Phase 2 function');
+  consoleFunction = currentFunction;
+  consoleDatabase.setPhase(2);
+  await open('/ideas/admin/#curiosities');
+  await until(curiositiesNotice + " === '没用的小玩意还不能编辑：Supabase 还缺一个迁移，在 SQL Editor 执行 20261225000000_console_curiosities.sql 就可以了。下面是网站上现在的内容，只能查看；List100 照常可以编辑和发布。'", 'the Phase 2 database: what to update');
+  await open('/ideas/admin/#list100');
+  await until(shown('[data-list100-editor]'), 'List100 with the Phase 2 database');
+  consoleDatabase.setPhase(3);
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]') + ' && ' + curiositiesNotice + " === '改动会自动存成私人草稿，只有你能看到。新封面先放在私有的存储里，发布时和内容一起提交。'", 'the editor');
+  assert.equal(await evaluate(rowKeys('video')), 'browserVid2,browserVid1', 'newest first');
+  assert.equal(await evaluate(rowKeys('fact')), '2,1');
+  await until(text('.console-sidebar [data-curiosities-nav-count]') + " === '4'", 'the sidebar counting main\'s videos and facts');
+  await open('/ideas/admin/#overview');
+  await until(text('[data-videos-tile-count]') + " === '2' && " + text('[data-facts-tile-count]') + " === '2'", 'the tiles counting main');
+  assert.equal(await evaluate(text('[data-videos-tile-note]')), 'main 上现在：2 支上线');
+
+  // 36. A new fact takes the next id, is saved two seconds after typing stops, and cannot be published without English.
+  //     (First a List100 change, for the mixed publish below.)
+  consoleDatabase.drafts.length = 0;
+  const statusWords = { todo: '想做', doing: '进行中', done: '已完成' };
+  const goalNow = onMainNow('src/data/list100.json').find((goal) => goal.id === 2).status;
+  const goalNext = goalNow === 'doing' ? 'todo' : 'doing';
+  await changeStatus('2', goalNext);
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-fact-add]');
+  await until(factSheetOpen + ' && ' + text('[data-fact-sheet] [data-item-title]') + " === '新小知识 #3'", 'a new fact, #3');
+  for (const [field, words] of [['#fact-topic-zh', '夹具'], ['#fact-title-zh', '浏览器小知识 3'], ['#fact-body-zh', '第三条的正文。\n\n第二段。']]) await type(field, words);
+  await until(itemState('fact') + "?.includes('已自动保存')", 'the fact saved as a draft', 8000);
+  assert.equal(draftOfKind('fact', '3')?.data.zh.body, '第三条的正文。\n\n第二段。', 'a blank line starts a paragraph, and is kept');
+  assert.ok(await evaluate("document.querySelector('[data-fact-sheet] [data-item-publish]').disabled"), 'no English, no publishing');
+  for (const [field, words] of [['#fact-topic-en', 'Fixture'], ['#fact-title-en', 'Browser fact 3'], ['#fact-body-en', 'Body of fact 3.\n\nSecond paragraph.']]) await type(field, words);
+  await until("!document.querySelector('[data-fact-sheet] [data-item-publish]').disabled", 'publishable with both languages');
+  await click('[data-fact-sheet] [data-item-close]');
+
+  // 37. A video from its YouTube link: the title from oEmbed and the thumbnail from i.ytimg.com, both answered here and
+  //     never by YouTube; the cover encoded in the page (WebP in Chrome), kept in the private bucket under its hash, and
+  //     saved with the draft. One publish then takes a List100 change, the video and the fact in one commit, with the
+  //     cover file, followed to live; the upload leaves the bucket.
+  youtube.thumbnail = Buffer.from(await picture(1280, 720, 'image/jpeg'), 'base64');
+  await click('[data-video-add]');
+  await until(videoSheetOpen + ' && ' + text('[data-video-sheet] [data-item-title]') + " === '新视频'", 'a new video');
+  assert.equal(await evaluate(itemState('video')), '草稿（从未发布） · 贴上 YouTube 链接后才会自动保存');
+  await type('#video-link', 'https://youtu.be/browserVid3?si=shared');
+  await until("document.querySelector('#video-title-zh').value === '替身视频的 YouTube 标题'", 'the title from oEmbed');
+  await until(text('[data-cover-status]') + "?.includes('封面已保存（WebP')", 'the thumbnail encoded and saved', 20_000);
+  const uploaded = [...consoleDatabase.uploads.keys()];
+  assert.equal(uploaded.length, 1);
+  assert.match(uploaded[0], /^covers\/browserVid3-[0-9a-f]{12}\.webp$/, 'named after the video and its hash');
+  const coverBytes = consoleDatabase.uploads.get(uploaded[0]).bytes;
+  assert.equal(coverBytes.toString('ascii', 0, 4) + coverBytes.toString('ascii', 8, 12), 'RIFFWEBP', 'a WebP made by the page');
+  assert.equal(createHash('sha256').update(coverBytes).digest('hex').slice(0, 12), uploaded[0].slice('covers/browserVid3-'.length, -'.webp'.length), 'and the name is its hash');
+  assert.deepEqual(youtube.answered.slice(0, 2).sort(), ['oembed browserVid3', 'thumbnail browserVid3 maxresdefault']);
+  assert.ok(await evaluate(shown('[data-cover-preview]')), 'the cover shown');
+  for (const [field, words] of [['#video-title-en', 'Stand-in video'], ['#video-tag-zh', '夹具'], ['#video-tag-en', 'Fixture'], ['#video-duration', '1:23']]) await type(field, words);
+  await until(itemState('video') + "?.includes('已自动保存')", 'the video saved', 8000);
+  await waitFor(() => draftOfKind('video', 'browserVid3')?.data.duration === '1:23', 'the draft with the duration');
+  assert.equal(draftOfKind('video', 'browserVid3').data.cover, `/images/videos/${uploaded[0].slice('covers/'.length)}`);
+  await click('[data-video-sheet] [data-item-close]');
+  await until(publishLabel + " === '发布 · 3'", 'three changes waiting, of three kinds');
+  await publishAll(3);
+  assert.deepEqual(await evaluate(checklist), [`List100 #2 第二个目标：${statusWords[goalNow]} → ${statusWords[goalNext]}`, '新视频《替身视频的 YouTube 标题》', '新小知识 #3 浏览器小知识 3']);
+  await until(publishTitle + " === '已上线'", 'the mixed publish live', 30_000);
+  const mixed = appGitHub.head();
+  assert.deepEqual(mixed.paths, ['src/data/list100.json', 'src/data/videos.json', 'src/data/curiosities.json', `public/images/videos/${uploaded[0].slice('covers/'.length)}`], 'one commit: three data files and the cover');
+  assert.ok(Buffer.from(mixed.tree.get(`public/images/videos/${uploaded[0].slice('covers/'.length)}`)).equals(coverBytes), 'the cover as uploaded');
+  assert.match(mixed.message, new RegExp(`^Publish from console: 3 changes\n\n- List100 #2: status ${goalNow} → ${goalNext}\n- Video browserVid3: add\n- Fact #3: add\n\nConsole-Publish: [0-9a-f-]{36}$`));
+  assert.equal(consoleDatabase.uploads.size, 0, 'the upload left the bucket once on main');
+  assert.equal(onMainNow('src/data/videos.json')[0].youtube, 'browserVid3', 'the newest video first');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#history');
+  await until(text('[data-history-list] li .console-publish-items') + "?.includes('新视频《替身视频的 YouTube 标题》')", '发布记录 naming the video');
+
+  // 38. A cover of the owner's own: a 4:3 picture from a file, cropped to 16:9 with the keyboard, encoded and uploaded;
+  //     the publish writes the data file and the new cover, nothing else.
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-video-key="browserVid1"] .console-item-open');
+  await until(videoSheetOpen + " && document.querySelector('#video-link').readOnly", 'a published video, its link locked');
+  await evaluate(`(async () => {
+    const bytes = Uint8Array.from(atob(${JSON.stringify(await picture(1200, 900, 'image/png'))}), (char) => char.charCodeAt(0));
+    const data = new DataTransfer();
+    data.items.add(new File([bytes], 'photo.png', { type: 'image/png' }));
+    const input = document.querySelector('[data-cover-file]');
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until(shown('[data-cover-crop]') + " && document.activeElement?.matches('[data-cover-canvas]')", 'the crop box, focused');
+  for (const key of ['ArrowDown', 'ArrowDown', '+', '+']) {
+    for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key, code: key === '+' ? 'Equal' : key, ...(key === '+' ? { text: '+' } : {}) });
+  }
+  await until("Number(document.querySelector('[data-cover-zoom]').value) > 1.1", 'zoomed with the keyboard');
+  await click('[data-cover-use]');
+  await until(text('[data-cover-status]') + "?.includes('封面已保存')", 'the own cover saved', 20_000);
+  const own = [...consoleDatabase.uploads.keys()].find((name) => name.startsWith('covers/browserVid1-'));
+  assert.ok(own, 'uploaded under the video\'s name');
+  await waitFor(() => draftOfKind('video', 'browserVid1')?.data.cover === `/images/videos/${own.slice('covers/'.length)}`, 'the draft with the new cover');
+  await click('[data-video-sheet] [data-item-close]');
+  await publishAll(1);
+  assert.deepEqual(await evaluate(checklist), ['修改视频《浏览器视频 1》（封面）']);
+  await until(publishTitle + " === '已上线'", 'the cover change live', 30_000);
+  assert.deepEqual(appGitHub.head().paths, ['src/data/videos.json', `public/images/videos/${own.slice('covers/'.length)}`]);
+  await click('[data-publish-close]');
+
+  // 39. Undo: the cover change's undo puts the old cover back and leaves the new file in the repository; taking a fact
+  //     offline and putting it back are each a publish of their own.
+  const coverFile = `public/images/videos/${own.slice('covers/'.length)}`;
+  await undoNewest('undoing the cover change');
+  await until(publishTitle + " === '已撤回，网站已更新'", 'the cover change undone', 30_000);
+  assert.equal(onMainNow('src/data/videos.json').find((video) => video.youtube === 'browserVid1').cover, '/images/videos/browserVid1.png', 'the old cover back');
+  assert.ok(appGitHub.head().tree.has(coverFile), 'the new cover file stays, unused');
+  assert.equal(draftOfKind('video', 'browserVid1')?.data.cover, `/${coverFile.slice('public/'.length)}`, 'the change is a draft again, its cover on main now');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-fact-key="2"] .console-item-open');
+  await until(factSheetOpen, 'fact 2');
+  await press('[data-fact-sheet] .console-sheet-actions', '下线');
+  await waitFor(() => draftOfKind('fact', '2')?.data.hidden === true, 'fact 2 to go offline as a draft');
+  await click('[data-fact-sheet] [data-item-close]');
+  await until("(document.querySelector('[data-fact-key=\"2\"] .console-meta')?.textContent ?? '').includes('下线待发布')", 'marked as going offline');
+
+  // 40. GitHub finishing a commit only after the function's first look: the sheet says the outcome is not known, never
+  //     that nothing was committed, and follows the commit to live once main has it.
+  appGitHub.state.lateCommit = true;
+  await publishAll(2);
+  await until(publishTitle + " === '结果还不确定'", 'not known yet');
+  assert.doesNotMatch(await evaluate("document.querySelector('[data-publish-sheet]').innerText"), /没有提交/);
+  appGitHub.releaseLateCommit();
+  await until(publishTitle + " === '已上线'", 'found on main and followed to live', 60_000);
+  assert.equal(onMainNow('src/data/curiosities.json').find((fact) => fact.id === 2).hidden, true, 'fact 2 offline on main');
+  await click('[data-publish-close]');
+
+  // 41. Uploads that no draft names leave the private bucket when the console opens, once they are an hour old (a
+  //     draft deleted for good, a link changed to another video); a recent one, and an old one a draft names, stay.
+  const hoursAgo = (hours) => new Date(Date.now() - hours * 60 * 60_000).toISOString();
+  const upload = (name, created) => consoleDatabase.uploads.set(`covers/${name}`, { bytes: Buffer.from('stand-in'), type: 'image/webp', id: crypto.randomUUID(), created });
+  upload('browserVid2-aaaaaaaaaaaa.webp', hoursAgo(2));
+  upload('browserVid2-bbbbbbbbbbbb.webp', hoursAgo(0.1));
+  upload('browserVid2-cccccccccccc.webp', hoursAgo(30));
+  const onMainVideo = onMainNow('src/data/videos.json').find((video) => video.youtube === 'browserVid2');
+  consoleDatabase.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'video', p_key: 'browserVid2', p_data: { ...onMainVideo, cover: '/images/videos/browserVid2-cccccccccccc.webp' }, p_base: onMainVideo, p_revision: null });
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await waitFor(() => !consoleDatabase.uploads.has('covers/browserVid2-aaaaaaaaaaaa.webp'), 'the stale upload swept');
+  assert.ok(consoleDatabase.uploads.has('covers/browserVid2-bbbbbbbbbbbb.webp'), 'an upload less than an hour old stays');
+  assert.ok(consoleDatabase.uploads.has('covers/browserVid2-cccccccccccc.webp'), 'an upload a draft names stays');
+
+  // Nothing on this page loads YouTube: no request reached it, and no frame or script of its was ever there.
+  assert.deepEqual(youtube.unexpected, [], 'no request to YouTube beyond the two the console may make, both answered here');
+  assert.equal(await evaluate("document.querySelectorAll('iframe, script[src*=\"youtube\"]').length"), 0);
+
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, and uploads no draft names swept from the private bucket once they are an hour old.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

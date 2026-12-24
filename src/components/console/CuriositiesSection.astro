@@ -1,46 +1,78 @@
 ---
-// 没用的小玩意, read-only until its phase: the videos and small facts that are live, in the page's order.
+// 没用的小玩意: the videos and small facts. Until publishing is set up (and while the publish function or the database is
+// a step behind) the read-only lists below show what is live, in the page's order, and the notice says which update
+// is missing; then src/lib/console-curiosities.ts swaps in the editor, whose lists it draws itself.
 import Icon from '../Icon.astro';
 import { consoleCopy as c } from '../../lib/console-copy';
 import { dateLabel } from '../../lib/posts';
 import { orderedVideos } from '../../data/videos';
 import { orderedCuriosities } from '../../data/curiosities';
 ---
-<section class="console-section" id="curiosities" data-section="curiosities" aria-labelledby="console-title" hidden>
-  <p class="console-later">{c.readOnly}</p>
-  <div class="console-section-h">
-    <h2>影像 · {orderedVideos.length} 支</h2>
-    <a class="text-link chev" href="/curiosities/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
-  </div>
-  {orderedVideos.length ? (
-    <ul class="group console-list">
-      {orderedVideos.map((video) => (
-        <li class="console-row console-video">
-          <img src={video.cover} alt="" width="128" height="72" loading="lazy" decoding="async" />
-          <div class="console-row-main">
-            <h3>{video.zh.title}</h3>
-            <p class="console-meta"><time datetime={video.date}>{dateLabel(video.date)}</time><span>{video.zh.tag}</span><span>{video.duration}</span></p>
-            <p class="console-meta" lang="en">{video.en.title}</p>
-          </div>
-          <a class="console-chip" href={`https://www.youtube.com/watch?v=${video.youtube}`} target="_blank" rel="noopener noreferrer">YouTube<Icon name="arrow-up-right" size={11} /><span class="sr-only">{c.newWindow}</span></a>
-        </li>
-      ))}
-    </ul>
-  ) : <div class="empty-state"><p>还没有上线的视频。</p></div>}
+<section class="console-section" id="curiosities" data-section="curiosities" data-curiosities aria-labelledby="console-title" hidden>
+  <p class="console-later" data-curiosities-notice role="status">{c.readOnly}</p>
 
-  <div class="console-section-h"><h2>小知识 · {orderedCuriosities.length} 条</h2></div>
-  {orderedCuriosities.length ? (
-    <ol class="group console-list">
-      {orderedCuriosities.map((fact, index) => (
-        <li class="console-row">
-          <span class="console-index" aria-hidden="true">{index + 1}</span>
-          <div class="console-row-main">
-            <h3>{fact.zh.title}</h3>
-            <p class="console-meta"><time datetime={fact.date}>{dateLabel(fact.date)}</time><span>{fact.zh.topic}</span><span>#{fact.id}</span></p>
-            <p class="console-meta" lang="en">{fact.en.title}</p>
-          </div>
-        </li>
-      ))}
-    </ol>
-  ) : <div class="empty-state"><p>还没有上线的小知识。</p></div>}
+  <div data-curiosities-static>
+    <div class="console-section-h">
+      <h2>影像 · {orderedVideos.length} 支</h2>
+      <a class="text-link chev" href="/curiosities/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+    </div>
+    {orderedVideos.length ? (
+      <ul class="group console-list">
+        {orderedVideos.map((video) => (
+          <li class="console-row console-video">
+            <img src={video.cover} alt="" width="128" height="72" loading="lazy" decoding="async" />
+            <div class="console-row-main">
+              <h3>{video.zh.title}</h3>
+              <p class="console-meta"><time datetime={video.date}>{dateLabel(video.date)}</time><span>{video.zh.tag}</span><span>{video.duration}</span></p>
+              <p class="console-meta" lang="en">{video.en.title}</p>
+            </div>
+            <a class="console-chip" href={`https://www.youtube.com/watch?v=${video.youtube}`} target="_blank" rel="noopener noreferrer">YouTube<Icon name="arrow-up-right" size={11} /><span class="sr-only">{c.newWindow}</span></a>
+          </li>
+        ))}
+      </ul>
+    ) : <div class="empty-state"><p>还没有上线的视频。</p></div>}
+
+    <div class="console-section-h"><h2>小知识 · {orderedCuriosities.length} 条</h2></div>
+    {orderedCuriosities.length ? (
+      <ol class="group console-list">
+        {orderedCuriosities.map((fact, index) => (
+          <li class="console-row">
+            <span class="console-index" aria-hidden="true">{index + 1}</span>
+            <div class="console-row-main">
+              <h3>{fact.zh.title}</h3>
+              <p class="console-meta"><time datetime={fact.date}>{dateLabel(fact.date)}</time><span>{fact.zh.topic}</span><span>#{fact.id}</span></p>
+              <p class="console-meta" lang="en">{fact.en.title}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    ) : <div class="empty-state"><p>还没有上线的小知识。</p></div>}
+  </div>
+
+  <div data-curiosities-editor hidden>
+    <div class="console-section-h">
+      <h2 data-videos-summary>影像</h2>
+      <div class="console-head-actions">
+        <a class="text-link chev" href="/curiosities/" target="_blank" rel="noopener noreferrer">公开页面<span class="sr-only">{c.newWindow}</span></a>
+        <button class="btn-fill" type="button" data-video-add><Icon name="plus" size={15} />新增视频</button>
+      </div>
+    </div>
+    <p class="console-fine">按日期从新到旧，和网站上一样。左边的数字是页面上的排列位置。</p>
+    <ol class="group console-list" data-video-list></ol>
+    <div data-videos-deleted-wrap hidden>
+      <div class="console-section-h"><h2>最近删除的视频草稿</h2></div>
+      <ul class="group console-list" data-videos-deleted></ul>
+    </div>
+
+    <div class="console-section-h">
+      <h2 data-facts-summary>小知识</h2>
+      <button class="btn-fill" type="button" data-fact-add><Icon name="plus" size={15} />新增小知识</button>
+    </div>
+    <p class="console-fine">日期新的在前，同一天的编号大的在前。编号自动分配，发布后不再改变。</p>
+    <ol class="group console-list" data-fact-list></ol>
+    <div data-facts-deleted-wrap hidden>
+      <div class="console-section-h"><h2>最近删除的小知识草稿</h2></div>
+      <ul class="group console-list" data-facts-deleted></ul>
+    </div>
+  </div>
 </section>

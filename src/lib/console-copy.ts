@@ -61,6 +61,35 @@ export const consoleCopy = {
   },
 } as const;
 
+/** What 没用的小玩意 says, beside publishing's own words (publishCopy). */
+export const curiositiesCopy = {
+  // Why 没用的小玩意 is read-only while List100 can be edited: the function or the database is a step behind.
+  off: {
+    function_update: '没用的小玩意还不能编辑：发布函数还是上一个版本，用原来的部署命令重新部署一次 console-publish 就可以了。',
+    database_update: '没用的小玩意还不能编辑：Supabase 还缺一个迁移，在 SQL Editor 执行 20261225000000_console_curiosities.sql 就可以了。',
+    main_invalid: '没用的小玩意还不能编辑：main 上的 src/data/videos.json 或 curiosities.json 没有通过网站的规则检查，请先在 GitHub 上修好它。',
+  } as Record<string, string>,
+  offTail: '下面是网站上现在的内容，只能查看；List100 照常可以编辑和发布。',
+  readyNote: '改动会自动存成私人草稿，只有你能看到。新封面先放在私有的存储里，发布时和内容一起提交。',
+  cover: {
+    fetching: '正在从 YouTube 取标题和封面…',
+    fetched: '已填入 YouTube 上的标题和缩略图，可以再改。',
+    noTitle: 'YouTube 没有给出标题（可能是私享视频），请手动填写。',
+    noThumbnail: 'YouTube 没有给出缩略图，请上传一张图片做封面。',
+    unreadable: '这个文件浏览器读不出来，请换成 JPEG、PNG 或 WebP。iPhone 的 HEIC 照片在 Safari 里可以直接用，Chrome 和 Firefox 读不了。',
+    svg: '不接受 SVG 图片：它可以夹带脚本。',
+    encoding: '正在裁剪和压缩封面…',
+    tooLarge: '这张图压缩到 500 KB 以内也不行，请换一张。',
+    uploading: '正在保存封面…',
+    uploaded: (kb: number, type: string) => `封面已保存（${type}，${kb} KB），只有你能看到，发布时一起上线。`,
+    uploadFailed: '封面没有保存成功，请重试。',
+    needId: '先贴 YouTube 链接，再选封面。',
+    pending: '这张封面还没有发布，只有你能看到。',
+    onSite: '网站上正在用的封面。',
+    missing: '还没有封面。',
+  },
+} as const;
+
 /** What publishing says, in List100, the publish sheet and 发布记录. */
 export const publishCopy = {
   button: '发布',

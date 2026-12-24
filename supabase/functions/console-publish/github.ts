@@ -26,13 +26,19 @@ export type GitHubConfig = {
   now: () => number;
 };
 export type Permissions = Partial<Record<'contents' | 'actions', 'read' | 'write'>>;
-export type MainState = { head: string; files: Record<string, string | null>; messages: { oid: string; message: string }[] };
+export type MainState = {
+  head: string; files: Record<string, string | null>; messages: { oid: string; message: string }[];
+  /** The files in the folder asked for, by name (with their size), when one was. */
+  folder: Map<string, number> | null;
+};
+/** A file for a commit: text, or bytes given as base64. */
+export type CommitFile = { path: string; text: string } | { path: string; base64: string };
 export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type RunState = { headSha: string; status: string; conclusion: string | null };
 
 const encoder = new TextEncoder();
 
-function toBase64(bytes: Uint8Array) {
+export function toBase64(bytes: Uint8Array) {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   return btoa(binary);
@@ -171,10 +177,14 @@ export function createGitHub(config: GitHubConfig) {
     return data;
   }
 
-  /** main's head, these files as they are there (null when missing), and its latest commit messages. */
-  async function readMain(accessToken: string, paths: string[]): Promise<MainState> {
+  /**
+   * main's head, these files as they are there (null when missing), its latest commit messages, and, when asked for,
+   * the files in one folder by name.
+   */
+  async function readMain(accessToken: string, paths: string[], folder?: string): Promise<MainState> {
     const fields = paths.map((_, index) => `f${index}: file(path: $f${index}) { object { ... on Blob { text isTruncated } } }`).join('\n');
-    const query = `query ConsoleRead($owner: String!, $name: String!, $ref: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}) {
+    const listing = folder ? 'folder: file(path: $folder) { object { ... on Tree { entries { name type object { ... on Blob { byteSize } } } } } }' : '';
+    const query = `query ConsoleRead($owner: String!, $name: String!, $ref: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}${folder ? ', $folder: String!' : ''}) {
       repository(owner: $owner, name: $name) {
         ref(qualifiedName: $ref) {
           target {
@@ -182,15 +192,18 @@ export function createGitHub(config: GitHubConfig) {
               oid
               history(first: 30) { nodes { oid message } }
               ${fields}
+              ${listing}
             }
           }
         }
       }
     }`;
     type File = { object: { text: string | null; isTruncated: boolean } | null } | null;
+    type Folder = { object: { entries?: { name: string; type: string; object: { byteSize?: number } | null }[] } | null } | null;
     type Data = { repository: { ref: { target: Record<string, unknown> & { oid: string; history: { nodes: { oid: string; message: string }[] } } } | null } | null };
     const data = await graphql<Data>(accessToken, query, {
       owner, name, ref: `refs/heads/${config.branch}`, ...Object.fromEntries(paths.map((path, index) => [`f${index}`, path])),
+      ...(folder ? { folder } : {}),
     });
     const target = data.repository?.ref?.target;
     if (!target?.oid) throw new GitHubError('refused');
@@ -199,7 +212,14 @@ export function createGitHub(config: GitHubConfig) {
       const file = target[`f${index}`] as File;
       files[path] = file?.object && !file.object.isTruncated ? file.object.text : null;
     });
-    return { head: target.oid, files, messages: target.history?.nodes ?? [] };
+    let entries: Map<string, number> | null = null;
+    if (folder) {
+      entries = new Map();
+      for (const entry of (target.folder as Folder)?.object?.entries ?? []) {
+        if (entry.type === 'blob') entries.set(entry.name, entry.object?.byteSize ?? 0);
+      }
+    }
+    return { head: target.oid, files, messages: target.history?.nodes ?? [], folder: entries };
   }
 
   /** Files as they are in a given commit (null when missing). */
@@ -219,8 +239,8 @@ export function createGitHub(config: GitHubConfig) {
     }));
   }
 
-  /** One commit on main, only if main is still at expectedHead; its new oid. */
-  async function commit(accessToken: string, change: { expectedHead: string; headline: string; body: string; files: { path: string; text: string }[] }) {
+  /** One commit on main, only if main is still at expectedHead; its new oid. It adds or changes files, never removes one. */
+  async function commit(accessToken: string, change: { expectedHead: string; headline: string; body: string; files: CommitFile[] }) {
     const query = `mutation ConsoleCommit($input: CreateCommitOnBranchInput!) {
       createCommitOnBranch(input: $input) { commit { oid } }
     }`;
@@ -230,7 +250,7 @@ export function createGitHub(config: GitHubConfig) {
         branch: { repositoryNameWithOwner: config.repository, branchName: config.branch },
         message: { headline: change.headline, body: change.body },
         expectedHeadOid: change.expectedHead,
-        fileChanges: { additions: change.files.map((file) => ({ path: file.path, contents: base64Text(file.text) })) },
+        fileChanges: { additions: change.files.map((file) => ({ path: file.path, contents: 'text' in file ? base64Text(file.text) : file.base64 })) },
       },
     });
     const oid = data.createCommitOnBranch?.commit?.oid;
