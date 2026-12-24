@@ -288,6 +288,51 @@
 .console-publish-row .console-meta code { font: 500 var(--fs-xs)/1.6 var(--mono); }
 .console-history > li.console-empty-row { padding: 14px 16px; font-size: var(--fs-md); color: var(--muted); }
 
+/* 关于's editor: a bar with the draft's state, then one card per part of the home page. */
+.console-about { display: grid; gap: var(--s-4); }
+.console-about > .console-note { margin: 0; }
+.console-about-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); min-height: 36px; }
+.console-about-bar > .console-fine { flex: 1 1 200px; min-width: 0; }
+.console-about-card { display: grid; gap: var(--s-4); }
+.console-about-card .console-card-h { margin: 0; }
+.console-about-card > .btn-fill { justify-self: start; }
+.console-about-card .btn-fill svg, .console-about-intro .btn-fill svg { color: currentColor; }
+.console-about-pair { min-width: 0; margin: 0; padding: 0; border: 0; }
+.console-about-pair legend { margin-bottom: var(--s-2); padding: 0; font: 600 var(--fs-md)/1.6 var(--sans); color: var(--text); }
+.console-about-pair legend .console-muted { font-size: var(--fs-xs); }
+.console-about-intro { display: grid; align-content: start; justify-items: start; gap: var(--s-3); min-width: 0; }
+.console-about-intro h3 { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-about-intro ol { display: grid; gap: var(--s-3); width: 100%; margin: 0; padding: 0; list-style: none; }
+.console-about-remove { justify-self: start; }
+button.text-link.console-about-remove { padding: 0; font-size: var(--fs-sm); }
+.console-job-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.console-job-list:empty { display: none; }
+.console-job { display: grid; gap: var(--s-3); padding: var(--s-4) 0; box-shadow: inset 0 -.5px 0 var(--line); }
+.console-job:first-child { padding-top: 0; }
+.console-job-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 200px)); gap: var(--s-3); }
+.console-job-text { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr) minmax(0, 1.6fr); gap: var(--s-3); }
+.console-job-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+.console-job-foot button { margin-left: auto; }
+.console-about-birth { max-width: 240px; }
+.console-about-birth .console-field-foot { flex-wrap: wrap; justify-content: flex-start; }
+.console-about-birth .console-field-error:empty { display: none; }
+.console-avatar { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+.console-avatar-frame { position: relative; aspect-ratio: 1; border-radius: var(--r-md); background: var(--fill); overflow: hidden; }
+.console-avatar-frame img { width: 100%; height: 100%; object-fit: cover; }
+.console-avatar-frame [data-avatar-waiting] { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-2); font-size: var(--fs-xs); color: var(--muted); text-align: center; }
+.console-crop-square canvas { justify-self: center; max-width: 320px; aspect-ratio: 1; }
+/* The preview: the home page's own styles in a frame as wide as the chosen screen, scaled to fit the sheet. */
+.console-preview-sheet { width: min(1040px, 100% - 32px); }
+.console-preview-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+.console-preview-stage { position: relative; overflow: hidden; border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line); }
+.console-preview-frame { position: absolute; top: 0; left: 0; border: 0; transform-origin: top left; }
+.console-preview-meta { display: grid; gap: var(--s-2); }
+.console-preview-meta h3 { font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-share-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); align-items: center; padding: var(--s-3); border-radius: var(--r-md); background: var(--fill); }
+.console-share-card img { width: 64px; height: 64px; object-fit: cover; border-radius: var(--r-xs); }
+.console-share-title { font: 600 var(--fs-md)/1.5 var(--sans); color: var(--text); overflow-wrap: anywhere; }
+.console-share-card .console-fine { overflow-wrap: anywhere; }
+
 /* The phone's tab bar is off until the sidebar gives way to it. */
 .console-tabbar { display: none; }
 @supports not (backdrop-filter: none) {
@@ -316,6 +361,12 @@
 }
 @media (max-width: 620px) {
   .console-fields-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-about-bar .console-head-actions { width: 100%; justify-content: flex-end; }
+  .console-job-text { grid-template-columns: minmax(0, 1fr); }
+  .console-job-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console-avatar { grid-template-columns: 88px minmax(0, 1fr); }
+  .console-about-birth { max-width: none; }
+  .console-preview-sheet { max-height: 94dvh; }
   .console-status-field .console-segmented { justify-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .console-sheet { width: 100%; max-width: none; max-height: 94dvh; margin: auto 0 0; border-radius: var(--r-xl) var(--r-xl) 0 0; }
   .console-sheet-body { padding: var(--s-4) 16px max(var(--s-4), env(safe-area-inset-bottom)); }
@@ -349,5 +400,5 @@
   .console-fields > div { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
 }
 @media (forced-colors: active) {
-  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved, .console-steps li, .console-sheet { outline: 1px solid; outline-offset: -1px; }
+  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved, .console-steps li, .console-sheet, .console-preview-stage, .console-share-card { outline: 1px solid; outline-offset: -1px; }
 }

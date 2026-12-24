@@ -1,13 +1,16 @@
 // Applies the owner's drafts to the data files on main, and takes a publish back, one item at a time: List100 goals
-// (src/data/list100.json), videos (videos.json) and small facts (curiosities.json), in any mix. A draft carries the item
-// as it was on main when the editing began (its base), so an item changed elsewhere since is a conflict, while changes
-// to other items or other files are not. Each file is checked with the site's own rules (_shared/content-schema.ts, a
-// copy of src/lib/content-schema.ts) and written the way the site writes its data files: JSON.stringify(value, null, 2)
-// and a final newline, the items the publish did not touch left as they were.
-import { checkCuriosities, checkLifeList, checkVideos, type Curiosity, type LifeItem, type Video } from '../_shared/content-schema.ts';
-import { kindPaths, type Kind } from './config.ts';
+// (src/data/list100.json), videos (videos.json), small facts (curiosities.json) and the home page's profile
+// (profile.json, one item, the whole file), in any mix. A draft carries the item as it was on main when the editing
+// began (its base), so an item changed elsewhere since is a conflict, while changes to other items or other files are
+// not. Each file is checked with the site's own rules (_shared/content-schema.ts, a copy of src/lib/content-schema.ts)
+// and written the way the site writes its data files: JSON.stringify(value, null, 2) and a final newline, the items the
+// publish did not touch left as they were.
+import { checkCuriosities, checkLifeList, checkProfile, checkVideos, type Curiosity, type LifeItem, type Profile, type Video } from '../_shared/content-schema.ts';
+import { avatars, kindPaths, type Kind } from './config.ts';
 
-export type Item = LifeItem | Video | Curiosity;
+export type Item = LifeItem | Video | Curiosity | Profile;
+/** An item of a list file: a goal, a video or a fact. */
+type ListItem = LifeItem | Video | Curiosity;
 export type Draft = { id: string; kind: string; item_key: string; data: unknown; base: unknown; revision: number };
 export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show';
 export type Change = { kind: Kind; key: string; change: ChangeKind; before: Item | null; after: Item };
@@ -20,6 +23,8 @@ export type Refusal = {
 };
 
 export const kinds = Object.keys(kindPaths) as Kind[];
+/** The kinds whose file is a list of items; the profile's file is the one item it holds. */
+type ListKind = Exclude<Kind, 'profile'>;
 /** How an answer names an item: a List100 goal by its ID alone, anything else as kind:key. */
 export const qualify = (kind: string, key: string) => (kind === 'list100' ? key : `${kind}:${key}`);
 
@@ -33,7 +38,7 @@ export function stable(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-function plainChange(before: Item | null, after: Item): ChangeKind {
+function plainChange(before: ListItem | null, after: ListItem): ChangeKind {
   if (!before) return 'add';
   if (!before.hidden && after.hidden) return 'hide';
   if (before.hidden && !after.hidden) return 'show';
@@ -41,18 +46,18 @@ function plainChange(before: Item | null, after: Item): ChangeKind {
 }
 
 type Spec = {
-  check: (value: unknown) => Item[];
-  key: (item: Item) => string;
+  check: (value: unknown) => ListItem[];
+  key: (item: ListItem) => string;
   /** A new item goes into the file before the first entry it sorts ahead of: the file's own order. */
-  ahead: (item: Item, entry: Record<string, unknown>) => boolean;
-  classify: (before: Item | null, after: Item) => ChangeKind;
+  ahead: (item: ListItem, entry: Record<string, unknown>) => boolean;
+  classify: (before: ListItem | null, after: ListItem) => ChangeKind;
   /** How the commit message names it. */
   label: (key: string) => string;
   /** The order changes are listed in. */
   order: (a: string, b: string) => number;
 };
 const byNumber = (a: string, b: string) => Number(a) - Number(b);
-const specs: Record<Kind, Spec> = {
+const specs: Record<ListKind, Spec> = {
   list100: {
     check: checkLifeList,
     key: (item) => String((item as LifeItem).id),
@@ -60,7 +65,7 @@ const specs: Record<Kind, Spec> = {
     classify: (before, after) => {
       const kind = plainChange(before, after);
       if (kind !== 'edit') return kind;
-      const rest = (goal: Item) => stable({ ...goal, status: undefined, completed: undefined });
+      const rest = (goal: ListItem) => stable({ ...goal, status: undefined, completed: undefined });
       return rest(before!) === rest(after) ? 'status' : 'edit';
     },
     label: (key) => `List100 #${key}`,
@@ -87,16 +92,34 @@ const specs: Record<Kind, Spec> = {
 };
 
 /** One item checked on its own, in the form the site writes it, or null when the rules refuse it. */
-function checked(kind: Kind, value: unknown): Item | null {
+function checked(kind: ListKind, value: unknown): ListItem | null {
   try {
     return specs[kind].check([value])[0] ?? null;
   } catch {
     return null;
   }
 }
+/** The profile checked, in the form the site writes it, or null when the rules refuse it. */
+function checkedProfile(value: unknown): Profile | null {
+  try {
+    return checkProfile(value);
+  } catch {
+    return null;
+  }
+}
 
-type Parsed = { raw: Record<string, unknown>[]; items: Item[] };
-function parse(kind: Kind, text: string | null | undefined): Parsed | null {
+/** The profile file on main as the rules read it, or null when it is missing or refused. */
+function parseProfile(text: string | null | undefined): Profile | null {
+  if (text === null || text === undefined) return null;
+  try {
+    return checkProfile(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+type Parsed = { raw: Record<string, unknown>[]; items: ListItem[] };
+function parse(kind: ListKind, text: string | null | undefined): Parsed | null {
   if (text === null || text === undefined) return null;
   try {
     const raw = JSON.parse(text) as unknown;
@@ -107,12 +130,12 @@ function parse(kind: Kind, text: string | null | undefined): Parsed | null {
   }
 }
 
-const serialize = (raw: unknown[]) => `${JSON.stringify(raw, null, 2)}\n`;
+const serialize = (raw: unknown) => `${JSON.stringify(raw, null, 2)}\n`;
 
 /** Puts an item into its file: in place when it is there, else where the file's order puts it, without moving others. */
-function place(kind: Kind, raw: Record<string, unknown>[], item: Item) {
+function place(kind: ListKind, raw: Record<string, unknown>[], item: ListItem) {
   const spec = specs[kind];
-  const at = raw.findIndex((entry) => spec.key(entry as Item) === spec.key(item));
+  const at = raw.findIndex((entry) => spec.key(entry as ListItem) === spec.key(item));
   if (at >= 0) {
     raw[at] = item;
     return;
@@ -123,7 +146,7 @@ function place(kind: Kind, raw: Record<string, unknown>[], item: Item) {
 }
 
 const sortChanges = (changes: Change[]) =>
-  changes.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || specs[a.kind].order(a.key, b.key));
+  changes.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || (a.kind === 'profile' || b.kind === 'profile' ? 0 : specs[a.kind].order(a.key, b.key)));
 
 export type Applied = {
   ok: true;
@@ -150,6 +173,28 @@ export function applyDrafts(mainFiles: Record<string, string | null>, drafts: Dr
   for (const kind of kinds) {
     const mine = drafts.filter((draft) => draft.kind === kind);
     if (!mine.length) continue;
+    if (kind === 'profile') {
+      // The profile is the whole file: one item, always there (a commit only ever changes it), keyed "profile".
+      const main = parseProfile(mainFiles[kindPaths.profile]);
+      if (!main) return { ok: false, error: 'main_invalid', keys: [] };
+      let found: Change | null = null;
+      for (const draft of mine) {
+        const item = checkedProfile(draft.data);
+        const name = qualify(kind, draft.item_key);
+        if (!item) invalid.push(name);
+        else if (draft.item_key !== 'profile') {
+          invalid.push(name);
+          detail ??= 'key_mismatch';
+        } else if (stable(main) === stable(item)) unchanged.push(draft);
+        else if (stable(main) !== stable(draft.base ?? null)) conflicts.push(name);
+        else found = { kind, key: 'profile', change: 'edit', before: main, after: item };
+      }
+      if (found) {
+        files.push({ path: kindPaths.profile, text: serialize(found.after) });
+        changes.push(found);
+      }
+      continue;
+    }
     const main = parse(kind, mainFiles[kindPaths[kind]]);
     if (!main) return { ok: false, error: 'main_invalid', keys: [] };
     const spec = specs[kind];
@@ -179,7 +224,7 @@ export function applyDrafts(mainFiles: Record<string, string | null>, drafts: Dr
       found.push({ kind, key: draft.item_key, change: spec.classify(current, item), before: current, after: item });
     }
     if (!found.length) continue;
-    for (const change of found) place(kind, raw, change.after);
+    for (const change of found) place(kind, raw, change.after as ListItem);
     try {
       spec.check(raw);
     } catch {
@@ -221,10 +266,21 @@ export type Undone = { ok: true; files: { path: string; text: string }[]; posts:
 export function undoChanges(mainFiles: Record<string, string | null>, changes: Change[]): Undone | Refusal {
   const files: { path: string; text: string }[] = [];
   const moved: string[] = [];
-  const parsed = new Map<Kind, Parsed>();
+  const parsed = new Map<ListKind, Parsed>();
+  let profile: Profile | null = null;
   for (const kind of kinds) {
     const mine = changes.filter((change) => change.kind === kind);
     if (!mine.length) continue;
+    if (kind === 'profile') {
+      const main = parseProfile(mainFiles[kindPaths.profile]);
+      if (!main) return { ok: false, error: 'main_invalid', keys: [] };
+      if (mine.some((change) => stable(main) !== stable(change.after))) moved.push(qualify(kind, 'profile'));
+      // What the profile was before; the record comes back from Postgres, whose jsonb keeps keys in its own order.
+      const before = mine[0].before ? checkedProfile(mine[0].before) : null;
+      if (!before) return { ok: false, error: 'main_invalid', keys: [] };
+      profile = before;
+      continue;
+    }
     const main = parse(kind, mainFiles[kindPaths[kind]]);
     if (!main) return { ok: false, error: 'main_invalid', keys: [] };
     parsed.set(kind, main);
@@ -243,7 +299,7 @@ export function undoChanges(mainFiles: Record<string, string | null>, changes: C
       const before = change.before ? checked(kind, change.before) : null;
       if (change.before && !before) return { ok: false, error: 'main_invalid', keys: [] };
       if (before) place(kind, raw, before);
-      else raw.splice(raw.findIndex((entry) => spec.key(entry as Item) === change.key), 1);
+      else raw.splice(raw.findIndex((entry) => spec.key(entry as ListItem) === change.key), 1);
     }
     try {
       spec.check(raw);
@@ -252,6 +308,7 @@ export function undoChanges(mainFiles: Record<string, string | null>, changes: C
     }
     files.push({ path: kindPaths[kind], text: serialize(raw) });
   }
+  if (profile) files.push({ path: kindPaths.profile, text: serialize(profile) });
   const posts = changes
     .filter((change) => change.kind === 'list100')
     .map((change) => ({ change, before: change.before as LifeItem | null, after: change.after as LifeItem }))
@@ -281,7 +338,7 @@ const changeWords: Record<ChangeKind, (change: Change) => string> = {
  */
 export function commitMessage(kind: 'publish' | 'undo', id: string, changes: Change[]) {
   const count = `${changes.length} change${changes.length === 1 ? '' : 's'}`;
-  const lines = changes.map((change) => `- ${specs[change.kind].label(change.key)}: ${changeWords[change.change](change)}`);
+  const lines = changes.map((change) => `- ${change.kind === 'profile' ? 'Profile' : specs[change.kind].label(change.key)}: ${changeWords[change.change](change)}`);
   return kind === 'publish'
     ? { headline: `Publish from console: ${count}`, body: `${lines.join('\n')}\n\nConsole-Publish: ${id}` }
     : { headline: `Undo console publish: ${count}`, body: `${lines.join('\n')}\n\nConsole-Undo: ${id}` };
@@ -302,4 +359,35 @@ export function isPublishedArticle(text: string | null) {
 export function coverPaths(text: string | null | undefined) {
   const videos = parse('video', text);
   return videos ? videos.items.map((video) => (video as Video).cover) : [];
+}
+
+/** An avatar file the console names: /images/avatar-<12 hex digits>.<type>, given as its file name; '' for anything else. */
+export function avatarName(path: string | undefined, type: 'jpg' | 'webp') {
+  const prefix = `/${avatars.folder.replace(/^public\//, '')}/`;
+  const name = path?.startsWith(prefix) ? path.slice(prefix.length) : '';
+  return avatars.name.test(name) && name.endsWith(`.${type}`) ? name : '';
+}
+
+/**
+ * What a profile change does to the avatar: nothing (the same avatar), or a new set, whose files are listed by name. A
+ * new avatar is always a whole set made at once: a new JPEG (the social card), a new WebP for the page or none (Safari
+ * makes only the JPEG), no AVIF (a browser cannot make one, so the old one goes), and the rule's size. Anything else
+ * would show one picture on the page and another on the social card: avatar_set. A file named any other way than the
+ * console names avatars: avatar_path.
+ */
+export function avatarChange(before: Profile['avatar'], after: Profile['avatar']): { files: string[] } | { problem: 'avatar_set' | 'avatar_path' } {
+  if (stable(before) === stable(after)) return { files: [] };
+  if (after.jpg === before.jpg || after.avif !== undefined || after.size !== avatars.side || (after.webp !== undefined && after.webp === before.webp)) {
+    return { problem: 'avatar_set' };
+  }
+  const jpg = avatarName(after.jpg, 'jpg');
+  const webp = after.webp === undefined ? null : avatarName(after.webp, 'webp');
+  if (!jpg || webp === '') return { problem: 'avatar_path' };
+  return { files: webp ? [jpg, webp] : [jpg] };
+}
+
+/** The files an avatar uses, by name in its folder: the JPEG, and the WebP and AVIF when it has them. */
+export function avatarFiles(avatar: Profile['avatar']) {
+  const prefix = `/${avatars.folder.replace(/^public\//, '')}/`;
+  return [avatar.jpg, avatar.webp, avatar.avif].filter((path): path is string => !!path).map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path));
 }

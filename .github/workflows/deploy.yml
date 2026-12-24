@@ -31,9 +31,11 @@ jobs:
           fetch-depth: 0
       # The owner's console publishes as a GitHub App, which may change only what its publish function writes
       # (supabase/functions/console-publish/config.ts; tests/console-guard.test.mjs keeps the two equal): three data
-      # files, added or changed as plain files, and new video covers, each only ever added, never changed or removed,
-      # named <YouTube ID>-<12 hex digits>.webp or .jpg, a plain file of 500 KB at most that is the whole WebP or JPEG its
-      # name says. A run started by any bot, other than a pull request's, deploys only if every change on main since the
+      # files, added or changed as plain files, the profile, only ever changed, as a plain file, new video covers and new
+      # avatars, each only ever added, never changed or removed (avatar.jpg, avatar.webp and avatar.avif included): a
+      # cover named <YouTube ID>-<12 hex digits>.webp or .jpg, an avatar named avatar-<12 hex digits>.webp or .jpg and
+      # exactly 400 pixels square, each a plain file of 500 KB at most that is the whole WebP or JPEG its name says. A run
+      # started by any bot, other than a pull request's, deploys only if every change on main since the
       # last successful deploy, in every commit and as a whole, is within that: however the changes were split into
       # pushes, and whether the runs of earlier pushes failed, were cancelled, replaced in the queue or run again. The
       # last deploy comes from GitHub's deployment records for github-pages, counting only those GitHub Actions made for
@@ -57,9 +59,14 @@ jobs:
           # console-guard:start
           set -euo pipefail
           allowed=(src/data/list100.json src/data/videos.json src/data/curiosities.json)
+          changed=(src/data/profile.json)
           covers=public/images/videos
           cover_name='^public/images/videos/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$'
           cover_max=512000
+          avatars=public/images
+          avatar_name='^public/images/avatar-[0-9a-f]{12}\.(webp|jpg)$'
+          avatar_max=512000
+          avatar_side=400
           fail() { echo "::error title=Console guard::$1"; exit 1; }
           yours="If you want them live (a pull request whose run failed, was cancelled or was replaced in the queue, or a push you trust from another app), deploy main yourself: Actions, Check and deploy blog, Run workflow on main. That run deploys everything on main, the console's commits included. Otherwise revert them in a pull request."
           [[ "$EVENT" == push ]] || fail "A bot may only push; this run was started by $EVENT."
@@ -85,25 +92,65 @@ jobs:
           # quotes (unusual characters) match nothing allowed, so they are refused.
           blob="$(mktemp)"
           reasons=()
+          # The width and height in a WebP's or JPEG's header, read as the publish function reads them (its images.ts,
+          # after scripts/image-size.mjs); nothing when they cannot be read.
+          pixels() {
+            local LC_ALL=C hex at marker
+            hex="$(od -An -v -tx1 -N 65536 "$1" | tr -d ' \n')"
+            if [[ "${hex:0:8}" == 52494646 && "${hex:16:8}" == 57454250 ]]; then
+              (( ${#hex} >= 60 )) || return 0
+              case "${hex:24:8}" in
+                56503820) echo "$(( 16#${hex:54:2}${hex:52:2} & 16383 )) $(( 16#${hex:58:2}${hex:56:2} & 16383 ))" ;;
+                5650384c) at=$(( 16#${hex:48:2}${hex:46:2}${hex:44:2}${hex:42:2} )); echo "$(( (at & 16383) + 1 )) $(( ((at >> 14) & 16383) + 1 ))" ;;
+                56503858) echo "$(( 16#${hex:52:2}${hex:50:2}${hex:48:2} + 1 )) $(( 16#${hex:58:2}${hex:56:2}${hex:54:2} + 1 ))" ;;
+              esac
+            elif [[ "${hex:0:4}" == ffd8 ]]; then
+              at=2
+              while (( (at + 9) * 2 < ${#hex} )); do
+                if [[ "${hex:at*2:2}" != ff ]]; then at=$(( at + 1 )); continue; fi
+                marker=$(( 16#${hex:at*2+2:2} ))
+                if (( marker == 255 )); then at=$(( at + 1 ))
+                elif (( marker == 1 || (marker >= 208 && marker <= 216) )); then at=$(( at + 2 ))
+                elif (( marker >= 192 && marker <= 207 && marker != 196 && marker != 200 && marker != 204 )); then
+                  echo "$(( 16#${hex:at*2+14:4} )) $(( 16#${hex:at*2+10:4} ))"
+                  return 0
+                elif (( marker == 218 )); then return 0
+                else at=$(( at + 2 + 16#${hex:at*2+4:4} ))
+                fi
+              done
+            fi
+          }
+          # A new image: only ever added, named as the console names them, a plain file within the limit, the whole WebP
+          # or JPEG its name says and, for an avatar, exactly that many pixels square.
+          image() {
+            local status="$1" mode="$2" sha="$3" path="$4" rule="$5" max="$6" what="$7" side="$8" size head
+            if [[ "$status" != A ]]; then reasons+=("$path: a $what is only ever added, never changed or removed")
+            elif ! [[ "$path" =~ $rule ]]; then reasons+=("$path is not named as the console names ${what}s")
+            elif [[ "$mode" != 100644 ]]; then reasons+=("$path must be a plain file")
+            else
+              size="$(git cat-file -s "$sha")"
+              git cat-file blob "$sha" > "$blob"
+              head="$(od -An -tx1 -N 12 "$blob" | tr -d ' \n')"
+              if (( size > max )); then reasons+=("$path is larger than 500 KB")
+              elif [[ "$path" == *.webp ]] && ! { [[ "$head" =~ ^52494646[0-9a-f]{8}57454250$ ]] && (( 16#${head:14:2}${head:12:2}${head:10:2}${head:8:2} + 8 == size )); }; then
+                reasons+=("$path is not a whole WebP file")
+              elif [[ "$path" == *.jpg ]] && ! [[ "$head" == ffd8ff* && "$(tail -c 2 "$blob" | od -An -tx1 | tr -d ' \n')" == ffd9 ]]; then
+                reasons+=("$path is not a whole JPEG file")
+              elif [[ -n "$side" && "$(pixels "$blob")" != "$side $side" ]]; then
+                reasons+=("$path is not $side by $side pixels")
+              fi
+            fi
+          }
           inspect() {
-            local status="$1" mode="$2" sha="$3" path="$4" size head
+            local status="$1" mode="$2" sha="$3" path="$4"
             if printf '%s\n' "${allowed[@]}" | grep -qxF -- "$path"; then
               [[ "$status" == [AM] && "$mode" == 100644 ]] || reasons+=("$path may only be added or changed, as a plain file")
+            elif printf '%s\n' "${changed[@]}" | grep -qxF -- "$path"; then
+              [[ "$status" == M && "$mode" == 100644 ]] || reasons+=("$path may only be changed, as a plain file")
             elif [[ "$path" == "$covers/"* ]]; then
-              if [[ "$status" != A ]]; then reasons+=("$path: a cover is only ever added, never changed or removed")
-              elif ! [[ "$path" =~ $cover_name ]]; then reasons+=("$path is not named as the console names covers")
-              elif [[ "$mode" != 100644 ]]; then reasons+=("$path must be a plain file")
-              else
-                size="$(git cat-file -s "$sha")"
-                git cat-file blob "$sha" > "$blob"
-                head="$(od -An -tx1 -N 12 "$blob" | tr -d ' \n')"
-                if (( size > cover_max )); then reasons+=("$path is larger than 500 KB")
-                elif [[ "$path" == *.webp ]] && ! { [[ "$head" =~ ^52494646[0-9a-f]{8}57454250$ ]] && (( 16#${head:14:2}${head:12:2}${head:10:2}${head:8:2} + 8 == size )); }; then
-                  reasons+=("$path is not a whole WebP file")
-                elif [[ "$path" == *.jpg ]] && ! [[ "$head" == ffd8ff* && "$(tail -c 2 "$blob" | od -An -tx1 | tr -d ' \n')" == ffd9 ]]; then
-                  reasons+=("$path is not a whole JPEG file")
-                fi
-              fi
+              image "$status" "$mode" "$sha" "$path" "$cover_name" "$cover_max" cover ""
+            elif [[ "$path" == "$avatars/avatar"* && "${path#"$avatars/"}" != */* ]]; then
+              image "$status" "$mode" "$sha" "$path" "$avatar_name" "$avatar_max" avatar "$avatar_side"
             else
               reasons+=("$path is outside the console's files")
             fi

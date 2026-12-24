@@ -1,7 +1,7 @@
 // The publish button in the console's top bar and the publish sheet (src/components/console/Sheets.astro). The button
 // is hidden until publishing is set up; then it is gold with the number of changes waiting, and glass with the time
-// while a publish runs. The sheet is a checklist of the changes (List100's goals, 没用的小玩意's videos and facts, in one
-// commit), each with its checks and ticked by default; once the
+// while a publish runs. The sheet is a checklist of the changes (List100's goals, 没用的小玩意's videos and facts and 关于,
+// in one commit), each with its checks and ticked by default; once the
 // publish function has committed, it follows the commit through GitHub Actions (src/lib/console-github.ts's
 // readProgress, anonymous like the overview) step by step: committed, checked and built, deployed, live. A failed
 // check offers its log, one rerun and undoing the commit; a refusal before any commit marks the goals it concerns.
@@ -15,6 +15,8 @@ import { deployed, readProgress, type Job, type ReadError, type Run } from './co
 import type { Answer, Kind, Publish, Publishing } from './console-publish';
 import type { List100 } from './console-list100';
 import { pageOf, type CuriositiesEditor, type PendingChange } from './console-curiosities';
+import type { AboutEditor } from './console-about';
+import { sameGoal } from './console-publish';
 import { commitLink, el, external, formatter } from './console-dom';
 
 /** checking: the outcome is not known yet; blocked: the guard held the run back. Both are followed further. */
@@ -29,6 +31,8 @@ type Options = {
   list100: List100;
   /** 没用的小玩意's editor, whose videos and facts are published alongside List100's goals. */
   curiosities: CuriositiesEditor;
+  /** 关于's editor, whose profile is published alongside them. */
+  about: AboutEditor;
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
   repo: string;
   timeZone?: string;
@@ -39,13 +43,23 @@ export type PublishSheet = ReturnType<typeof startPublishSheet>;
 
 const retryable = new Set(['github_unavailable', 'supabase_unavailable', 'main_busy', 'busy', 'unanswered', 'stopped', 'not_started']);
 const unsure = new Set(['outcome_unknown', 'function_unreachable']);
-const kinds: Kind[] = ['list100', 'video', 'fact'];
+const kinds: Kind[] = ['list100', 'video', 'fact', 'profile'];
 /** How the sheet names an item: kind:key. The Phase 2 function names a List100 goal by its ID alone. */
 const qualified = (key: string) => (key.includes(':') ? key : `list100:${key}`);
 const keyOf = (item: { kind: Kind; key: string }) => `${item.kind}:${item.key}`;
 /** The order the function lists changes in (content.ts): by kind, then by ID. */
 const byOrder = (a: PendingChange, b: PendingChange) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind)
-  || (a.kind === 'video' ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : Number(a.key) - Number(b.key));
+  || (a.kind === 'video' ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.kind === 'profile' ? 0 : Number(a.key) - Number(b.key));
+/**
+ * Why a publish or undo stopped, said for the items it concerns: the refusal of an image by name, and wording that
+ * does not say 目标 when the items are not all List100 goals. `keys` are qualified (kind:key).
+ */
+export function failureText(error: string, detail: string | undefined, keys: string[]) {
+  const named = detail ? p.failedDetail[`${error}:${detail}`] : undefined;
+  if (named) return named;
+  const goalsOnly = keys.length > 0 && keys.every((key) => key.startsWith('list100:'));
+  return (goalsOnly ? undefined : p.failedOther[error]) ?? p.failed[error] ?? p.failedFallback;
+}
 // How long a check of an unknown outcome waits before the next one.
 const checkWaits = [1500, 3000, 6000, 10_000, 20_000, 30_000];
 
@@ -72,7 +86,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const progressNote = $(sheet, 'data-publish-progress-note');
   const actions = $(sheet, 'data-publish-actions');
   const { clock } = formatter(options.timeZone);
-  const { list100, curiosities, repo } = options;
+  const { list100, curiosities, about, repo } = options;
 
   let selection = new Set<string>();
   let marked: { keys: string[]; text: string; retry: boolean } | null = null;
@@ -86,7 +100,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const resumed = new Set<string>();
 
   const words = { add: 'add', edit: 'edit', status: 'edit', hide: 'take offline', show: 'put back online' } as const;
-  /** Every change waiting to be published, in the order the function lists them: List100's goals, videos, facts. */
+  /** Every change waiting to be published, in the order the function lists them: List100's goals, videos, facts, 关于. */
   const pending = (): PendingChange[] => [
     ...list100.items().filter((item) => item.pending && item.draft).map((item): PendingChange => ({
       kind: 'list100', key: item.key, draft: item.draft!, change: item.change ?? 'edit', problems: item.problems,
@@ -96,6 +110,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       page: pageOf.list100,
     })),
     ...curiosities.pending(),
+    ...about.pending(),
   ].sort(byOrder);
   const blocked = () => publishing.setup.state === 'ready' && (publishing.setup.bypass === 'never' || publishing.setup.bypass === 'pull_requests_only');
   const final = (outcome: Outcome) => outcome === 'live' || outcome === 'failed' || outcome === 'cancelled' || outcome === 'silent';
@@ -183,11 +198,13 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     setActions(action('取消', () => sheet.close()), marked?.retry ? action('重试', () => void publishNow()) : null, publish);
   }
 
-  /** A publish that stopped with a known result: the checklist again, the goals it concerns marked. */
-  function showRefusal(error: string, keys: string[] = []) {
+  /** A publish that stopped with a known result: the checklist again, the items it concerns marked. */
+  function showRefusal(error: string, keys: string[] = [], detail?: string) {
     track = null;
     if (!retryable.has(error)) attempt = null;
-    marked = { keys: keys.map(qualified), text: p.failed[error] ?? p.failedFallback, retry: retryable.has(error) };
+    const concerned = keys.map(qualified);
+    // Without keys (main_invalid, say), what was chosen says which wording fits.
+    marked = { keys: concerned, text: failureText(error, detail, concerned.length ? concerned : pending().filter((item) => selection.has(keyOf(item))).map(keyOf)), retry: retryable.has(error) };
     renderList();
   }
 
@@ -198,6 +215,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     updateButton();
     await list100.flush();
     await curiosities.flush();
+    await about.flush();
     const chosen = pending().filter((item) => selection.has(keyOf(item)));
     if (!chosen.length || chosen.some((item) => item.problems.length)) {
       sending = false;
@@ -225,7 +243,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     } else if (!answer.ok && unsure.has(answer.error)) {
       checkOutcome(publishId, 'publish', started);
     } else {
-      showRefusal(answer.ok ? 'function_unreachable' : answer.error, answer.ok ? [] : answer.keys ?? []);
+      showRefusal(answer.ok ? 'function_unreachable' : answer.error, answer.ok ? [] : answer.keys ?? [], answer.ok ? undefined : answer.detail);
     }
     updateButton();
     options.changed();
@@ -301,7 +319,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       track = null;
       marked = null;
       renderList();
-      showAlert(`没有撤回：${p.failed[record.reason ?? ''] ?? p.failed.not_started}`);
+      const concerned = record.items.map((item) => `${item.kind ?? 'list100'}:${item.key}`);
+      showAlert(`没有撤回：${record.reason ? failureText(record.reason, undefined, concerned) : p.failed.not_started}`);
       return true;
     }
     return false;
@@ -388,7 +407,9 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     progressNote.textContent = t.note;
     const record = publishing.publishes.find((item) => item.id === t.publishId);
     const log = run && (t.outcome === 'failed' || t.outcome === 'cancelled' || t.outcome === 'blocked') ? link(run.url, '查看日志') : null;
-    const shows = record?.items.some((item) => item.kind !== 'list100') ? pageOf.video : pageOf.list100;
+    // 关于 is the home page; otherwise the page of the first kind that is not List100's.
+    const shows = record?.items.some((item) => item.kind === 'profile') ? pageOf.profile
+      : record?.items.some((item) => item.kind === 'video' || item.kind === 'fact') ? pageOf.video : pageOf.list100;
     const page = t.outcome === 'live' ? link(`${shows}?v=${(run?.sha ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
     const canRerun = t.outcome === 'failed' && t.kind === 'publish' && run?.sha === t.sha && record?.status === 'committed' && !record.rerun_at;
     const canUndo = (t.outcome === 'failed' || t.outcome === 'cancelled') && t.kind === 'publish' && record?.status === 'committed';
@@ -463,7 +484,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const named = (item: Publish['items'][number]) => (item.kind === 'video' ? `视频《${(item.after as { zh?: { title?: string } }).zh?.title ?? item.key}》` : item.kind === 'fact' ? `小知识 #${item.key}` : `#${item.key}`);
     const adds = record.items.filter((item) => !item.before).map(named);
     const covers = record.items.some((item) => item.kind === 'video' && (!item.before || (item.before as { cover?: string }).cover !== (item.after as { cover?: string }).cover));
-    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失；如果之后删除它的草稿，编号就会空出来。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}`;
+    const avatar = record.items.some((item) => item.kind === 'profile' && !sameGoal((item.before as { avatar?: unknown } | null)?.avatar, (item.after as { avatar?: unknown }).avatar));
+    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失；如果之后删除它的草稿，编号就会空出来。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}${avatar ? '这次上传的头像文件会留在仓库里，网站上不再用到；换回的旧头像还在原处。' : ''}`;
     if (!(await options.confirm(question, '撤回', '取消'))) return;
     if (!sheet.open) sheet.showModal();
     clearTimeout(track?.timer);
@@ -483,11 +505,12 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     else {
       track = null;
       const error = answer.ok ? 'function_unreachable' : answer.error;
-      const name = (key: string) => { const [kind, id] = qualified(key).split(/:(.*)/s); return kind === 'video' ? `视频 ${id}` : kind === 'fact' ? `小知识 #${id}` : `#${id}`; };
+      const name = (key: string) => { const [kind, id] = qualified(key).split(/:(.*)/s); return kind === 'video' ? `视频 ${id}` : kind === 'fact' ? `小知识 #${id}` : kind === 'profile' ? '关于' : `#${id}`; };
       const keys = !answer.ok && answer.keys?.length ? `（${answer.keys.map(name).join('、')}）` : '';
       marked = null;
       renderList();
-      showAlert(`没有撤回：${p.failed[error] ?? p.failedFallback}${keys}`);
+      const concerned = !answer.ok && answer.keys?.length ? answer.keys.map(qualified) : record.items.map((item) => `${item.kind ?? 'list100'}:${item.key}`);
+      showAlert(`没有撤回：${failureText(error, answer.ok ? undefined : answer.detail, concerned)}${keys}`);
     }
     updateButton();
     options.changed();

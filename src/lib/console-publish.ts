@@ -1,27 +1,27 @@
 // Publishing from the console: the owner's private drafts and the publish records in Supabase (row level security,
-// owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql, and for videos, facts and
-// covers 20261225000000_console_curiosities.sql), and the publish function (supabase/functions/console-publish),
-// which reads main and commits to it as the console's GitHub App. Until the owner has run the migration, deployed the
-// function and set up the App, the setup is "off" with the reason, and nothing here can write: List100 stays
-// read-only and nothing looks published. A function or database a step behind (Phase 2) keeps List100 working, and
-// the setup says which update 没用的小玩意 still waits for.
+// owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql, for videos, facts and covers
+// 20261225000000_console_curiosities.sql, and for 关于 and its avatar 20261226000000_console_about.sql), and the
+// publish function (supabase/functions/console-publish), which reads main and commits to it as the console's GitHub
+// App. Until the owner has run the first migration, deployed the function and set up the App, the setup is "off" with
+// the reason, and nothing here can write: List100 stays read-only and nothing looks published. A function or database
+// a step or two behind keeps what it can do working, and the setup says which update 没用的小玩意 or 关于 waits for.
 //
 // Tabs of the same browser hear each other's saves and publishes on a BroadcastChannel; another device's save shows
 // up as a stale revision (40001) when this one saves.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { IdeasClient } from './ideas-client';
-import type { Curiosity, LifeItem, Video } from './content-schema';
+import type { Curiosity, LifeItem, Profile, Video } from './content-schema';
 
 export type Goal = LifeItem;
-export type Kind = 'list100' | 'video' | 'fact';
-export type { Curiosity, Video };
+export type Kind = 'list100' | 'video' | 'fact' | 'profile';
+export type { Curiosity, Profile, Video };
 /** A draft of any kind; each editor reads its own kind's data. */
 export type Draft<T = Goal> = {
   id: string; kind: Kind; item_key: string; data: T; base: T | null; revision: number;
   created_at: string; updated_at: string; deleted_at: string | null;
 };
 export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show';
-export type Change = { kind: Kind; key: string; change: ChangeKind; before: Goal | Video | Curiosity | null; after: Goal | Video | Curiosity };
+export type Change = { kind: Kind; key: string; change: ChangeKind; before: Goal | Video | Curiosity | Profile | null; after: Goal | Video | Curiosity | Profile };
 /**
  * 没用的小玩意's part of the setup: ready with main's videos, facts and cover files, or off because the publish
  * function (Phase 2 has no version) or the database (no 20261225000000 migration) is a step behind, or because main's
@@ -30,6 +30,15 @@ export type Change = { kind: Kind; key: string; change: ChangeKind; before: Goal
 export type Curiosities =
   | { state: 'ready'; videos: Video[]; facts: Curiosity[]; covers: string[] }
   | { state: 'off'; reason: 'function_update' | 'database_update' | 'main_invalid' };
+/**
+ * 关于's part of the setup: ready with main's profile and the avatar files in its folder, or off naming the steps still
+ * to take (a migration, or the function's redeploy), or off because main's profile breaks the site's rules.
+ */
+export type AboutStep = 'curiosities' | 'about' | 'function';
+export type About =
+  | { state: 'ready'; profile: Profile; avatars: string[] }
+  | { state: 'off'; reason: 'update'; steps: AboutStep[] }
+  | { state: 'off'; reason: 'main_invalid' };
 export type Publish = {
   /** unknown and undo_unknown: the function could not tell whether its commit landed; settle finds out from main. */
   id: string; status: 'publishing' | 'unknown' | 'committed' | 'failed' | 'reverting' | 'undo_unknown' | 'reverted'; items: Change[];
@@ -40,7 +49,7 @@ export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type Setup =
   | { state: 'checking' }
   | { state: 'off'; reason: string; missing?: string[] }
-  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[]; curiosities: Curiosities };
+  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[]; curiosities: Curiosities; about: About };
 export type Answer = { ok: true; [key: string]: unknown } | { ok: false; error: string; keys?: string[]; detail?: string; commit?: string };
 export type SaveResult<T = Goal> = { ok: true; draft: Draft<T> } | { ok: false; conflict: boolean };
 /** Messages between tabs. kind is missing from a tab of the Phase 2 console, which edits List100 only. */
@@ -81,6 +90,23 @@ function curiositiesOf(answer: Record<string, unknown>): Curiosities {
     state: 'ready', videos: answer.videos as Video[], facts: answer.facts as Curiosity[],
     covers: Array.isArray(answer.covers) ? answer.covers.filter((name): name is string => typeof name === 'string') : [],
   };
+}
+
+/**
+ * 关于's part of a status answer. `database` is the database's version as the console read it itself, for a function too
+ * old to say (null when it could not be read).
+ */
+function aboutOf(answer: Record<string, unknown>, database: number | null): About {
+  const current = typeof answer.version === 'number' && answer.version >= 4;
+  const has = current && typeof answer.database === 'number' ? answer.database : database;
+  const steps: AboutStep[] = [
+    ...(has !== null && has < 3 ? ['curiosities' as const] : []),
+    ...(has !== null && has < 4 ? ['about' as const] : []),
+    ...(current ? [] : ['function' as const]),
+  ];
+  if (steps.length) return { state: 'off', reason: 'update', steps };
+  if (!answer.profile || !Array.isArray(answer.avatars)) return { state: 'off', reason: 'main_invalid' };
+  return { state: 'ready', profile: answer.profile as Profile, avatars: answer.avatars.filter((name): name is string => typeof name === 'string') };
 }
 
 export type Publishing = ReturnType<typeof startPublishing>;
@@ -161,12 +187,23 @@ export function startPublishing(ideasClient: IdeasClient) {
     recordsRead = true;
     return 'ok';
   }
+  /**
+   * The database's version, asked directly: 3 with videos and facts, 4 with 关于, 2 without console_capabilities(); null
+   * when it cannot be read. Only needed while the function is too old to say.
+   */
+  async function readDatabase(): Promise<number | null> {
+    const { data, error, status } = await client.rpc('console_capabilities');
+    if (error) return missingTable(error, status) ? 2 : null;
+    const version = (data as { version?: unknown } | null)?.version;
+    return typeof version === 'number' ? version : 3;
+  }
   async function readStatus(): Promise<Setup> {
     const answer = await call({ action: 'status' });
     if (answer.ok && answer.ready === true && Array.isArray(answer.list100) && typeof answer.head === 'string') {
       const bypass = answer.bypass;
+      const database = typeof answer.version === 'number' && answer.version >= 4 ? null : await readDatabase();
       return {
-        state: 'ready', head: answer.head, goals: answer.list100 as Goal[], curiosities: curiositiesOf(answer),
+        state: 'ready', head: answer.head, goals: answer.list100 as Goal[], curiosities: curiositiesOf(answer), about: aboutOf(answer, database),
         bypass: bypass === 'always' || bypass === 'never' || bypass === 'pull_requests_only' ? bypass : 'unknown',
       };
     }

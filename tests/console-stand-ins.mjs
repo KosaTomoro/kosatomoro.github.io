@@ -1,10 +1,11 @@
 // Stand-ins for the services behind the console's publishing, shared by tests/console-publish.test.mjs (the publish
 // function in Node) and scripts/test-browser.mjs (the console in Chrome). Neither contacts a real service.
 //
-// The database mirrors supabase/migrations/20261224000000_console_publishing.sql and, unless it is told it is the
-// Phase 2 database (phase: 2), 20261225000000_console_curiosities.sql: the drafts with their revisions and the publish
-// records, with the same answers and error codes, and the private uploads bucket as Storage serves it (the owner only;
-// WebP and JPEG of 500 KB at most, named as the policy says). The SQL itself is checked on Postgres by
+// The database mirrors supabase/migrations/20261224000000_console_publishing.sql, 20261225000000_console_curiosities.sql
+// and 20261226000000_console_about.sql, as far as its phase says (phase: 2 has only the first, 3 the first two, 4 all
+// three): the drafts with their revisions and the publish records, with the same answers and error codes, and the
+// private uploads bucket as Storage serves it (the owner only; WebP and JPEG of 500 KB at most, named as the policies
+// say: covers/ from phase 3, avatars/ from phase 4). The SQL itself is checked on Postgres by
 // scripts/check-console-permissions.sql; this copy only lets the function and the console be driven without one.
 //
 // GitHub plays the parts the function uses: the App's installation and its tokens (checking the JWT against the App's
@@ -24,17 +25,18 @@ export function stable(value) {
 const clone = (value) => structuredClone(value);
 const minutes = (count) => count * 60_000;
 
-const draftKeys = { list100: /^(100|[1-9][0-9]?)$/, video: /^[A-Za-z0-9_-]{11}$/, fact: /^[1-9][0-9]{0,8}$/ };
+const draftKeys = { list100: /^(100|[1-9][0-9]?)$/, video: /^[A-Za-z0-9_-]{11}$/, fact: /^[1-9][0-9]{0,8}$/, profile: /^profile$/ };
 const uploadName = /^covers\/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$/;
+const avatarUploadName = /^avatars\/avatar-[0-9a-f]{12}\.(webp|jpg)$/;
 
-export function createConsoleDatabase({ now = () => Date.now(), phase = 3 } = {}) {
+export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}) {
   const drafts = [];
   const publishes = [];
   /** The uploads bucket: object name → { bytes, type }. */
   const uploads = new Map();
   // The phase can change during a test, as the owner runs the second migration.
   const settings = { phase };
-  const kindsNow = () => (settings.phase >= 3 ? ['list100', 'video', 'fact'] : ['list100']);
+  const kindsNow = () => (settings.phase >= 4 ? ['list100', 'video', 'fact', 'profile'] : settings.phase >= 3 ? ['list100', 'video', 'fact'] : ['list100']);
   const iso = () => new Date(now()).toISOString();
   const age = (time) => now() - Date.parse(time);
   const ok = (body) => ({ status: 200, body: clone(body) });
@@ -170,7 +172,7 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 3 } = {}
     },
   };
 
-  calls.console_capabilities = () => ok({ version: 3, kinds: kindsNow(), uploads: 'console-uploads' });
+  calls.console_capabilities = () => ok({ version: settings.phase >= 4 ? 4 : 3, kinds: kindsNow(), uploads: 'console-uploads' });
 
   /** PostgREST's answer to a call of one of the console's functions, or null for another name. */
   function rpc(name, args) {
@@ -213,7 +215,7 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 3 } = {}
       return found ? { status: 200, bytes: Buffer.from(found.bytes), type: found.type } : error(400, 'not_found', 'Object not found');
     }
     if (method === 'POST') {
-      if (!owner || !uploadName.test(name)) return error(403, 'Unauthorized', 'new row violates row-level security policy');
+      if (!owner || !(uploadName.test(name) || (settings.phase >= 4 && avatarUploadName.test(name)))) return error(403, 'Unauthorized', 'new row violates row-level security policy');
       if (!['image/webp', 'image/jpeg'].includes(type)) return error(415, 'invalid_mime_type', `mime type ${type} is not supported`);
       if (body.length > 512000) return error(413, 'Payload too large', 'The object exceeded the maximum allowed size');
       // Storage answers a name taken already with a 400 whose body says 409.
@@ -330,12 +332,19 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       for (const [key, path] of Object.entries(variables)) {
         if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: textOf(tip.tree.get(path)), isTruncated: false } } : null;
       }
-      if (variables.folder) {
-        // The folder's files, one level down, as GitHub's tree entries; null when the folder does not exist.
-        const prefix = `${variables.folder}/`;
-        const entries = [...tip.tree].filter(([path]) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
-          .map(([path, value]) => ({ name: path.slice(prefix.length), type: 'blob', object: { byteSize: Buffer.byteLength(value) } }));
-        target.folder = entries.length ? { object: { entries } } : null;
+      // A folder's files, one level down, as GitHub's tree entries (a folder below shows as a tree); null when the folder
+      // does not exist. The Phase 3 function asks for one as $folder, the current one for each as $d0, $d1…
+      for (const [key, folder] of Object.entries(variables)) {
+        if (key !== 'folder' && !/^d\d+$/.test(key)) continue;
+        const prefix = `${folder}/`;
+        const names = new Map();
+        for (const [path, value] of tip.tree) {
+          if (!path.startsWith(prefix)) continue;
+          const rest = path.slice(prefix.length);
+          if (rest.includes('/')) names.set(rest.split('/')[0], { name: rest.split('/')[0], type: 'tree', object: {} });
+          else names.set(rest, { name: rest, type: 'blob', object: { byteSize: Buffer.byteLength(value) } });
+        }
+        target[key] = names.size ? { object: { entries: [...names.values()] } } : null;
       }
       return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
     }
@@ -488,3 +497,5 @@ export function jpeg(width, height, length = 64) {
 
 /** The name a console cover gets: its video, the start of its SHA-256, its type. */
 export const coverName = (youtube, bytes, extension = 'webp') => `${youtube}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
+/** The name a console avatar file gets: the start of its SHA-256, its type. */
+export const avatarName = (bytes, extension = 'jpg') => `avatar-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;

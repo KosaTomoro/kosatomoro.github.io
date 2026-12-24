@@ -1,0 +1,49 @@
+---
+// The top of the home page: the motto beside the small label, the name with the personal line, the profile (portrait,
+// birth month, work history) and the welcome with the intro. AboutPage.astro renders it with src/data/profile.json; the
+// owner's console renders it again, with markers, as the template of its preview of 关于 (src/lib/console-about.ts),
+// so the preview is this very markup with the draft's text put in. The markers (data-preview) only appear then.
+import { copy, type Locale } from '../i18n';
+type Job = { period: string; company: string; status: string; role: string };
+interface Props {
+  locale: Locale;
+  motto: string;
+  personalLine: string;
+  welcome: string;
+  intro: string[];
+  avatar: { jpg: string; webp?: string; avif?: string; size: number };
+  birth: { label: string; datetime: string };
+  experience: Job[];
+  name: string;
+  /** The console's template: marks the parts its script repeats or leaves out. */
+  preview?: boolean;
+}
+const { locale, motto, personalLine, welcome, intro, avatar, birth, experience, name, preview = false } = Astro.props;
+const t = copy(locale);
+const [firstName, ...lastName] = name.split(' ');
+const mark = (part: string) => (preview ? part : undefined);
+---
+<div class="home-kicker">
+  <p class="eyebrow">{t.aboutEyebrow}</p>
+  <p class="home-motto">{motto}</p>
+</div>
+<article class="about-hero" aria-labelledby="about-title">
+  <header class="about-heading">
+    <h1 id="about-title"><span>{firstName}</span>{' '}<span class="name-last">{lastName.join(' ')}</span></h1>
+    <p class="intro-line">{personalLine}</p>
+  </header>
+  <aside class="about-profile" aria-label={t.profile}>
+    <div class="profile-portrait"><picture>
+      {avatar.avif && <source srcset={avatar.avif} type="image/avif" data-preview={mark('avif')} />}{avatar.webp && <source srcset={avatar.webp} type="image/webp" data-preview={mark('webp')} />}
+      <img src={avatar.jpg} width={avatar.size} height={avatar.size} alt={t.avatar} fetchpriority="high" />
+    </picture></div>
+    <div class="profile-details">
+      <p class="birth"><span>{t.born}</span><time datetime={birth.datetime}>{birth.label}</time></p>
+      <section class="experience" aria-labelledby="experience-title">
+        <h2 id="experience-title">{t.experience}</h2>
+        <ol>{experience.map(({ period, company, status, role }) => <li data-preview={mark('job')}><span class="experience-period">{period}</span><strong class="experience-job">{company} ({status})</strong><span class="experience-role">({role})</span></li>)}</ol>
+      </section>
+    </div>
+  </aside>
+  <div class="about-body"><p class="about-welcome">{welcome}</p>{intro.map((paragraph) => <p data-preview={mark('paragraph')}>{paragraph}</p>)}</div>
+</article>

@@ -1,8 +1,13 @@
 ---
 // The console's sheets, outside the sections so any can open over whichever section shows: a goal's editor
-// (src/lib/console-list100.ts), a video's and a fact's (src/lib/console-curiosities.ts), and the publish sheet with its
-// checklist and progress (src/lib/console-sheet.ts). All are modal dialogs on solid cards: what is read and typed never
-// sits on glass.
+// (src/lib/console-list100.ts), a video's and a fact's (src/lib/console-curiosities.ts), the preview of 关于
+// (src/lib/console-about.ts) and the publish sheet with its checklist and progress (src/lib/console-sheet.ts). All are
+// modal dialogs on solid cards: what is read and typed never sits on glass. The preview's templates hold the home page's
+// own component, which the script copies into a frame and fills.
+import AboutHero from '../AboutHero.astro';
+import previewCss from '../../styles/home-preview.css?url';
+import { site } from '../../config';
+import { profile } from '../../data/profile';
 import { limits } from '../../lib/content-schema';
 interface Props { articles: { slug: string; title: string; translated: boolean }[] }
 const { articles } = Astro.props;
@@ -226,6 +231,48 @@ const factFields = [
       <button class="btn-prominent" type="button" data-item-publish>发布这一项…</button>
     </footer>
   </form>
+</dialog>
+
+{(['zh', 'en'] as const).map((locale) => (
+  <template data-about-template={locale}>
+    <AboutHero locale={locale} preview name={site.name} motto="…" personalLine="…" welcome="…" intro={['…']}
+      avatar={{ jpg: profile.avatar.jpg, size: 400 }} birth={{ label: '…', datetime: '2000-01' }} experience={[{ period: '…', company: '…', status: '…', role: '…' }]} />
+  </template>
+))}
+
+<dialog class="console-sheet console-preview-sheet" aria-labelledby="console-preview-title" data-about-preview-sheet data-preview-css={previewCss} data-site-name={site.name}>
+  <div class="console-sheet-body">
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-preview-title">预览首页</h2>
+        <p class="console-fine">和网站用同一套组件与样式，发布后以网站为准。下面的最近文章和 List100 不在这里改。</p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-preview-close>关闭</button>
+    </header>
+    <div class="console-preview-controls">
+      <div class="console-segmented" role="radiogroup" aria-label="预览语言" data-preview-locale>
+        <button type="button" role="radio" value="zh" aria-checked="true">中文</button>
+        <button type="button" role="radio" value="en" aria-checked="false">English</button>
+      </div>
+      <div class="console-segmented" role="radiogroup" aria-label="预览宽度" data-preview-width>
+        <button type="button" role="radio" value="390" aria-checked="false">手机</button>
+        <button type="button" role="radio" value="768" aria-checked="false">平板</button>
+        <button type="button" role="radio" value="1440" aria-checked="true">桌面</button>
+      </div>
+      <p class="console-fine" data-preview-scale></p>
+    </div>
+    <div class="console-preview-stage" data-preview-stage></div>
+    <section class="console-preview-meta" aria-labelledby="console-preview-meta-title">
+      <h3 id="console-preview-meta-title">浏览器标题、搜索结果和分享卡片</h3>
+      <div class="console-share-card">
+        <img alt="分享卡片上的头像" width="64" height="64" data-preview-card-image hidden />
+        <div>
+          <p class="console-share-title" data-preview-title></p>
+          <p class="console-fine" data-preview-description></p>
+        </div>
+      </div>
+    </section>
+  </div>
 </dialog>
 
 <dialog class="console-sheet console-publish-sheet" aria-labelledby="console-publish-title" data-publish-sheet>

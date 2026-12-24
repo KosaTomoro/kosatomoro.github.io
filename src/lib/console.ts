@@ -1,13 +1,18 @@
 // The console's shell (src/components/ConsolePage.astro). It refuses to run inside another page's frame, switches
 // sections by the address's hash, follows the site's theme and glass controls as the site header does elsewhere (the
 // console has no site header), and runs the Ideas editor, which also signs the owner in and out, the overview, and
-// publishing: List100's and 没用的小玩意's editors, the publish sheet and 发布记录, which wait for the owner's setup before
-// they write.
+// publishing: List100's, 没用的小玩意's and 关于's editors, the publish sheet and 发布记录, which wait for the owner's setup
+// before they write.
 import { initializeIdeasEditor, type IdeasEditor } from './ideas-editor';
 import { startOverview, type Overview } from './console-overview';
 import { startPublishing, type Publishing } from './console-publish';
 import { startList100, type List100 } from './console-list100';
 import { startCuriosities, type CuriositiesEditor } from './console-curiosities';
+import { startAbout, type AboutEditor } from './console-about';
+import { sweepUploads } from './console-covers';
+import { coverFile } from './console-curiosity-items';
+import { avatarFile } from './console-profile';
+import type { Profile, Video } from './console-publish';
 import { startPublishSheet, type PublishSheet } from './console-sheet';
 import { startHistory } from './console-history';
 import { consoleCopy as c, isSection, sectionCopy, type Section } from './console-copy';
@@ -44,6 +49,7 @@ export function startConsole(root: HTMLElement) {
   let publishing: Publishing | undefined;
   let list100: List100 | undefined;
   let curiosities: CuriositiesEditor | undefined;
+  let aboutEditor: AboutEditor | undefined;
   let sheet: PublishSheet | undefined;
   let records: ReturnType<typeof startHistory> | undefined;
 
@@ -88,7 +94,7 @@ export function startConsole(root: HTMLElement) {
   let warning = false;
   function syncUnsaved() {
     const ideas = open && !!editor?.unsaved();
-    const dirty = ideas || (open && (!!list100?.unsaved() || !!curiosities?.unsaved()));
+    const dirty = ideas || (open && (!!list100?.unsaved() || !!curiosities?.unsaved() || !!aboutEditor?.unsaved()));
     for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !ideas;
     if (dirty !== warning) {
       warning = dirty;
@@ -142,13 +148,35 @@ export function startConsole(root: HTMLElement) {
       publish: (keys) => sheet?.open(keys),
       mark: (kind, key) => sheet?.mark(kind, key) ?? null,
     });
+    aboutEditor = startAbout(root, live, {
+      confirm, timeZone, changed: syncUnsaved,
+      publish: (keys) => sheet?.open(keys),
+      mark: () => sheet?.mark('profile', 'profile') ?? null,
+    });
     sheet = startPublishSheet(root, live, {
-      list100, curiosities, confirm, repo, timeZone,
-      changed: () => { records?.render(); list100?.render(); curiosities?.render(); },
+      list100, curiosities, about: aboutEditor, confirm, repo, timeZone,
+      changed: () => { records?.render(); list100?.render(); curiosities?.render(); aboutEditor?.render(); },
     });
     records = startHistory(root, live, sheet, { repo, timeZone });
     live.on(() => overview?.publishesChanged());
+    sweepOnce(live);
     void live.reload();
+  }
+
+  // Once per sign-in, when the drafts are first read: the uploads (covers and avatars) no draft names any more, kept or
+  // recently deleted, leave the private bucket once they are an hour old.
+  function sweepOnce(live: Publishing) {
+    let swept = false;
+    live.on(() => {
+      const setup = live.setup;
+      if (swept || setup.state !== 'ready' || setup.curiosities.state !== 'ready') return;
+      swept = true;
+      const covers = [...live.draftsOf<Video>('video'), ...live.deletedOf<Video>('video')]
+        .map((draft) => coverFile(draft.data?.cover ?? '')).filter(Boolean).map((name) => `covers/${name}`);
+      const avatars = [...live.draftsOf<Profile>('profile'), ...live.deletedOf<Profile>('profile')]
+        .flatMap((draft) => [draft.data?.avatar?.jpg, draft.data?.avatar?.webp]).map(avatarFile).filter(Boolean).map((name) => `avatars/${name}`);
+      void sweepUploads(live.client, new Set([...covers, ...avatars]));
+    });
   }
 
   function stopPublishing() {
@@ -156,8 +184,9 @@ export function startConsole(root: HTMLElement) {
     sheet?.stop();
     list100?.stop();
     curiosities?.stop();
+    aboutEditor?.stop();
     publishing?.stop();
-    records = sheet = list100 = curiosities = publishing = undefined;
+    records = sheet = list100 = curiosities = aboutEditor = publishing = undefined;
   }
 
   function closed() {

@@ -1,7 +1,9 @@
-// Covers for the videos the console edits (src/lib/console-curiosities.ts): a YouTube link's ID, the video's title
-// from YouTube's oEmbed answer and its thumbnail, or a picture of the owner's own, cropped to 16:9 on a canvas and
-// encoded in the browser (WebP, or JPEG where the browser cannot encode WebP, as Safari cannot), then kept in the
-// private uploads bucket, named after its SHA-256, until it is published. Nothing here loads a YouTube script or
+// The pictures the console makes: covers for the videos (src/lib/console-curiosities.ts), cropped to 16:9, and the
+// avatar for 关于 (src/lib/console-about.ts), cropped square, both on the same crop box. A cover comes from a YouTube
+// link's thumbnail (the video's title from YouTube's oEmbed answer) or a picture of the owner's own; an avatar from a
+// picture of the owner's own. Each is encoded in the browser (WebP, or JPEG where the browser cannot encode WebP, as
+// Safari cannot; an avatar always as JPEG too, for the social card), then kept in the private uploads bucket, named
+// after its SHA-256, until it is published, as covers/<name> or avatars/<name>. Nothing here loads a YouTube script or
 // player: the two requests are plain fetches without cookies or referrer, which YouTube answers to this site's origin
 // (oEmbed) and to any origin (thumbnails), and the page's policy lets exactly these two addresses through. Pictures
 // are read through data: addresses, which the policy already allows, so a file's own bytes are never trusted to be
@@ -14,7 +16,14 @@ export const coverHeight = 720;
 export const maxCoverBytes = 512000;
 /** What the design aims for; anything up to the limit is kept when a picture will not go smaller. */
 const targetBytes = 200 * 1024;
+/** An avatar is exactly this many pixels square (the publish function and the guard refuse any other size). */
+export const avatarSide = 400;
+/** An avatar's limit, the same 500 KB, and what it aims for. */
+export const maxAvatarBytes = 512000;
+const avatarTarget = 100 * 1024;
 const bucket = 'console-uploads';
+/** The folders of the uploads bucket: one per kind of picture, each name as the file will be on the site. */
+export type UploadFolder = 'covers' | 'avatars';
 const quiet: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
 
 /** The 11-character ID in a YouTube link: watch?v=, youtu.be/, /shorts/, /embed/, /live/, or the ID alone. */
@@ -132,26 +141,74 @@ export async function sha256Hex(bytes: Uint8Array) {
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * The crop as an avatar: exactly 400 pixels square (a smaller crop is enlarged), on white, since a JPEG has no
+ * transparency and the page's WebP must show the same picture as the social card's JPEG. Always a JPEG (at 0.85), and a
+ * WebP (at 0.82) where the browser encodes WebP; Safari's canvas answers a WebP request with a PNG, and then the page
+ * uses the JPEG too. The quality comes down until each file is 100 KB or less; the first file within 500 KB is kept
+ * otherwise, and a picture that will not go within 500 KB is refused.
+ */
+export async function encodeAvatar(image: CanvasImageSource, crop: Crop): Promise<{ jpg: Encoded; webp: Encoded | null }> {
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('canvas');
+  canvas.width = canvas.height = avatarSide;
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, avatarSide, avatarSide);
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(image, crop.x, crop.y, crop.width, crop.height, 0, 0, avatarSide, avatarSide);
+  async function smallest(type: 'image/jpeg' | 'image/webp', quality: number): Promise<Encoded | null> {
+    let fallback: Encoded | null = null;
+    for (const step of [0, 0.08, 0.16, 0.24, 0.32]) {
+      const blob = await toBlob(canvas, type, quality - step);
+      if (!blob) throw new Error('encode');
+      if (blob.type !== type) return null;
+      const encoded: Encoded = {
+        bytes: new Uint8Array(await blob.arrayBuffer()), width: avatarSide, height: avatarSide,
+        ...(type === 'image/webp' ? { type, extension: 'webp' } as const : { type, extension: 'jpg' } as const),
+      };
+      if (encoded.bytes.length <= avatarTarget) return encoded;
+      if (encoded.bytes.length <= maxAvatarBytes) fallback ??= encoded;
+    }
+    if (!fallback) throw new Error('too_large');
+    return fallback;
+  }
+  const jpg = await smallest('image/jpeg', 0.85);
+  if (!jpg) throw new Error('encode');
+  return { jpg, webp: await smallest('image/webp', 0.82) };
+}
+
 /** The name a cover gets on the site and in the bucket: its video, the start of its SHA-256, its type. */
 export async function coverName(youtube: string, cover: Encoded) {
   return `${youtube}-${(await sha256Hex(cover.bytes)).slice(0, 12)}.${cover.extension}`;
 }
 
+/** The name an avatar file gets on the site and in the bucket: the start of its SHA-256, its type. */
+export async function avatarFileName(avatar: Encoded) {
+  return `avatar-${(await sha256Hex(avatar.bytes)).slice(0, 12)}.${avatar.extension}`;
+}
+
 /**
- * Puts a cover in the private uploads bucket as covers/<name> and gives back the path the video will name,
- * /images/videos/<name>. The same name always holds the same bytes, so one already there is as good as uploaded.
+ * Puts a picture in the private uploads bucket as <folder>/<name>. The same name always holds the same bytes, so one
+ * already there is as good as uploaded.
  */
+export async function uploadImage(client: SupabaseClient, folder: UploadFolder, name: string, image: Encoded) {
+  const { error } = await client.storage.from(bucket).upload(`${folder}/${name}`, image.bytes, { contentType: image.type, upsert: false, cacheControl: '3600' });
+  if (error && (error as { statusCode?: string }).statusCode !== '409' && !/already exists/i.test(error.message)) throw error;
+}
+
+/** Puts a cover in the uploads bucket and gives back the path the video will name, /images/videos/<name>. */
 export async function uploadCover(client: SupabaseClient, youtube: string, cover: Encoded) {
   const name = await coverName(youtube, cover);
-  const { error } = await client.storage.from(bucket).upload(`covers/${name}`, cover.bytes, { contentType: cover.type, upsert: false, cacheControl: '3600' });
-  if (error && (error as { statusCode?: string }).statusCode !== '409' && !/already exists/i.test(error.message)) throw error;
+  await uploadImage(client, 'covers', name, cover);
   return `/images/videos/${name}`;
 }
 
-/** A cover waiting in the bucket, as a data: address for a preview; null when it is not there. */
-export async function previewUpload(client: SupabaseClient, name: string): Promise<string | null> {
+/** A picture waiting in the bucket (covers/<name> or avatars/<name>), as a data: address for a preview; null when it is not there. */
+export async function previewUpload(client: SupabaseClient, path: string): Promise<string | null> {
   try {
-    const { data, error } = await client.storage.from(bucket).download(`covers/${name}`);
+    const { data, error } = await client.storage.from(bucket).download(path);
     if (error || !data) return null;
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -164,26 +221,136 @@ export async function previewUpload(client: SupabaseClient, name: string): Promi
   }
 }
 
-/** Takes covers out of the bucket that no draft needs any more; a failure leaves them there, unused and private. */
-export async function forgetUploads(client: SupabaseClient, names: string[]) {
-  if (!names.length) return;
+/** Takes pictures out of the bucket (covers/<name>, avatars/<name>) that no draft needs any more; a failure leaves them there, unused and private. */
+export async function forgetUploads(client: SupabaseClient, paths: string[]) {
+  if (!paths.length) return;
   try {
-    await client.storage.from(bucket).remove(names.map((name) => `covers/${name}`));
+    await client.storage.from(bucket).remove(paths);
   } catch {}
 }
 
 /**
- * Takes out of the bucket every cover that no draft names, kept or recently deleted, once it is an hour old: one left
- * by a draft deleted for good, by a link changed to another video, or by a publish that could not remove what it put
- * on main. The hour leaves alone a cover just uploaded in another tab, whose draft this page may not have read yet.
+ * Takes out of the bucket every picture that no draft names, kept or recently deleted, once it is an hour old: one
+ * left by a draft deleted for good, by a link changed to another video, by an avatar replaced before its draft was
+ * saved, or by a publish that could not remove what it put on main. The hour leaves alone a picture just uploaded in
+ * another tab, whose draft this page may not have read yet. `named` holds bucket paths: covers/<name>, avatars/<name>.
  */
 export async function sweepUploads(client: SupabaseClient, named: ReadonlySet<string>) {
-  try {
-    const { data, error } = await client.storage.from(bucket).list('covers', { limit: 1000 });
-    if (error || !data) return;
-    const stale = data.filter((file) => file.name && !named.has(file.name) && Date.now() - Date.parse(file.created_at ?? '') > 60 * 60_000);
-    if (stale.length) await client.storage.from(bucket).remove(stale.map((file) => `covers/${file.name}`));
-  } catch {}
+  for (const folder of ['covers', 'avatars'] as const) {
+    try {
+      const { data, error } = await client.storage.from(bucket).list(folder, { limit: 1000 });
+      if (error || !data) continue;
+      const stale = data.filter((file) => file.name && !named.has(`${folder}/${file.name}`) && Date.now() - Date.parse(file.created_at ?? '') > 60 * 60_000);
+      if (stale.length) await client.storage.from(bucket).remove(stale.map((file) => `${folder}/${file.name}`));
+    } catch {}
+  }
+}
+
+/**
+ * The pictures a newer one replaced leave the bucket only once the draft naming the newer one is saved, and only when
+ * nothing needs them any more: no draft names them, recently deleted ones included, and main does not have them. A
+ * save that fails or is refused as a conflict leaves the draft in the database naming the old pictures, so they stay;
+ * the sweep takes whatever is left once no draft names it. Paths are bucket paths: covers/<name>, avatars/<name>.
+ */
+export async function retireUploads(client: SupabaseClient, replaced: string[], how: {
+  /** Saves the draft and waits until no save is under way. */
+  settled: () => Promise<void>;
+  /** Whether the draft saved now names the newer picture. */
+  saved: () => boolean;
+  /** Whether any draft, or the working copy on the screen, still names this picture. */
+  named: (path: string) => boolean;
+  /** Whether main has this picture. */
+  onMain: (path: string) => boolean;
+}) {
+  const candidates = replaced.filter((path) => path && !how.onMain(path));
+  if (!candidates.length) return;
+  await how.settled();
+  if (!how.saved()) return;
+  await forgetUploads(client, candidates.filter((path) => !how.named(path) && !how.onMain(path)));
+}
+
+/**
+ * The crop box: a picture on a canvas whose shape is the crop's (640×360 for a cover, square for an avatar), dragged
+ * with the pointer, moved with the arrow keys (Shift for bigger steps), zoomed with + and − or the slider. The canvas
+ * is the frame; the part of the picture inside it is what is kept.
+ */
+export function startCropper(canvas: HTMLCanvasElement, zoom: HTMLInputElement) {
+  const context = canvas.getContext('2d')!;
+  let picture: HTMLImageElement | null = null;
+  const view = { base: 1, scale: 1, x: 0, y: 0 };
+  function draw() {
+    if (!picture) return;
+    const width = picture.naturalWidth * view.base * view.scale;
+    const height = picture.naturalHeight * view.base * view.scale;
+    view.x = Math.min(0, Math.max(canvas.width - width, view.x));
+    view.y = Math.min(0, Math.max(canvas.height - height, view.y));
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(picture, view.x, view.y, width, height);
+  }
+  function rect(state = view): Crop {
+    const ratio = state.base * state.scale;
+    return { x: -state.x / ratio, y: -state.y / ratio, width: canvas.width / ratio, height: canvas.height / ratio };
+  }
+  function zoomTo(scale: number) {
+    const centreX = (canvas.width / 2 - view.x) / view.scale;
+    const centreY = (canvas.height / 2 - view.y) / view.scale;
+    view.scale = Math.min(4, Math.max(1, scale));
+    view.x = canvas.width / 2 - centreX * view.scale;
+    view.y = canvas.height / 2 - centreY * view.scale;
+    zoom.value = String(view.scale);
+    draw();
+  }
+  let dragging: { x: number; y: number } | null = null;
+  canvas.addEventListener('pointerdown', (event) => {
+    dragging = { x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!dragging) return;
+    const factor = canvas.width / canvas.getBoundingClientRect().width;
+    view.x += (event.clientX - dragging.x) * factor;
+    view.y += (event.clientY - dragging.y) * factor;
+    dragging = { x: event.clientX, y: event.clientY };
+    draw();
+  });
+  const drop = () => { dragging = null; };
+  canvas.addEventListener('pointerup', drop);
+  canvas.addEventListener('pointercancel', drop);
+  canvas.addEventListener('keydown', (event) => {
+    const step = event.shiftKey ? 40 : 10;
+    const moves: Record<string, [number, number]> = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    if (moves[event.key]) {
+      view.x += moves[event.key][0];
+      view.y += moves[event.key][1];
+      draw();
+    } else if (event.key === '+' || event.key === '=') zoomTo(view.scale + 0.1);
+    else if (event.key === '-' || event.key === '_') zoomTo(view.scale - 0.1);
+    else return;
+    event.preventDefault();
+  });
+  zoom.addEventListener('input', () => zoomTo(Number(zoom.value)));
+  return {
+    /** Puts a picture in the box, filling it, centred, and gives the box the focus. */
+    start(image: HTMLImageElement) {
+      picture = image;
+      view.base = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+      view.scale = 1;
+      view.x = (canvas.width - image.naturalWidth * view.base) / 2;
+      view.y = (canvas.height - image.naturalHeight * view.base) / 2;
+      zoom.value = '1';
+      draw();
+      canvas.focus({ preventScroll: true });
+    },
+    /** The part of the picture in the box, in the picture's own pixels. */
+    rect: () => rect(),
+    /** The crop a picture gets untouched: filling the box, centred. */
+    centred(image: HTMLImageElement): Crop {
+      const base = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
+      return rect({ base, scale: 1, x: (canvas.width - image.naturalWidth * base) / 2, y: (canvas.height - image.naturalHeight * base) / 2 });
+    },
+    get picture() { return picture; },
+    clear() { picture = null; },
+  };
 }
 
 /** A data: address for encoded bytes, for showing a cover just made. */

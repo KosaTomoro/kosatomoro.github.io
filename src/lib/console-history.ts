@@ -1,11 +1,12 @@
 // 发布记录 (src/components/console/HistorySection.astro): the console's publish records, newest first. Each says what
-// it changed (List100 goals, videos, facts), its commit, and how it ended: published and live, a check that failed, nothing committed and why, or
+// it changed (List100 goals, videos, facts, 关于), its commit, and how it ended: published and live, a check that failed, nothing committed and why, or
 // undone. A committed publish can be undone from here; the one being followed opens its progress.
 import { publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
 import { describeChange } from './console-curiosities';
-import type { Goal, Publish, Publishing } from './console-publish';
-import type { PublishSheet } from './console-sheet';
+import { describeProfile } from './console-profile';
+import type { Goal, Profile, Publish, Publishing } from './console-publish';
+import { failureText, type PublishSheet } from './console-sheet';
 import { cachedSnapshot, deployed } from './console-github';
 import type { Run } from './console-github';
 import { commitLink, el, formatter } from './console-dom';
@@ -18,9 +19,18 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
   const empty = list.innerHTML;
   const { at } = formatter(options.timeZone);
 
+  // What a record concerns: what it changed, or, stopped before it knew, the drafts it was publishing.
+  function concerned(record: Publish) {
+    if (record.items.length) return record.items.map((item) => `${item.kind ?? 'list100'}:${item.key}`);
+    const ids = new Set(record.drafts.map((draft) => draft.id));
+    return (['list100', 'video', 'fact', 'profile'] as const)
+      .flatMap((kind) => [...publishing.draftsOf(kind), ...publishing.deletedOf(kind)])
+      .filter((draft) => ids.has(draft.id)).map((draft) => `${draft.kind}:${draft.item_key}`);
+  }
+
   // A record's state, and what it says beside: only a failed one, or a stopped undo, says nothing was committed.
   function state(record: Publish): { tone: string; text: string; note?: string } {
-    const reason = p.failed[record.reason ?? ''] ?? p.failedFallback;
+    const reason = failureText(record.reason ?? '', undefined, concerned(record));
     switch (record.status) {
       case 'publishing': return { tone: 'busy', text: '正在发布' };
       case 'unknown': return { tone: 'busy', text: p.unsure.title, note: '提交可能已经在 main 上，正在到 main 上核对。' };
@@ -62,7 +72,8 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
   function row(record: Publish) {
     const { tone, text, note } = state(record);
     const changes = record.items.map((item) => el('li', {}, (item.kind ?? 'list100') === 'list100'
-      ? describe(item.change, item.before as Goal | null, item.after as Goal) : describeChange(item)));
+      ? describe(item.change, item.before as Goal | null, item.after as Goal)
+      : item.kind === 'profile' ? describeProfile(item.before as Profile | null, item.after as Profile) : describeChange(item)));
     const commits = el('p', { class: 'console-meta' },
       el('span', {}, at(record.created_at)),
       record.commit_sha ? el('span', {}, '提交 ', commitLink(options.repo, record.commit_sha)) : null,

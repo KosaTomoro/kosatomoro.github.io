@@ -1,11 +1,13 @@
-// The covers the console uploads, checked from their own bytes before any goes into a commit: nothing the browser says
-// about a file is trusted. A cover is WebP or JPEG, as its first bytes say and its name agrees, whole (a WebP's RIFF
-// size is the file's, a JPEG ends where JPEG says), 500 KB at most, readable to its pixel size the way the build reads
-// it (scripts/image-size.mjs, ported here to plain bytes so Deno and Node both run it), 16:9 by the build's own rule
-// (scripts/size-images.mjs), and named after the start of its SHA-256, so a name always stands for the same bytes.
-import { covers } from './config.ts';
+// The covers and avatars the console uploads, checked from their own bytes before any goes into a commit: nothing the
+// browser says about a file is trusted. Each is WebP or JPEG, as its first bytes say and its name agrees, whole (a
+// WebP's RIFF size is the file's, a JPEG ends where JPEG says), 500 KB at most, readable to its pixel size the way the
+// build reads it (scripts/image-size.mjs, ported here to plain bytes so Deno and Node both run it), of its shape (a
+// cover 16:9 by the build's own rule in scripts/size-images.mjs, an avatar exactly 400 pixels square), and named after
+// the start of its SHA-256, so a name always stands for the same bytes.
+import { avatars, covers } from './config.ts';
 
 export type CoverProblem = 'cover_path' | 'cover_type' | 'cover_size' | 'cover_shape' | 'cover_hash';
+export type AvatarProblem = 'avatar_path' | 'avatar_type' | 'avatar_size' | 'avatar_shape' | 'avatar_hash';
 export type ImageType = 'webp' | 'jpg';
 
 const ascii = (bytes: Uint8Array, start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
@@ -61,14 +63,29 @@ export async function sha256Hex(bytes: Uint8Array) {
   return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-/** What is wrong with a cover the console uploaded under this name, or null when it may be published. */
-export async function checkCover(name: string, bytes: Uint8Array): Promise<CoverProblem | null> {
-  if (!covers.name.test(name)) return 'cover_path';
-  if (bytes.length > covers.maxBytes) return 'cover_size';
+/**
+ * What is wrong with an image the console uploaded under this name, by a rule's name, size limit and shape: path,
+ * type (not the whole WebP or JPEG its name says), size (too many bytes), shape or hash; null when it may be published.
+ */
+async function checkImage(rule: { name: RegExp; maxBytes: number }, shaped: (size: { width: number; height: number }) => boolean, name: string, bytes: Uint8Array) {
+  if (!rule.name.test(name)) return 'path';
+  if (bytes.length > rule.maxBytes) return 'size';
   const type = imageType(bytes);
   const size = imageSize(bytes);
-  if (!type || name.slice(name.lastIndexOf('.') + 1) !== type || !size || !size.width || !size.height) return 'cover_type';
-  if (Math.abs(size.width / size.height - 16 / 9) > 0.01) return 'cover_shape';
-  if (!name.includes(`-${(await sha256Hex(bytes)).slice(0, 12)}.`)) return 'cover_hash';
+  if (!type || name.slice(name.lastIndexOf('.') + 1) !== type || !size || !size.width || !size.height) return 'type';
+  if (!shaped(size)) return 'shape';
+  if (!name.includes(`-${(await sha256Hex(bytes)).slice(0, 12)}.`)) return 'hash';
   return null;
+}
+
+/** What is wrong with a cover the console uploaded under this name, or null when it may be published. */
+export async function checkCover(name: string, bytes: Uint8Array): Promise<CoverProblem | null> {
+  const problem = await checkImage(covers, (size) => Math.abs(size.width / size.height - 16 / 9) <= 0.01, name, bytes);
+  return problem && (`cover_${problem}` as CoverProblem);
+}
+
+/** What is wrong with an avatar the console uploaded under this name, or null when it may be published. */
+export async function checkAvatar(name: string, bytes: Uint8Array): Promise<AvatarProblem | null> {
+  const problem = await checkImage(avatars, (size) => size.width === avatars.side && size.height === avatars.side, name, bytes);
+  return problem && (`avatar_${problem}` as AvatarProblem);
 }

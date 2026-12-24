@@ -7,7 +7,7 @@
 import { publishCopy as p } from './console-copy';
 import { check, freeId, items as itemsOf, ordered, statuses, tidy, today, type Field, type Item, type Post } from './console-goals';
 import { about, sameGoal, type Goal, type Publishing } from './console-publish';
-import { el, external, formatter } from './console-dom';
+import { rove, el, external, formatter } from './console-dom';
 
 type Options = {
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
@@ -29,29 +29,6 @@ type Session = {
   savedAt: number | null; timer?: ReturnType<typeof setTimeout>;
 };
 const fieldKeys: Field[] = ['title.zh', 'title.en', 'description.zh', 'description.en', 'completed', 'post'];
-const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
-
-/** A radio group of buttons: only the chosen one is a Tab stop, and the arrow keys move and choose, as in a radio group. */
-function rove(group: HTMLElement, choose: (value: string) => void) {
-  const radios = () => [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-  const sync = () => {
-    const list = radios();
-    const checked = list.find((radio) => radio.getAttribute('aria-checked') === 'true') ?? list[0];
-    for (const radio of list) radio.tabIndex = radio === checked ? 0 : -1;
-  };
-  group.addEventListener('keydown', (event) => {
-    if (!arrows.includes(event.key)) return;
-    event.preventDefault();
-    const list = radios();
-    const index = list.indexOf(document.activeElement as HTMLButtonElement);
-    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
-    const next = event.key === 'Home' ? list[0] : event.key === 'End' ? list[list.length - 1] : list[(index + step + list.length) % list.length];
-    next.focus();
-    choose(next.value);
-  });
-  sync();
-  return sync;
-}
 const say = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
 
 export function startList100(root: HTMLElement, publishing: Publishing, options: Options): List100 {
