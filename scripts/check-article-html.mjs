@@ -5,10 +5,11 @@
 // code blocks with their syntax colours, images from the article's own /images/posts/<slug>/ folder, links to web,
 // mail, site or in-page addresses, and footnotes. Anything else stops the build, with every problem listed.
 // Usage: node scripts/check-article-html.mjs [dist directory, default ./dist]
+// tests/article-markdown.test.mjs imports check() to hold the console's own Markdown checks to this one.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const dist = resolve(process.argv[2] ?? 'dist');
 const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]);
 
 // Attribute values arrive HTML-encoded; a browser decodes them before it follows a link, so the check does too.
@@ -67,7 +68,7 @@ const voids = new Set(['br', 'hr', 'img', 'input']);
 const token = /<!--[\s\S]*?(?:-->|$)|<![^>]*>?|<\/?([A-Za-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
 const attribute = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 
-function check(body, slug) {
+export function check(body, slug) {
   const problems = [];
   const open = []; // names of the elements open at this point, outermost first
   const classes = []; // their class attributes, in the same order
@@ -120,27 +121,31 @@ function check(body, slug) {
   return problems;
 }
 
-const pages = walk(dist).filter((file) => /^(?:en[\\/])?blog[\\/][^\\/]+[\\/]index\.html$/.test(relative(dist, file)) && !relative(dist, file).split(sep).includes('category'));
-const report = [];
-for (const file of pages) {
-  const html = readFileSync(file, 'utf8');
-  const where = relative(dist, file).split(sep).join('/');
-  const english = where.startsWith('en/');
-  const slug = where.split('/').at(english ? 2 : 1);
-  const source = `src/content/${english ? 'en' : 'blog'}/${slug}.md`;
-  const start = html.indexOf('<div class="prose"');
-  const end = html.lastIndexOf('<div class="article-bottom"');
-  if (start === -1 || end === -1 || html.indexOf('<div class="article-bottom"') !== end) {
-    report.push(`${where}: cannot find the article body exactly once; ${source} may contain HTML that closes it early.`);
-    continue;
+// Run as a script (the build's step), it checks every article page in the dist folder.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const dist = resolve(process.argv[2] ?? 'dist');
+  const pages = walk(dist).filter((file) => /^(?:en[\\/])?blog[\\/][^\\/]+[\\/]index\.html$/.test(relative(dist, file)) && !relative(dist, file).split(sep).includes('category'));
+  const report = [];
+  for (const file of pages) {
+    const html = readFileSync(file, 'utf8');
+    const where = relative(dist, file).split(sep).join('/');
+    const english = where.startsWith('en/');
+    const slug = where.split('/').at(english ? 2 : 1);
+    const source = `src/content/${english ? 'en' : 'blog'}/${slug}.md`;
+    const start = html.indexOf('<div class="prose"');
+    const end = html.lastIndexOf('<div class="article-bottom"');
+    if (start === -1 || end === -1 || html.indexOf('<div class="article-bottom"') !== end) {
+      report.push(`${where}: cannot find the article body exactly once; ${source} may contain HTML that closes it early.`);
+      continue;
+    }
+    const opening = html.indexOf('>', start) + 1;
+    const body = html.slice(opening, end).replace(/<\/div>\s*$/, '');
+    for (const problem of [...new Set(check(body, slug))]) report.push(`${source}: ${problem}`);
   }
-  const opening = html.indexOf('>', start) + 1;
-  const body = html.slice(opening, end).replace(/<\/div>\s*$/, '');
-  for (const problem of [...new Set(check(body, slug))]) report.push(`${source}: ${problem}`);
-}
 
-if (report.length) {
-  console.error(`Articles may contain only what Markdown produces. Write Markdown, not HTML: raw tags, inline styles, scripts, iframes, event handlers and javascript: links are refused.\n${report.map((line) => `  ${line}`).join('\n')}`);
-  process.exit(1);
+  if (report.length) {
+    console.error(`Articles may contain only what Markdown produces. Write Markdown, not HTML: raw tags, inline styles, scripts, iframes, event handlers and javascript: links are refused.\n${report.map((line) => `  ${line}`).join('\n')}`);
+    process.exit(1);
+  }
+  console.log(`Checked the body of ${pages.length} article page${pages.length === 1 ? '' : 's'}: Markdown only.`);
 }
-console.log(`Checked the body of ${pages.length} article page${pages.length === 1 ? '' : 's'}: Markdown only.`);
