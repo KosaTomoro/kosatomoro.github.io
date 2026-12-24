@@ -31,10 +31,16 @@ jobs:
           fetch-depth: 0
       # The owner's console publishes as a GitHub App, which may change only what its publish function writes
       # (supabase/functions/console-publish/config.ts; tests/console-guard.test.mjs keeps the two equal): three data
-      # files, added or changed as plain files, the profile, only ever changed, as a plain file, new video covers and new
-      # avatars, each only ever added, never changed or removed (avatar.jpg, avatar.webp and avatar.avif included): a
-      # cover named <YouTube ID>-<12 hex digits>.webp or .jpg, an avatar named avatar-<12 hex digits>.webp or .jpg and
-      # exactly 400 pixels square, each a plain file of 500 KB at most that is the whole WebP or JPEG its name says. A run
+      # files, added or changed as plain files, the profile and the English tag names, only ever changed, as plain files,
+      # articles (src/content/blog/<slug>.md and src/content/en/<slug>.md, plain files named after a valid address),
+      # new video covers, new avatars and new article images, each only ever added, never changed (avatar.jpg,
+      # avatar.webp and avatar.avif included): a cover named <YouTube ID>-<12 hex digits>.webp or .jpg, an avatar named
+      # avatar-<12 hex digits>.webp or .jpg and exactly 400 pixels square, an article image named <12 hex digits>.webp,
+      # .jpg or .gif in public/images/posts/<slug>/, each a plain file of 500 KB at most that is the whole WebP, JPEG or
+      # GIF its name says (or, for an article image an undo brings back, a file that was at that place before the last
+      # deploy, byte for byte). Something goes only with its article, as a whole: a Chinese article only once its English
+      # version and its image folder are gone too, an image only with its Chinese article and the rest of its folder;
+      # an English version may go alone (an undo of the publish that added it). A run
       # started by any bot, other than a pull request's, deploys only if every change on main since the
       # last successful deploy, in every commit and as a whole, is within that: however the changes were split into
       # pushes, and whether the runs of earlier pushes failed, were cancelled, replaced in the queue or run again. The
@@ -59,7 +65,11 @@ jobs:
           # console-guard:start
           set -euo pipefail
           allowed=(src/data/list100.json src/data/videos.json src/data/curiosities.json)
-          changed=(src/data/profile.json)
+          changed=(src/data/profile.json src/data/tags.json)
+          article_name='^src/content/(blog|en)/([a-z][a-z0-9-]{0,59})\.md$'
+          posts=public/images/posts
+          post_name='^public/images/posts/[a-z][a-z0-9-]{0,59}/[0-9a-f]{12}\.(webp|jpg|gif)$'
+          post_max=512000
           covers=public/images/videos
           cover_name='^public/images/videos/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$'
           cover_max=512000
@@ -120,8 +130,8 @@ jobs:
               done
             fi
           }
-          # A new image: only ever added, named as the console names them, a plain file within the limit, the whole WebP
-          # or JPEG its name says and, for an avatar, exactly that many pixels square.
+          # A new image: only ever added, named as the console names them, a plain file within the limit, the whole WebP,
+          # JPEG or GIF its name says and, for an avatar, exactly that many pixels square.
           image() {
             local status="$1" mode="$2" sha="$3" path="$4" rule="$5" max="$6" what="$7" side="$8" size head
             if [[ "$status" != A ]]; then reasons+=("$path: a $what is only ever added, never changed or removed")
@@ -136,17 +146,56 @@ jobs:
                 reasons+=("$path is not a whole WebP file")
               elif [[ "$path" == *.jpg ]] && ! [[ "$head" == ffd8ff* && "$(tail -c 2 "$blob" | od -An -tx1 | tr -d ' \n')" == ffd9 ]]; then
                 reasons+=("$path is not a whole JPEG file")
+              elif [[ "$path" == *.gif ]] && ! [[ ( "${head:0:12}" == 474946383761 || "${head:0:12}" == 474946383961 ) && "$(tail -c 1 "$blob" | od -An -tx1 | tr -d ' \n')" == 3b ]]; then
+                reasons+=("$path is not a whole GIF file")
               elif [[ -n "$side" && "$(pixels "$blob")" != "$side $side" ]]; then
                 reasons+=("$path is not $side by $side pixels")
               fi
             fi
           }
+          # Whether nothing is left in an article's image folder in this tree.
+          empty_folder() { [[ -z "$(git ls-tree -r --name-only "$1" -- "$posts/$2/")" ]]; }
+          # An article's file: named after a valid address, added or changed as a plain file; deleted only as a whole: a
+          # Chinese article with its English version and image folder gone too, an English version on its own.
+          article() {
+            local status="$1" mode="$2" path="$4" end="$5" slug
+            if ! [[ "$path" =~ $article_name ]] || [[ "${BASH_REMATCH[2]}" == category || "${BASH_REMATCH[2]}" == page ]]; then
+              reasons+=("$path is not named after an article's address"); return
+            fi
+            slug="${BASH_REMATCH[2]}"
+            case "$status" in
+              A|M) [[ "$mode" == 100644 ]] || reasons+=("$path must be a plain file") ;;
+              D) if [[ "$path" == src/content/blog/* ]]; then
+                   ! git cat-file -e "$end:src/content/en/$slug.md" 2>/dev/null || reasons+=("$path is deleted while its English version stays")
+                   empty_folder "$end" "$slug" || reasons+=("$path is deleted while its images stay")
+                 fi ;;
+              *) reasons+=("$path may only be added or changed as a plain file, or deleted with its article") ;;
+            esac
+          }
+          # An article's image: added as the console adds them, or brought back by an undo exactly as it was at that place
+          # before the last deploy; deleted only with its Chinese article and the rest of its folder.
+          post() {
+            local status="$1" mode="$2" sha="$3" path="$4" end="$5" slug="${4#"$posts/"}"
+            slug="${slug%%/*}"
+            if [[ "$status" == D ]]; then
+              printf '%s\n' ${deleted[@]+"${deleted[@]}"} | grep -qxF -- "src/content/blog/$slug.md" || reasons+=("$path is deleted without its article")
+              empty_folder "$end" "$slug" || reasons+=("$path is deleted while other images of its article stay")
+            elif [[ "$status" == A && "$mode" == 100644 && -n "$(git log -1 --format=%H --find-object="$sha" "$live" -- "$path")" ]]; then
+              return
+            else
+              image "$status" "$mode" "$sha" "$path" "$post_name" "$post_max" "article image" ""
+            fi
+          }
           inspect() {
-            local status="$1" mode="$2" sha="$3" path="$4"
+            local status="$1" mode="$2" sha="$3" path="$4" end="$5"
             if printf '%s\n' "${allowed[@]}" | grep -qxF -- "$path"; then
               [[ "$status" == [AM] && "$mode" == 100644 ]] || reasons+=("$path may only be added or changed, as a plain file")
             elif printf '%s\n' "${changed[@]}" | grep -qxF -- "$path"; then
               [[ "$status" == M && "$mode" == 100644 ]] || reasons+=("$path may only be changed, as a plain file")
+            elif [[ "$path" == src/content/blog/* || "$path" == src/content/en/* ]]; then
+              article "$status" "$mode" "$sha" "$path" "$end"
+            elif [[ "$path" == "$posts/"* ]]; then
+              post "$status" "$mode" "$sha" "$path" "$end"
             elif [[ "$path" == "$covers/"* ]]; then
               image "$status" "$mode" "$sha" "$path" "$cover_name" "$cover_max" cover ""
             elif [[ "$path" == "$avatars/avatar"* && "${path#"$avatars/"}" != */* ]]; then
@@ -155,19 +204,28 @@ jobs:
               reasons+=("$path is outside the console's files")
             fi
           }
+          # One diff (a commit's, or main's since the last deploy) against the rules, read whole first, so a deletion can be
+          # checked against the rest of it; $2 is the tree the diff ends at.
           check() {
-            local meta path mode sha status
+            local meta path mode sha status line
+            local -a lines=()
             reasons=()
+            deleted=()
             while IFS=$'\t' read -r meta path; do
+              lines+=("$meta"$'\t'"$path")
               read -r _ mode _ sha status <<< "${meta#:}"
-              inspect "$status" "$mode" "$sha" "$path"
+              [[ "$status" != D ]] || deleted+=("$path")
+            done
+            for line in ${lines[@]+"${lines[@]}"}; do
+              read -r _ mode _ sha status <<< "${line%%$'\t'*}"
+              inspect "$status" "$mode" "$sha" "${line#*$'\t'}" "$2"
             done
             (( ${#reasons[@]} == 0 )) || fail "Since the last deploy (${live:0:7}), $1 what a run started by a bot may not deploy: $(IFS=';'; echo "${reasons[*]}"). $yours"
           }
           for commit in $(git rev-list --reverse "$live..$AFTER"); do
-            check "commit ${commit:0:7} changes" < <(git diff-tree --no-commit-id --no-renames --raw -r "$commit")
+            check "commit ${commit:0:7} changes" "$commit" < <(git diff-tree --no-commit-id --no-renames --raw -r "$commit")
           done
-          check "main changes" < <(git diff --no-renames --raw "$live" "$AFTER")
+          check "main changes" "$AFTER" < <(git diff --no-renames --raw "$live" "$AFTER")
           echo "Since the last deploy (${live:0:7}), main changes only: $(echo $(git diff --no-renames --name-only "$live" "$AFTER"))"
           # console-guard:end
       - uses: actions/setup-node@v7
