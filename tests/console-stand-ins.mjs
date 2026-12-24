@@ -553,4 +553,15 @@ export function jpeg(width, height, length = 64) {
 /** The name a console cover gets: its video, the start of its SHA-256, its type. */
 export const coverName = (youtube, bytes, extension = 'webp') => `${youtube}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
 /** The name a console avatar file gets: the start of its SHA-256, its type. */
+/** A GIF of a given size, padded to `length` bytes and ending with its trailer, as a browser would keep it. */
+export function gif(width, height, length = 64) {
+  const bytes = Buffer.alloc(Math.max(length, 20));
+  bytes.write('GIF89a', 0, 'ascii');
+  bytes.writeUInt16LE(width, 6);
+  bytes.writeUInt16LE(height, 8);
+  bytes[bytes.length - 1] = 0x3b;
+  return bytes;
+}
+/** An article image's name: the start of its SHA-256 and its type. */
+export const postImageName = (bytes, extension = 'webp') => `${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
 export const avatarName = (bytes, extension = 'jpg') => `avatar-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
