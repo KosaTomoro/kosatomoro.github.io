@@ -1,15 +1,13 @@
 ---
 import { render } from 'astro:content';
 import Base from '../layouts/Base.astro';
-import Icon from './Icon.astro';
-import { site } from '../config';
+import ArticleView from './ArticleView.astro';
 import { contentEntry, postUrl, tagUrl, dateLabel, readingMinutes, type Post } from '../lib/posts';
-import { copy, categoryName, tagName, localPath, otherLocaleOf, readingTime as readingLabel } from '../i18n';
+import { categoryName, tagName, otherLocaleOf, readingTime as readingLabel } from '../i18n';
 import '../styles/article.css';
 interface Props { post: Post }
 const { post } = Astro.props;
 const locale = post.locale;
-const t = copy(locale);
 const { Content, headings } = await render(contentEntry(post));
 // The footnotes heading is generated and visually hidden, so it stays out of the contents.
 const toc = headings.filter(({ depth, slug }) => (depth === 2 || depth === 3) && slug !== 'footnote-label');
@@ -17,48 +15,9 @@ const alternate = post.translation ? postUrl(post, otherLocaleOf(locale)) : null
 const readingTime = readingLabel(readingMinutes(post), locale);
 ---
 <Base title={post.data.title} description={post.data.description} article published={post.data.date} updated={post.data.updated} alternate={alternate} keywords={post.data.tags.map((tag) => tagName(tag, locale))}>
-  <div class="article-shell">
-    <article data-pagefind-body>
-      <div class:list={['article-content', { 'has-toc': toc.length > 0 }]}>
-        <header class="article-header">
-          <a class="article-back btn" href={localPath('/blog/', locale)} data-pagefind-ignore><Icon name="chevron-left" size={14} />{t.allPosts}</a>
-          <p class="eyebrow" data-pagefind-ignore>{categoryName(post.data.category, locale)}</p>
-          <h1 data-pagefind-meta="title">{post.data.title}</h1>
-          <p class="article-description" data-pagefind-meta="description">{post.data.description}</p>
-          <dl class="article-meta" data-pagefind-ignore>
-            <div><dt>{t.articleAuthor}</dt><dd>{site.name}</dd></div>
-            <div><dt>{t.articleCategory}</dt><dd data-pagefind-filter="category">{categoryName(post.data.category, locale)}</dd></div>
-            <div><dt>{t.articlePublished}</dt><dd><time datetime={post.data.date}>{dateLabel(post.data.date)}</time></dd></div>
-            <div><dt>{t.articleReadingTime}</dt><dd>{readingTime}</dd></div>
-            {post.data.updated && <div><dt>{t.updated}</dt><dd><time datetime={post.data.updated}>{dateLabel(post.data.updated)}</time></dd></div>}
-          </dl>
-        </header>
-        {toc.length > 0 && <aside class="article-sidebar" data-pagefind-ignore>
-          <details class="article-toc" open>
-            <summary>{t.contents}</summary>
-            <nav aria-label={t.articleNav}><ol>{toc.map(({ slug, text, depth }) => <li class:list={{ 'toc-nested': depth === 3 }}><a href={`#${slug}`}>{text}</a></li>)}</ol></nav>
-          </details>
-          {/* Phones start with the contents closed. Closing it here, before first paint, keeps the text from
-              jumping up once the module script runs; without JavaScript the list stays open. */}
-          <script is:inline>if (matchMedia('(max-width: 620px)').matches) document.currentScript.previousElementSibling.open = false;</script>
-          <div class="article-progress" hidden>
-            <span id="article-progress-label">{t.articleProgress}</span>
-            <span class="article-progress-value" aria-hidden="true">00%</span>
-            <progress value="0" max="100" aria-labelledby="article-progress-label"></progress>
-          </div>
-          <div class="article-share" hidden><button class="share-copy" type="button" data-label={t.copyLink} data-done={locale === 'zh' ? '已复制' : 'Copied'} data-status={t.linkCopied}><span class="share-copy-icon" aria-hidden="true"><span class="share-icon-link"><Icon name="link" size={15} /></span><svg class="share-icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.75l4.25 4.25L19 7.25" pathLength="1" vector-effect="non-scaling-stroke" /></svg></span><span class="share-copy-label">{t.copyLink}</span></button><span class="sr-only" role="status"></span></div>
-        </aside>}
-        <div class="article-reading">
-          <div class="prose" data-copy={t.copy} data-copy-label={t.copyLabel} data-code-scroll={t.codeScroll} data-copied={t.copied} data-copied-status={t.copiedStatus} data-manual-copy={t.manualCopy} data-manual-copy-status={t.manualCopyStatus}><Content /></div>
-          <div class="article-bottom" data-pagefind-ignore>
-            <span class="article-ornament" aria-hidden="true"><Icon name="sunrise" size={22} /></span>
-            <a class="btn" href={localPath('/blog/',locale)}><Icon name="chevron-left" size={14} />{t.returnBlog}</a>
-            {post.data.tags.length > 0 && <div class="post-tags">{post.data.tags.map((tag) => <a href={tagUrl(tag, locale)}><span class="tag-hash">#</span>{tagName(tag, locale)}</a>)}</div>}
-          </div>
-        </div>
-      </div>
-    </article>
-  </div>
+  <ArticleView locale={locale} title={post.data.title} description={post.data.description} category={categoryName(post.data.category, locale)}
+    date={post.data.date} dateLabel={dateLabel(post.data.date)} updated={post.data.updated ? { datetime: post.data.updated, label: dateLabel(post.data.updated) } : undefined}
+    readingTime={readingTime} toc={toc} tags={post.data.tags.map((tag) => ({ href: tagUrl(tag, locale), name: tagName(tag, locale) }))}><Content /></ArticleView>
 </Base>
 <script>
   const toc = document.querySelector<HTMLDetailsElement>('.article-toc');

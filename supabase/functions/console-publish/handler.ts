@@ -338,7 +338,7 @@ export function createHandler(options: HandlerOptions) {
       if (!tags) writing = { articlesProblem: 'main_invalid' };
       else {
         const { library, oids } = await readLibrary(gh, token, main.head);
-        writing = { articles: summarize(library, oids), tags };
+        writing = { articles: summarize(library, oids), tags, articleImages: await gh.subfolders(token, main.head, postImages.folder) };
       }
       return {
         ok: true, configured: true, ready: true, head: main.head, bypass: await gh.bypass(token), list100: goals,

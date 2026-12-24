@@ -287,6 +287,18 @@ export function createGitHub(config: GitHubConfig) {
       .filter((entry) => entry.type === 'blob').map((entry) => ({ name: entry.name, oid: entry.oid, size: entry.object?.byteSize ?? 0 }))]));
   }
 
+  /** The files one level below each folder directly in `path` at a commit, by folder name (article images by article). */
+  async function subfolders(accessToken: string, commitOid: string, path: string): Promise<Record<string, string[]>> {
+    const query = `query ConsoleSubfolders($owner: String!, $name: String!, $path: String!) {
+      repository(owner: $owner, name: $name) { object(expression: $path) { ... on Tree { entries { name type object { ... on Tree { entries { name type } } } } } } }
+    }`;
+    type Data = { repository: { object: { entries?: { name: string; type: string; object: { entries?: { name: string; type: string }[] } | null }[] } | null } | null };
+    const data = await graphql<Data>(accessToken, query, { owner, name, path: `${commitOid}:${path}` });
+    if (!data.repository) throw new GitHubError('refused');
+    return Object.fromEntries((data.repository.object?.entries ?? []).filter((entry) => entry.type === 'tree')
+      .map((entry) => [entry.name, (entry.object?.entries ?? []).filter((file) => file.type === 'blob').map((file) => file.name).sort()]));
+  }
+
   /** A file's bytes by the id of its contents, whatever its size (the REST blobs API answers base64). */
   async function blob(accessToken: string, oid: string): Promise<Uint8Array> {
     const response = await call('GET', `/repos/${config.repository}/git/blobs/${oid}`, accessToken);
@@ -388,6 +400,6 @@ export function createGitHub(config: GitHubConfig) {
     if (!response.ok) throw new GitHubError('refused');
   }
 
-  return { token, readMain, readFiles, commit, folders, blob, texts, history, bypass, run, rerunFailedJobs };
+  return { token, readMain, readFiles, commit, folders, subfolders, blob, texts, history, bypass, run, rerunFailedJobs };
 }
 export type GitHub = ReturnType<typeof createGitHub>;

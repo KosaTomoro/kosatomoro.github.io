@@ -255,7 +255,7 @@ test('status reads every item on main, hidden ones included, the covers there, b
       version: 5, database: 5, kinds: ['list100', 'video', 'fact', 'profile', 'article'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
       avatars: ['avatar.avif', 'avatar.jpg', 'avatar.webp'], profile,
       // Every article's state and fields, never its text, and the English tag names.
-      articles: answer.body.articles, tags: { 职业思考: { name: 'Career', slug: 'career' } },
+      articles: answer.body.articles, tags: { 职业思考: { name: 'Career', slug: 'career' } }, articleImages: { 'first-post': ['figure.png'] },
     }, 'a key pasted with or without its line breaks');
     assert.deepEqual(answer.body.articles.map((article) => [article.slug, article.zh?.title, article.zh?.draft, article.en]), [
       ['first-post', 'First', false, null], ['unpublished-post', 'Later', true, null],

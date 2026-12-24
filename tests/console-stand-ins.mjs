@@ -388,6 +388,20 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       }
       return json(200, repo(out));
     }
+    if (/query ConsoleSubfolders/.test(query)) {
+      const [at, folder] = variables.path.split(/:(.*)/s);
+      const commit = commits.find((item) => item.oid === at);
+      const below = new Map();
+      for (const path of commit?.tree.keys() ?? []) {
+        if (!path.startsWith(`${folder}/`)) continue;
+        const [sub, file, ...deeper] = path.slice(folder.length + 1).split('/');
+        if (file === undefined) continue;
+        if (!below.has(sub)) below.set(sub, new Map());
+        below.get(sub).set(file, { name: file, type: deeper.length ? 'tree' : 'blob' });
+      }
+      const entries = [...below].map(([name, files]) => ({ name, type: 'tree', object: { entries: [...files.values()] } }));
+      return json(200, repo({ object: entries.length ? { entries } : null }));
+    }
     if (/query ConsoleTexts/.test(query)) {
       const out = {};
       for (const [, key, id] of query.matchAll(/(b\d+): object\(oid: "([0-9a-f]{40})"\)/g)) {
