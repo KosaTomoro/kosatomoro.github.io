@@ -1,5 +1,6 @@
-// The pictures the console makes: covers for the videos (src/lib/console-curiosities.ts), cropped to 16:9, and the
-// avatar for 关于 (src/lib/console-about.ts), cropped square, both on the same crop box. A cover comes from a YouTube
+// The pictures the console makes: covers for the videos (src/lib/console-curiosities.ts), cropped to 16:9, the
+// avatar for 关于 (src/lib/console-about.ts), cropped square, both on the same crop box, and an article's images
+// (src/lib/console-articles.ts), not cropped, kept in posts/<slug>/. A cover comes from a YouTube
 // link's thumbnail (the video's title from YouTube's oEmbed answer) or a picture of the owner's own; an avatar from a
 // picture of the owner's own. Each is encoded in the browser (WebP, or JPEG where the browser cannot encode WebP, as
 // Safari cannot; an avatar always as JPEG too, for the social card), then kept in the private uploads bucket, named
@@ -22,8 +23,12 @@ export const avatarSide = 400;
 export const maxAvatarBytes = 512000;
 const avatarTarget = 100 * 1024;
 const bucket = 'console-uploads';
-/** The folders of the uploads bucket: one per kind of picture, each name as the file will be on the site. */
-export type UploadFolder = 'covers' | 'avatars';
+/** The folders of the uploads bucket: one per kind of picture (an article's images in one per article), each name as the file will be on the site. */
+export type UploadFolder = 'covers' | 'avatars' | `posts/${string}`;
+/** An article image's limit, the same 500 KB, what it aims for, and its longest side (a little over twice the reading column). */
+export const maxPostImageBytes = 512000;
+const postImageTarget = 300 * 1024;
+export const postImageSide = 1600;
 const quiet: RequestInit = { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' };
 
 /** The 11-character ID in a YouTube link: watch?v=, youtu.be/, /shorts/, /embed/, /live/, or the ID alone. */
@@ -87,7 +92,7 @@ export async function decodeImage(file: Blob): Promise<HTMLImageElement> {
 
 /** A rectangle of the picture, in its own pixels. */
 export type Crop = { x: number; y: number; width: number; height: number };
-export type Encoded = { bytes: Uint8Array; type: 'image/webp' | 'image/jpeg'; extension: 'webp' | 'jpg'; width: number; height: number };
+export type Encoded = { bytes: Uint8Array; type: 'image/webp' | 'image/jpeg' | 'image/gif'; extension: 'webp' | 'jpg' | 'gif'; width: number; height: number };
 
 function toBlob(canvas: HTMLCanvasElement, type: string, quality: number) {
   return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
@@ -179,6 +184,70 @@ export async function encodeAvatar(image: CanvasImageSource, crop: Crop): Promis
   return { jpg, webp: await smallest('image/webp', 0.82) };
 }
 
+/**
+ * A picture for an article: not cropped, its longest side brought within 1600 pixels, WebP at 0.82 where the browser
+ * encodes WebP and JPEG at 0.85 (on white) where it does not; the quality, then the size, comes down until the file is
+ * 300 KB or less, and the first within 500 KB is kept otherwise. A GIF is kept as it is, so it keeps moving, if it is
+ * whole and 500 KB at most; re-encoding would lose its animation. SVG is refused (decodeImage).
+ */
+export async function encodePostImage(file: Blob): Promise<Encoded> {
+  if (file.type === 'image/gif' || /\.gif$/i.test((file as File).name ?? '')) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const header = String.fromCharCode(...bytes.subarray(0, 6));
+    if (/^GIF8[79]a$/.test(header) && bytes[bytes.length - 1] === 0x3b && bytes.length > 13) {
+      if (bytes.length > maxPostImageBytes) throw new Error('too_large');
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      return { bytes, type: 'image/gif', extension: 'gif', width: view.getUint16(6, true), height: view.getUint16(8, true) };
+    }
+  }
+  const image = await decodeImage(file);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('canvas');
+  const longest = Math.max(image.naturalWidth, image.naturalHeight);
+  let webp: boolean | null = null;
+  let fallback: Encoded | null = null;
+  for (const side of [postImageSide, 1200, 900].filter((size, index) => index === 0 || size < longest)) {
+    const scale = Math.min(1, side / longest);
+    const width = Math.max(1, Math.round(image.naturalWidth * scale));
+    const height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.width = width;
+    canvas.height = height;
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    for (const step of [0, 0.08, 0.16, 0.24]) {
+      let blob: Blob | null = null;
+      if (webp !== false) {
+        context.clearRect(0, 0, width, height);
+        context.drawImage(image, 0, 0, width, height);
+        blob = await toBlob(canvas, 'image/webp', 0.82 - step);
+        webp = blob?.type === 'image/webp';
+      }
+      if (!webp) {
+        // A JPEG has no transparency: what was transparent shows white, as on the page's paper it would show the paper.
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, width, height);
+        context.drawImage(image, 0, 0, width, height);
+        blob = await toBlob(canvas, 'image/jpeg', 0.85 - step);
+      }
+      if (!blob) throw new Error('encode');
+      const encoded: Encoded = {
+        bytes: new Uint8Array(await blob.arrayBuffer()), width, height,
+        ...(webp ? { type: 'image/webp', extension: 'webp' } as const : { type: 'image/jpeg', extension: 'jpg' } as const),
+      };
+      if (encoded.bytes.length <= postImageTarget) return encoded;
+      if (encoded.bytes.length <= maxPostImageBytes) fallback ??= encoded;
+    }
+    if (fallback) return fallback;
+  }
+  throw new Error('too_large');
+}
+
+/** The name an article image gets on the site and in the bucket: the start of its SHA-256, its type. */
+export async function postImageName(image: Encoded) {
+  return `${(await sha256Hex(image.bytes)).slice(0, 12)}.${image.extension}`;
+}
+
 /** The name a cover gets on the site and in the bucket: its video, the start of its SHA-256, its type. */
 export async function coverName(youtube: string, cover: Encoded) {
   return `${youtube}-${(await sha256Hex(cover.bytes)).slice(0, 12)}.${cover.extension}`;
@@ -236,11 +305,17 @@ export async function forgetUploads(client: SupabaseClient, paths: string[]) {
  * another tab, whose draft this page may not have read yet. `named` holds bucket paths: covers/<name>, avatars/<name>.
  */
 export async function sweepUploads(client: SupabaseClient, named: ReadonlySet<string>) {
-  for (const folder of ['covers', 'avatars'] as const) {
+  const folders: string[] = ['covers', 'avatars'];
+  // An article's images wait in a folder of their own, posts/<slug>/, which Storage lists as an entry without an id.
+  try {
+    const { data } = await client.storage.from(bucket).list('posts', { limit: 1000 });
+    for (const entry of data ?? []) if (entry.name && entry.id === null) folders.push(`posts/${entry.name}`);
+  } catch {}
+  for (const folder of folders) {
     try {
       const { data, error } = await client.storage.from(bucket).list(folder, { limit: 1000 });
       if (error || !data) continue;
-      const stale = data.filter((file) => file.name && !named.has(`${folder}/${file.name}`) && Date.now() - Date.parse(file.created_at ?? '') > 60 * 60_000);
+      const stale = data.filter((file) => file.name && file.id !== null && !named.has(`${folder}/${file.name}`) && Date.now() - Date.parse(file.created_at ?? '') > 60 * 60_000);
       if (stale.length) await client.storage.from(bucket).remove(stale.map((file) => `${folder}/${file.name}`));
     } catch {}
   }

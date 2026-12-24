@@ -1,16 +1,25 @@
 ---
 // The console's sheets, outside the sections so any can open over whichever section shows: a goal's editor
 // (src/lib/console-list100.ts), a video's and a fact's (src/lib/console-curiosities.ts), the preview of 关于
-// (src/lib/console-about.ts) and the publish sheet with its checklist and progress (src/lib/console-sheet.ts). All are
-// modal dialogs on solid cards: what is read and typed never sits on glass. The preview's templates hold the home page's
-// own component, which the script copies into a frame and fills.
+// (src/lib/console-about.ts), an article's editor, preview and history (src/lib/console-articles.ts) and the publish
+// sheet with its checklist and progress (src/lib/console-sheet.ts). All are modal dialogs on solid cards: what is read
+// and typed never sits on glass. The previews' templates hold the home page's and the article page's own components,
+// which the scripts copy into a frame and fill.
 import AboutHero from '../AboutHero.astro';
+import ArticleView from '../ArticleView.astro';
 import previewCss from '../../styles/home-preview.css?url';
+import articlePreviewCss from '../../styles/article-preview.css?url';
+import { categories } from '../../lib/categories';
 import { site } from '../../config';
 import { profile } from '../../data/profile';
 import { limits } from '../../lib/content-schema';
 interface Props { articles: { slug: string; title: string; translated: boolean }[] }
 const { articles } = Astro.props;
+// The article editor's Markdown tools: what each inserts is in src/lib/console-articles.ts.
+const TOOLBAR = [
+  ['h2', '二级标题', 'H2'], ['h3', '三级标题', 'H3'], ['bold', '粗体', 'B'], ['italic', '斜体', 'I'], ['link', '链接', '链接'], ['quote', '引用', '引用'],
+  ['list', '列表', '列表'], ['task', '任务', '任务'], ['code', '代码', '代码'], ['image', '图片', '图片'], ['table', '表格', '表格'], ['rule', '分隔线', '分隔线'],
+] as const;
 const fields = [
   { key: 'title.zh', id: 'goal-title-zh', label: '中文目标', max: limits.life.title.zh, lang: 'zh-CN', multiline: false },
   { key: 'title.en', id: 'goal-title-en', label: '英文目标', max: limits.life.title.en, lang: 'en', multiline: false },
@@ -272,6 +281,183 @@ const factFields = [
         </div>
       </div>
     </section>
+  </div>
+</dialog>
+
+
+{(['zh', 'en'] as const).map((locale) => (
+  <template data-article-template={locale}>
+    <ArticleView locale={locale} preview title="…" description="…" category="…" date="2000-01-01" dateLabel="…" updated={{ datetime: '2000-01-01', label: '…' }}
+      readingTime="…" toc={[{ slug: 'x', text: '…', depth: 2 }]} tags={[{ href: '#', name: '…' }]}><p>…</p></ArticleView>
+  </template>
+))}
+
+<dialog class="console-sheet console-article-sheet" aria-labelledby="console-article-title" data-article-sheet>
+  <form method="dialog" class="console-sheet-body" novalidate>
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-article-title" data-article-title>文章</h2>
+        <p class="console-fine" data-article-state role="status"></p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-article-close>完成</button>
+    </header>
+    <div class="console-note" data-article-alert role="alert" hidden>
+      <p data-article-alert-text></p>
+      <div class="console-note-actions" data-article-alert-actions hidden>
+        <button class="btn-fill" type="button" data-article-load>载入最新</button>
+        <button class="btn-fill" type="button" data-article-copy>复制我的文字</button>
+      </div>
+    </div>
+    <p class="console-fine" data-article-loading hidden></p>
+    <div data-article-form>
+      <div class="console-segmented console-article-tabs" role="radiogroup" aria-label="编辑哪一部分" data-article-tabs>
+        <button type="button" role="radio" value="zh" aria-checked="true">中文</button>
+        <button type="button" role="radio" value="en" aria-checked="false">English</button>
+        <button type="button" role="radio" value="settings" aria-checked="false">设置</button>
+      </div>
+      {(['zh', 'en'] as const).map((language) => (
+        <div class="console-article-panel" data-article-panel={language} hidden={language === 'en'} lang={language === 'zh' ? 'zh-CN' : 'en'}>
+          {language === 'en' && (
+            <div class="console-article-english" data-article-english-box>
+              <p class="console-fine" data-article-english-note lang="zh-CN"></p>
+              <div class="console-cover-buttons" lang="zh-CN">
+                <button class="btn-fill" type="button" data-article-english-toggle>写英文版</button>
+                <button class="btn-fill" type="button" data-article-english-visibility hidden>英文版下线</button>
+              </div>
+            </div>
+          )}
+          <div class="console-article-fields" data-article-fields={language} hidden={language === 'en'}>
+            <div class="console-field" data-field={`title.${language}`}>
+              <label for={`article-title-${language}`} lang="zh-CN">{language === 'zh' ? '中文标题' : '英文标题'}</label>
+              <input id={`article-title-${language}`} type="text" autocomplete="off" data-article-input={`title.${language}`} aria-describedby={`article-title-${language}-count article-title-${language}-error`} />
+              <p class="console-field-foot" lang="zh-CN">
+                <span class="console-field-error" id={`article-title-${language}-error`} data-article-error={`title.${language}`}></span>
+                <span class="console-field-count" id={`article-title-${language}-count`} data-article-count={`title.${language}`} data-max={limits.post.title[language]}>0/{limits.post.title[language]}</span>
+              </p>
+            </div>
+            <div class="console-field" data-field={`description.${language}`}>
+              <label for={`article-description-${language}`} lang="zh-CN">{language === 'zh' ? '中文简介' : '英文简介'}<span class="console-muted">（列表、搜索结果、RSS 和分享卡片上用）</span></label>
+              <textarea id={`article-description-${language}`} rows="2" data-article-input={`description.${language}`} aria-describedby={`article-description-${language}-count article-description-${language}-error`}></textarea>
+              <p class="console-field-foot" lang="zh-CN">
+                <span class="console-field-error" id={`article-description-${language}-error`} data-article-error={`description.${language}`}></span>
+                <span class="console-field-count" id={`article-description-${language}-count`} data-article-count={`description.${language}`} data-max={limits.post.description[language]}>0/{limits.post.description[language]}</span>
+              </p>
+            </div>
+            <div class="console-field console-article-body" data-field={`body.${language}`}>
+              <label for={`article-body-${language}`} lang="zh-CN">{language === 'zh' ? '中文正文' : '英文正文'}<span class="console-muted">（Markdown）</span></label>
+              <div class="console-toolbar" role="toolbar" aria-label={language === 'zh' ? '中文正文的 Markdown 工具' : '英文正文的 Markdown 工具'} aria-controls={`article-body-${language}`} data-article-toolbar={language} lang="zh-CN">
+                {TOOLBAR.map(([action, label, short]) => <button type="button" class="console-tool" data-md={action} aria-label={label} title={label}>{short}</button>)}
+              </div>
+              <textarea id={`article-body-${language}`} class="console-markdown" rows="18" spellcheck="true" data-article-body={language} aria-describedby={`article-body-${language}-count article-body-${language}-problems`}></textarea>
+              <p class="console-field-foot" lang="zh-CN">
+                <span class="console-field-error" data-article-error={`body.${language}`}></span>
+                <span class="console-field-count" id={`article-body-${language}-count`} data-article-count={`body.${language}`} data-max={limits.post.body[language]}>0/{limits.post.body[language]}</span>
+              </p>
+              <ul class="console-problems" id={`article-body-${language}-problems`} aria-live="polite" data-article-problems={language} lang="zh-CN"></ul>
+            </div>
+          </div>
+        </div>
+      ))}
+      <div class="console-article-panel" data-article-panel="settings" hidden>
+        <div class="console-field" data-field="slug">
+          <label for="article-slug">地址</label>
+          <input id="article-slug" type="text" inputmode="url" autocomplete="off" spellcheck="false" lang="en" data-article-input="slug" aria-describedby="article-slug-hint article-slug-error" />
+          <p class="console-field-foot"><span class="console-field-error" id="article-slug-error" data-article-error="slug"></span></p>
+          <p class="console-fine" id="article-slug-hint" data-article-slug-hint></p>
+        </div>
+        <div class="console-fields-grid">
+          <div class="console-field" data-field="date">
+            <label for="article-date">日期<span class="console-muted">（新文章默认今天）</span></label>
+            <input id="article-date" type="date" data-article-input="date" aria-describedby="article-date-error" />
+            <p class="console-field-foot"><span class="console-field-error" id="article-date-error" data-article-error="date"></span></p>
+          </div>
+          <div class="console-field" data-field="updated">
+            <label for="article-updated">更新于<span class="console-muted">（可以不填）</span></label>
+            <input id="article-updated" type="date" data-article-input="updated" aria-describedby="article-updated-error" />
+            <p class="console-field-foot"><span class="console-field-error" id="article-updated-error" data-article-error="updated"></span></p>
+          </div>
+          <div class="console-field" data-field="category">
+            <label for="article-category">分类</label>
+            <select id="article-category" data-article-input="category" aria-describedby="article-category-error">
+              {categories.map((category) => <option value={category.name}>{category.name}</option>)}
+            </select>
+            <p class="console-field-foot"><span class="console-field-error" id="article-category-error" data-article-error="category"></span></p>
+          </div>
+        </div>
+        <div class="console-field" data-field="tags">
+          <label for="article-tags">标签<span class="console-muted">（最多 8 个，用逗号、顿号或回车分隔；会根据已有标签补全）</span></label>
+          <input id="article-tags" type="text" autocomplete="off" list="article-tag-list" data-article-input="tags" aria-describedby="article-tags-error" />
+          <datalist id="article-tag-list" data-article-tag-list></datalist>
+          <ul class="console-tag-chips" data-article-tag-chips aria-label="这篇文章的标签"></ul>
+          <p class="console-field-foot"><span class="console-field-error" id="article-tags-error" data-article-error="tags"></span></p>
+        </div>
+        <fieldset class="console-field" data-article-tag-names hidden>
+          <legend>标签的英文名<span class="console-muted">（英文版上线时用，写进 src/data/tags.json，所有文章共用）</span></legend>
+          <ul class="console-tag-names" data-article-tag-name-list></ul>
+        </fieldset>
+      </div>
+      <input type="file" accept="image/*" hidden tabindex="-1" aria-hidden="true" data-article-image-file />
+      <p class="console-fine" data-article-image-status role="status"></p>
+      <p class="console-fine" data-article-note></p>
+    </div>
+    <footer class="console-sheet-actions">
+      <button class="btn-fill" type="button" data-article-preview>预览</button>
+      <button class="btn-fill" type="button" data-article-history>历史</button>
+      <button class="btn-fill" type="button" data-article-discard>放弃修改</button>
+      <button class="btn-fill" type="button" data-article-visibility>下线</button>
+      <button class="btn-fill console-danger" type="button" data-article-delete>删除…</button>
+      <button class="btn-prominent" type="button" data-article-publish>发布这一项…</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="console-sheet console-preview-sheet" aria-labelledby="console-article-preview-title" data-article-preview-sheet data-preview-css={articlePreviewCss}>
+  <div class="console-sheet-body">
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-article-preview-title">预览文章</h2>
+        <p class="console-fine">和网站用同一套组件与样式；代码块不显示语法颜色，最终以网站为准。</p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-article-preview-close>关闭</button>
+    </header>
+    <div class="console-preview-controls">
+      <div class="console-segmented" role="radiogroup" aria-label="预览语言" data-article-preview-locale>
+        <button type="button" role="radio" value="zh" aria-checked="true">中文</button>
+        <button type="button" role="radio" value="en" aria-checked="false">English</button>
+      </div>
+      <div class="console-segmented" role="radiogroup" aria-label="预览宽度" data-article-preview-width>
+        <button type="button" role="radio" value="390" aria-checked="false">手机</button>
+        <button type="button" role="radio" value="768" aria-checked="false">平板</button>
+        <button type="button" role="radio" value="1440" aria-checked="true">桌面</button>
+      </div>
+      <p class="console-fine" data-article-preview-scale></p>
+    </div>
+    <p class="console-fine" data-article-preview-empty hidden></p>
+    <div class="console-preview-stage" data-article-preview-stage></div>
+  </div>
+</dialog>
+
+<dialog class="console-sheet console-history-sheet" aria-labelledby="console-article-history-title" data-article-history-sheet>
+  <div class="console-sheet-body">
+    <header class="console-sheet-head">
+      <div>
+        <h2 id="console-article-history-title" data-article-history-title>历史</h2>
+        <p class="console-fine">改过这篇文章的提交（中文和英文文件），从 GitHub 匿名读取。恢复的版本会先变成草稿，再走正常的发布。</p>
+      </div>
+      <button class="btn-fill console-sheet-done" type="button" data-article-history-close>关闭</button>
+    </header>
+    <p class="console-fine" data-article-history-state role="status"></p>
+    <ul class="group console-list" data-article-history-list></ul>
+    <div class="console-version" data-article-version hidden>
+      <div class="console-section-h">
+        <h3 data-article-version-title></h3>
+        <button class="btn-fill" type="button" data-article-version-back>返回列表</button>
+      </div>
+      <div class="console-version-files" data-article-version-files></div>
+      <footer class="console-sheet-actions">
+        <button class="btn-prominent" type="button" data-article-restore>恢复成这个版本</button>
+      </footer>
+    </div>
   </div>
 </dialog>
 

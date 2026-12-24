@@ -9,13 +9,15 @@
 // says so and checks: it reads the record and has the function look for the commit on main, and only says nothing was
 // committed once that is known. When the console guard holds a push back, it says why and waits for the owner's own
 // deploy, which carries the change. Closing the sheet changes nothing: the button and 发布记录 show where things are.
-import { duration, publishCopy as p } from './console-copy';
+import { articleCopy, duration, publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
 import { deployed, readProgress, type Job, type ReadError, type Run } from './console-github';
 import type { Answer, Kind, Publish, Publishing } from './console-publish';
 import type { List100 } from './console-list100';
 import { pageOf, type CuriositiesEditor, type PendingChange } from './console-curiosities';
 import type { AboutEditor } from './console-about';
+import type { ArticlesEditor } from './console-articles';
+import { describeArticle } from './console-article-items';
 import { sameGoal } from './console-publish';
 import { commitLink, el, external, formatter } from './console-dom';
 
@@ -33,6 +35,10 @@ type Options = {
   curiosities: CuriositiesEditor;
   /** 关于's editor, whose profile is published alongside them. */
   about: AboutEditor;
+  /** 文章's editor, whose articles are published alongside them. */
+  articles: ArticlesEditor;
+  /** Signs in again, for a deletion, which needs a sign-in within twelve hours; comes back to the console. */
+  reauth: () => void;
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
   repo: string;
   timeZone?: string;
@@ -43,13 +49,13 @@ export type PublishSheet = ReturnType<typeof startPublishSheet>;
 
 const retryable = new Set(['github_unavailable', 'supabase_unavailable', 'main_busy', 'busy', 'unanswered', 'stopped', 'not_started']);
 const unsure = new Set(['outcome_unknown', 'function_unreachable']);
-const kinds: Kind[] = ['list100', 'video', 'fact', 'profile'];
+const kinds: Kind[] = ['list100', 'video', 'fact', 'profile', 'article'];
 /** How the sheet names an item: kind:key. The Phase 2 function names a List100 goal by its ID alone. */
 const qualified = (key: string) => (key.includes(':') ? key : `list100:${key}`);
 const keyOf = (item: { kind: Kind; key: string }) => `${item.kind}:${item.key}`;
 /** The order the function lists changes in (content.ts): by kind, then by ID. */
 const byOrder = (a: PendingChange, b: PendingChange) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind)
-  || (a.kind === 'video' ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.kind === 'profile' ? 0 : Number(a.key) - Number(b.key));
+  || (a.kind === 'video' || a.kind === 'article' ? (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) : a.kind === 'profile' ? 0 : Number(a.key) - Number(b.key));
 /**
  * Why a publish or undo stopped, said for the items it concerns: the refusal of an image by name, and wording that
  * does not say 目标 when the items are not all List100 goals. `keys` are qualified (kind:key).
@@ -86,10 +92,10 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const progressNote = $(sheet, 'data-publish-progress-note');
   const actions = $(sheet, 'data-publish-actions');
   const { clock } = formatter(options.timeZone);
-  const { list100, curiosities, about, repo } = options;
+  const { list100, curiosities, about, articles, repo } = options;
 
   let selection = new Set<string>();
-  let marked: { keys: string[]; text: string; retry: boolean } | null = null;
+  let marked: { keys: string[]; text: string; retry: boolean; reauth?: boolean } | null = null;
   let attempt: { id: string; signature: string } | null = null;
   let track: Track | null = null;
   let sending = false;
@@ -111,6 +117,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     })),
     ...curiosities.pending(),
     ...about.pending(),
+    ...articles.pending(),
   ].sort(byOrder);
   const blocked = () => publishing.setup.state === 'ready' && (publishing.setup.bypass === 'never' || publishing.setup.bypass === 'pull_requests_only');
   const final = (outcome: Outcome) => outcome === 'live' || outcome === 'failed' || outcome === 'cancelled' || outcome === 'silent';
@@ -171,7 +178,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     title.textContent = '发布到网站';
     lede.textContent = items.length ? '勾选这次要上线的改动。提交后约 2 分钟上线；检查没有通过时，网站保持原样。' : '没有等待发布的改动。';
     itemList.replaceChildren(...items.map((item) => {
-      // A goal's box keeps the id the Phase 2 console gave it; a video's or fact's says its kind.
+      // A goal's box keeps the id the Phase 2 console gave it; a video's, fact's or article's says its kind.
       const id = item.kind === 'list100' ? `console-publish-${item.key}` : `console-publish-${item.kind}-${item.key}`;
       const box = el('input', { type: 'checkbox', id, checked: selection.has(keyOf(item)) }) as HTMLInputElement;
       box.addEventListener('change', () => {
@@ -181,9 +188,23 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       });
       const problem = item.problems[0];
       const flagged = marked?.keys.includes(keyOf(item));
+      // A live article published again may say it was updated today; off by default, for a typo needs no date.
+      const updated = item.kind === 'article' && item.change === 'edit' ? articles.updatedBox(item.key) : null;
+      let extra: HTMLElement | null = null;
+      if (updated?.shown) {
+        const updatedId = `console-publish-updated-${item.key}`;
+        const updatedBox = el('input', { type: 'checkbox', id: updatedId, checked: updated.checked, 'data-publish-updated': item.key }) as HTMLInputElement;
+        updatedBox.addEventListener('change', async () => {
+          updatedBox.disabled = true;
+          await articles.markUpdated(item.key, updatedBox.checked);
+          renderList();
+        });
+        extra = el('div', { class: 'console-check-sub' }, updatedBox, el('label', { for: updatedId }, articleCopy.updatedBox));
+      }
       return el('li', { class: 'console-check-item', 'data-problem': problem || flagged ? '' : undefined },
         box,
-        el('label', { for: id }, item.text, el('small', {}, item.checks), flagged ? el('small', { class: 'console-check-flag' }, marked!.text) : null));
+        el('label', { for: id }, item.text, el('small', {}, item.checks), flagged ? el('small', { class: 'console-check-flag' }, marked!.text) : null),
+        extra);
     }));
     if (!items.length) itemList.append(el('li', { class: 'console-empty-row' }, '所有改动都已经发布了。'));
     const chosen = items.filter((item) => selection.has(keyOf(item)));
@@ -195,7 +216,9 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     else showAlert('');
     const publish = action(`发布 ${chosen.length} 项`, () => void publishNow(), 'btn-prominent');
     (publish as HTMLButtonElement).disabled = !chosen.length || invalid || blocked() || sending;
-    setActions(action('取消', () => sheet.close()), marked?.retry ? action('重试', () => void publishNow()) : null, publish);
+    // A deletion refused for want of a recent sign-in: signing in again comes back here.
+    const reauth = marked?.reauth ? action('重新登录', () => options.reauth(), 'btn-fill') : null;
+    setActions(action('取消', () => sheet.close()), reauth, marked?.retry ? action('重试', () => void publishNow()) : null, publish);
   }
 
   /** A publish that stopped with a known result: the checklist again, the items it concerns marked. */
@@ -204,7 +227,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     if (!retryable.has(error)) attempt = null;
     const concerned = keys.map(qualified);
     // Without keys (main_invalid, say), what was chosen says which wording fits.
-    marked = { keys: concerned, text: failureText(error, detail, concerned.length ? concerned : pending().filter((item) => selection.has(keyOf(item))).map(keyOf)), retry: retryable.has(error) };
+    marked = { keys: concerned, text: failureText(error, detail, concerned.length ? concerned : pending().filter((item) => selection.has(keyOf(item))).map(keyOf)), retry: retryable.has(error), reauth: error === 'reauth_required' };
     renderList();
   }
 
@@ -216,6 +239,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     await list100.flush();
     await curiosities.flush();
     await about.flush();
+    await articles.flush();
     const chosen = pending().filter((item) => selection.has(keyOf(item)));
     if (!chosen.length || chosen.some((item) => item.problems.length)) {
       sending = false;
@@ -407,9 +431,11 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     progressNote.textContent = t.note;
     const record = publishing.publishes.find((item) => item.id === t.publishId);
     const log = run && (t.outcome === 'failed' || t.outcome === 'cancelled' || t.outcome === 'blocked') ? link(run.url, '查看日志') : null;
-    // 关于 is the home page; otherwise the page of the first kind that is not List100's.
-    const shows = record?.items.some((item) => item.kind === 'profile') ? pageOf.profile
-      : record?.items.some((item) => item.kind === 'video' || item.kind === 'fact') ? pageOf.video : pageOf.list100;
+    // An article that stays live is its own page; 关于 is the home page; otherwise the page of the first kind that is not List100's.
+    const article = record?.items.find((item) => item.kind === 'article' && item.after && item.change !== 'hide');
+    const shows = article ? `/blog/${article.key}/` : record?.items.some((item) => item.kind === 'article') ? '/blog/'
+      : record?.items.some((item) => item.kind === 'profile') ? pageOf.profile
+        : record?.items.some((item) => item.kind === 'video' || item.kind === 'fact') ? pageOf.video : pageOf.list100;
     const page = t.outcome === 'live' ? link(`${shows}?v=${(run?.sha ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
     const canRerun = t.outcome === 'failed' && t.kind === 'publish' && run?.sha === t.sha && record?.status === 'committed' && !record.rerun_at;
     const canUndo = (t.outcome === 'failed' || t.outcome === 'cancelled') && t.kind === 'publish' && record?.status === 'committed';
@@ -481,11 +507,14 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   async function undo(publishId: string) {
     const record = publishing.publishes.find((item) => item.id === publishId);
     if (!record || record.status !== 'committed') return;
-    const named = (item: Publish['items'][number]) => (item.kind === 'video' ? `视频《${(item.after as { zh?: { title?: string } }).zh?.title ?? item.key}》` : item.kind === 'fact' ? `小知识 #${item.key}` : `#${item.key}`);
+    const named = (item: Publish['items'][number]) => (item.kind === 'video' ? `视频《${(item.after as { zh?: { title?: string } }).zh?.title ?? item.key}》`
+      : item.kind === 'fact' ? `小知识 #${item.key}` : item.kind === 'article' ? describeArticle(item).replace(/^[^《]*/, '文章') : `#${item.key}`);
     const adds = record.items.filter((item) => !item.before).map(named);
     const covers = record.items.some((item) => item.kind === 'video' && (!item.before || (item.before as { cover?: string }).cover !== (item.after as { cover?: string }).cover));
     const avatar = record.items.some((item) => item.kind === 'profile' && !sameGoal((item.before as { avatar?: unknown } | null)?.avatar, (item.after as { avatar?: unknown }).avatar));
-    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失；如果之后删除它的草稿，编号就会空出来。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}${avatar ? '这次上传的头像文件会留在仓库里，网站上不再用到；换回的旧头像还在原处。' : ''}`;
+    const deleted = record.items.filter((item) => item.kind === 'article' && item.change === 'delete').map(named);
+    const articleImages = record.items.some((item) => item.kind === 'article' && item.before && item.after);
+    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失${record.items.some((item) => item.kind === 'article' && !item.before) ? '（新文章的图片文件夹一起删掉）' : ''}；如果之后删除它的草稿，编号就会空出来。` : ''}${deleted.length ? `删掉的 ${deleted.join('、')} 会连同图片一起回来，仍是下线状态。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}${avatar ? '这次上传的头像文件会留在仓库里，网站上不再用到；换回的旧头像还在原处。' : ''}${articleImages ? '这次文章新加的图片会留在仓库里，撤回后的文章不再用到它们。' : ''}`;
     if (!(await options.confirm(question, '撤回', '取消'))) return;
     if (!sheet.open) sheet.showModal();
     clearTimeout(track?.timer);
@@ -505,7 +534,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     else {
       track = null;
       const error = answer.ok ? 'function_unreachable' : answer.error;
-      const name = (key: string) => { const [kind, id] = qualified(key).split(/:(.*)/s); return kind === 'video' ? `视频 ${id}` : kind === 'fact' ? `小知识 #${id}` : kind === 'profile' ? '关于' : `#${id}`; };
+      const name = (key: string) => { const [kind, id] = qualified(key).split(/:(.*)/s); return kind === 'video' ? `视频 ${id}` : kind === 'fact' ? `小知识 #${id}` : kind === 'profile' ? '关于' : kind === 'article' ? `文章 ${id}` : `#${id}`; };
       const keys = !answer.ok && answer.keys?.length ? `（${answer.keys.map(name).join('、')}）` : '';
       marked = null;
       renderList();

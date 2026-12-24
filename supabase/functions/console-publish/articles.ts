@@ -89,7 +89,7 @@ export type SiteState = {
   names: Record<string, TagName>;
 };
 /** What the site would publish, for checking links: which articles, translations, tags and English tag addresses. */
-export function siteContext(state: SiteState, slug: string, images: Iterable<string>): SiteContext {
+export function siteContext(state: SiteState, images: Iterable<string>): SiteContext {
   const publishedSlugs = new Set<string>();
   const translated = new Set<string>();
   const tags = new Set<string>();
@@ -257,15 +257,15 @@ export function siteProblems(input: {
     if (!change.after) continue;
     const folder = (input.folders[articlePaths(change.key).folder] ?? []).map((file) => file.name);
     const images = new Set([...folder, ...articleImages(change.after).filter((name) => postImages.name.test(name))]);
-    const problems = articleProblems(change.after, siteContext(state, change.key, images), input.names);
+    const problems = articleProblems(change.after, siteContext(state, images), input.names);
     if (problems.length) return { ok: false, error, keys: [articleKey(change.key)], detail: problemDetail(problems[0]) };
     // An image main lacks under a name the console never gives cannot come from an upload.
     const named = articleImages(change.after).find((name) => !folder.includes(name) && !postImages.name.test(name));
     if (named) return { ok: false, error, keys: [articleKey(change.key)], detail: 'image_path' };
   }
   // Pages the publish takes away: an article no longer published or translated, a tag no article carries any more.
-  const before = siteContext({ articles: new Map([...input.library].map(([slug, article]) => [slug, article])), names: input.names }, '', []);
-  const after = siteContext(state, '', []);
+  const before = siteContext({ articles: new Map([...input.library].map(([slug, article]) => [slug, article])), names: input.names }, []);
+  const after = siteContext(state, []);
   const gone = [
     ...[...before.published].filter((slug) => !after.published.has(slug)).map((slug) => ({ path: `/blog/${slug}`, slug })),
     ...[...before.translated].filter((slug) => !after.translated.has(slug)).map((slug) => ({ path: `/en/blog/${slug}`, slug })),
@@ -289,7 +289,7 @@ export function siteProblems(input: {
       const mentions = (text: string) => gone.some((item) => text.includes(item.path) || text.includes(encodeURI(item.path)));
       if (!texts.some(mentions)) continue;
       const folder = (input.folders[articlePaths(slug).folder] ?? []).map((file) => file.name);
-      const problems = articleProblems({ slug, zh: article.zh, en: article.en }, siteContext(state, slug, folder), input.names)
+      const problems = articleProblems({ slug, zh: article.zh, en: article.en }, siteContext(state, folder), input.names)
         .filter((problem) => problem.code === 'site_link');
       if (problems.length) {
         const target = gone.find((item) => item.slug && problems.some((problem) => problem.detail?.includes(item.slug)));

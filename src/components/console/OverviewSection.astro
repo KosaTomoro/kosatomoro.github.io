@@ -15,7 +15,7 @@ const { posts } = Astro.props;
 const translated = posts.filter((post) => post.translation).length;
 const status = (value: string) => lifeList.filter((item) => item.status === value).length;
 const tiles = [
-  { id: 'articles', icon: 'doc', name: sectionCopy.articles.name, value: posts.length, unit: '篇已上线',
+  { id: 'articles', hook: 'articles', icon: 'doc', name: sectionCopy.articles.name, value: posts.length, unit: '篇已上线',
     note: posts.length ? `${translated} 篇有英文版` : '还没有上线的文章' },
   { id: 'ideas', icon: 'lightbulb', name: sectionCopy.ideas.name, unit: '条已发布' },
   { id: 'curiosities', hook: 'videos', icon: 'sparkles', name: '影像', value: orderedVideos.length, unit: '支已上线',
@@ -63,7 +63,7 @@ const tiles = [
     {tiles.map((tile) => (
       <li><a class="console-tile" href={`#${tile.id}`}>
         <span class="console-tile-h"><Icon name={tile.icon} size={17} />{tile.name}</span>
-        {/* The counts that follow main once the console has read it: data-list100-, data-videos- and data-facts-tile-count. */}
+        {/* The counts that follow main once the console has read it: data-articles-, data-list100-, data-videos- and data-facts-tile-count. */}
         {tile.id === 'ideas'
           ? <strong><span data-ideas-published>–</span><span class="console-unit">{tile.unit}</span></strong>
           : 'hook' in tile

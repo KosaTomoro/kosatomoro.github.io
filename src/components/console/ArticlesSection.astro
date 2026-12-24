@@ -1,5 +1,7 @@
 ---
-// Articles, read-only until their phase: what is live, newest first, each with its public pages.
+// 文章: the articles. Until publishing is set up (and while the publish function or the database is a step behind) the
+// read-only list below shows what is live, newest first, and the notice says which update is missing; then
+// src/lib/console-articles.ts swaps in the editor, whose list it draws itself from main and the drafts.
 import Icon from '../Icon.astro';
 import { categoryName } from '../../i18n';
 import { consoleCopy as c } from '../../lib/console-copy';
@@ -8,23 +10,41 @@ interface Props { posts: Post[] }
 const { posts } = Astro.props;
 const translated = posts.filter((post) => post.translation).length;
 ---
-<section class="console-section" id="articles" data-section="articles" aria-labelledby="console-title" hidden>
-  <p class="console-later">{c.readOnly}</p>
-  <div class="console-section-h">
-    <h2>已上线 {posts.length} 篇 · {translated} 篇有英文版</h2>
-    <a class="text-link chev" href="/blog/" target="_blank" rel="noopener noreferrer">文章列表<span class="sr-only">{c.newWindow}</span></a>
+<section class="console-section" id="articles" data-section="articles" data-articles aria-labelledby="console-title" hidden>
+  <p class="console-later" data-articles-notice role="status">{c.readOnly}</p>
+  <div data-articles-static>
+    <div class="console-section-h">
+      <h2>已上线 {posts.length} 篇 · {translated} 篇有英文版</h2>
+      <a class="text-link chev" href="/blog/" target="_blank" rel="noopener noreferrer">文章列表<span class="sr-only">{c.newWindow}</span></a>
+    </div>
+    {posts.length ? (
+      <ul class="group console-list">
+        {posts.map((post) => (
+          <li class="console-row">
+            <div class="console-row-main">
+              <h3><a href={postUrl(post, 'zh')} target="_blank" rel="noopener noreferrer">{post.data.title}<span class="sr-only">{c.newWindow}</span></a></h3>
+              <p class="console-meta"><time datetime={post.data.date}>{dateLabel(post.data.date)}</time><span>{categoryName(post.data.category, 'zh')}</span><span>{post.translation ? '有英文版' : '仅中文'}</span></p>
+            </div>
+            {post.translation && <a class="console-chip" href={postUrl(post, 'en')} target="_blank" rel="noopener noreferrer" lang="en">English<Icon name="arrow-up-right" size={11} /><span class="sr-only">{c.newWindow}</span></a>}
+          </li>
+        ))}
+      </ul>
+    ) : <div class="empty-state"><p>还没有上线的文章。</p></div>}
   </div>
-  {posts.length ? (
-    <ul class="group console-list">
-      {posts.map((post) => (
-        <li class="console-row">
-          <div class="console-row-main">
-            <h3><a href={postUrl(post, 'zh')} target="_blank" rel="noopener noreferrer">{post.data.title}<span class="sr-only">{c.newWindow}</span></a></h3>
-            <p class="console-meta"><time datetime={post.data.date}>{dateLabel(post.data.date)}</time><span>{categoryName(post.data.category, 'zh')}</span><span>{post.translation ? '有英文版' : '仅中文'}</span></p>
-          </div>
-          {post.translation && <a class="console-chip" href={postUrl(post, 'en')} target="_blank" rel="noopener noreferrer" lang="en">English<Icon name="arrow-up-right" size={11} /><span class="sr-only">{c.newWindow}</span></a>}
-        </li>
-      ))}
-    </ul>
-  ) : <div class="empty-state"><p>还没有上线的文章。</p></div>}
+
+  <div data-articles-editor hidden>
+    <div class="console-section-h">
+      <h2 data-articles-summary>文章</h2>
+      <div class="console-head-actions">
+        <a class="text-link chev" href="/blog/" target="_blank" rel="noopener noreferrer">文章列表<span class="sr-only">{c.newWindow}</span></a>
+        <button class="btn-fill" type="button" data-article-add><Icon name="plus" size={15} />写新文章</button>
+      </div>
+    </div>
+    <p class="console-fine console-list-hint">按日期从新到旧，和网站上一样。没有发布过的草稿排在最前面。</p>
+    <ul class="group console-list" data-article-list></ul>
+    <div data-articles-deleted-wrap hidden>
+      <div class="console-section-h"><h2>最近删除的文章草稿</h2></div>
+      <ul class="group console-list" data-articles-deleted></ul>
+    </div>
+  </div>
 </section>

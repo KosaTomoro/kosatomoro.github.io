@@ -27,16 +27,19 @@ export type RenderOptions = {
   slug?: string;
   /** Sätteri's own output, for comparing: no heading ids, code blocks as <pre><code class="language-…">. */
   plain?: boolean;
+  /**
+   * For the console's preview, whose page allows no style attributes: table cells carry data-align (the console sets
+   * the alignment through the DOM) and code blocks no inline colours.
+   */
+  preview?: boolean;
 };
 
 // --- Characters -------------------------------------------------------------------------------------------------
 const C_TAB = 9;
-const C_NEWLINE = 10;
 const C_SPACE = 32;
 const isSpaceOrTab = (code: number) => code === C_SPACE || code === C_TAB;
 const unicodeWhitespace = /[\t\n\f\r \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/;
 const unicodePunctuation = /[\p{P}\p{S}]/u;
-const asciiPunctuation = /^[!-/:-@[-`{-~]$/;
 const escapable = /^[!"#$%&'()*+,./:;<=>?@[\\\]^_`{|}~-]/;
 
 export const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -553,7 +556,6 @@ class BlockParser {
   }
 
   incorporate(input: string) {
-    let allMatched = true;
     let container: Block = this.doc;
     this.oldtip = this.tip;
     this.offset = 0;
@@ -570,7 +572,6 @@ class BlockParser {
       const result = this.continues(container);
       if (result === 1) {
         container = container.parent!;
-        allMatched = false;
         break;
       }
       if (result === 2) {
@@ -1544,7 +1545,8 @@ class Renderer {
     if (this.options.plain) return `<pre><code${language ? ` class="language-${escapeAttribute(language)}"` : ''}>${escapeText(text)}</code></pre>\n`;
     // Shiki's wrapper, as the page has it, with the text in the foreground colour (the preview has no syntax colours).
     const shown = text.replace(/\n$/, '').split('\n').map((line) => `<span class="line">${escapeText(line)}</span>`).join('\n');
-    return `<pre class="astro-code css-variables" style="background-color:var(--astro-code-background);color:var(--astro-code-foreground); overflow-x: auto;" tabindex="0" data-language="${escapeAttribute(language || 'plaintext')}"><code>${shown}</code></pre>\n`;
+    const style = this.options.preview ? '' : ' style="background-color:var(--astro-code-background);color:var(--astro-code-foreground); overflow-x: auto;"';
+    return `<pre class="astro-code css-variables"${style} tabindex="0" data-language="${escapeAttribute(language || 'plaintext')}"><code>${shown}</code></pre>\n`;
   }
 
   list(block: Block) {
@@ -1602,7 +1604,7 @@ class Renderer {
   table(block: Block) {
     const align = block.align!;
     const cell = (tag: string, text: string, index: number, number: number) => {
-      const style = align[index] ? ` style="text-align: ${align[index]}"` : '';
+      const style = !align[index] ? '' : this.options.preview ? ` data-align="${align[index]}"` : ` style="text-align: ${align[index]}"`;
       return `<${tag}${style}>${this.renderInlines(finishInlines(this.inline.parse(text, [number])))}</${tag}>\n`;
     };
     const header = tableCells(block.lines[0]);

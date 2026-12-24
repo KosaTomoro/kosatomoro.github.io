@@ -12,11 +12,11 @@ import {
 import { applyDrafts, avatarChange, avatarFiles, commitMessage, hasTrailer, kinds, qualify, stable, undoChanges, type Change, type Draft } from './content.ts';
 import {
   applyArticles, articleImages, articleKey, articlePaths, goalsAfter, libraryFrom, parseTags, siteProblems, summarize, tagsText, undoArticle,
-  type ArticleChange, type ArticleDraft, type Library,
+  type ArticleChange, type ArticleDraft,
 } from './articles.ts';
 import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode } from './github.ts';
 import { checkAvatar, checkCover, checkPostImage } from './images.ts';
-import { checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, type LifeItem, type Profile, type TagName, type Video } from '../_shared/content-schema.ts';
+import { checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, type LifeItem, type Profile, type Video } from '../_shared/content-schema.ts';
 
 export type HandlerOptions = {
   /** The function's environment: SUPABASE_URL and its publishable key, and the App's ID and private key. */

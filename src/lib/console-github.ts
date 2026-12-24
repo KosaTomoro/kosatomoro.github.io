@@ -201,3 +201,52 @@ export async function readProgress(repo: string, sha: string, held = false): Pro
   try { localStorage.removeItem(blockKey); } catch {}
   return { runs, run: followed, remaining: limits.remaining, reset: limits.reset };
 }
+
+/** A commit that changed a file, as an article's history lists it. */
+export type FileCommit = { sha: string; headline: string; date: string; author: string | null; console: boolean };
+
+/**
+ * The commits on main that changed any of these files (an article's Chinese and English files), newest first: one
+ * anonymous request a file, like the overview's. Answers stay in memory for the page's life, since a commit never
+ * changes; a list is read again after a minute, when main may have moved on.
+ */
+const fileHistories = new Map<string, { at: number; commits: FileCommit[] }>();
+export async function readFileHistory(repo: string, paths: string[]): Promise<FileCommit[]> {
+  if (blockedUntil() > Date.now()) throw { kind: 'rate-limited', reset: blockedUntil() } satisfies ReadError;
+  const limits: Limits = { remaining: null, reset: null };
+  const all = new Map<string, FileCommit>();
+  for (const path of paths) {
+    const cached = fileHistories.get(`${repo}:${path}`);
+    let commits = cached && Date.now() - cached.at < freshFor ? cached.commits : null;
+    if (!commits) {
+      const response = await get(`/repos/${repo}/commits?sha=main&per_page=30&path=${encodeURIComponent(path)}`, limits);
+      const raw = await response.json() as { sha: string; commit: { message: string; author?: { date?: string } }; author?: { login?: string } | null }[];
+      commits = raw.map((item) => ({
+        sha: item.sha, headline: item.commit.message.split('\n')[0], date: item.commit.author?.date ?? '',
+        author: item.author?.login ?? null, console: /^(?:Publish from console|Undo console publish):/.test(item.commit.message),
+      }));
+      fileHistories.set(`${repo}:${path}`, { at: Date.now(), commits });
+    }
+    for (const commit of commits) all.set(commit.sha, commit);
+  }
+  return [...all.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** A file as it was in a commit, read raw and anonymously; null when the commit does not have it. */
+const versions = new Map<string, string | null>();
+export async function readFileAt(repo: string, sha: string, path: string): Promise<string | null> {
+  const key = `${repo}:${sha}:${path}`;
+  if (versions.has(key)) return versions.get(key)!;
+  if (blockedUntil() > Date.now()) throw { kind: 'rate-limited', reset: blockedUntil() } satisfies ReadError;
+  const limits: Limits = { remaining: null, reset: null };
+  let text: string | null;
+  try {
+    const response = await get(`/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${sha}`, limits, 'application/vnd.github.raw+json');
+    text = await response.text();
+  } catch (error) {
+    if ((error as ReadError).kind === 'http' && (error as { status: number }).status === 404) text = null;
+    else throw error;
+  }
+  versions.set(key, text);
+  return text;
+}

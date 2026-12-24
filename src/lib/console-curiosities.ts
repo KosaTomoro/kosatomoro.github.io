@@ -963,7 +963,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
   };
 }
 
-export const pageOf: Record<Kind, string> = { list100: '/list-100/', video: '/curiosities/', fact: '/curiosities/', profile: '/zh/' };
+export const pageOf: Record<Kind, string> = { list100: '/list-100/', video: '/curiosities/', fact: '/curiosities/', profile: '/zh/', article: '/blog/' };
 export const describeChange = (item: { kind: Kind; change: ChangeKind; before: unknown; after: unknown }) =>
   item.kind === 'video' ? describeVideo(item.change, item.before as Video | null, item.after as Video)
     : describeFact(item.change, item.before as Curiosity | null, item.after as Curiosity);

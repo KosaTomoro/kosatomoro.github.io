@@ -170,6 +170,6 @@ export const nextFactId = (items: Item<Curiosity>[]) => Math.max(0, ...items.map
 
 /** The commit message's line for a change (supabase/functions/console-publish/content.ts writes the same). */
 export function commitLine(kind: 'video' | 'fact', key: string, change: ChangeKind) {
-  const word = { add: 'add', edit: 'edit', status: 'edit', hide: 'take offline', show: 'put back online' }[change];
+  const word = { add: 'add', edit: 'edit', status: 'edit', hide: 'take offline', show: 'put back online', delete: 'delete' }[change];
   return `- ${kind === 'video' ? `Video ${key}` : `Fact #${key}`}: ${word}`;
 }
