@@ -286,7 +286,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
           el('span', {}, row.state === 'offline' ? t.states.offline : row.state === 'draft' ? t.states.draft : english),
           ...marks.filter((word) => word !== t.states.draft || row.state !== 'draft').map((word) => el('span', { class: 'console-mark' }, word)),
           row.summary && !row.summary.readable ? el('span', { class: 'console-mark' }, '只能在 GitHub 上编辑') : null);
-        return el('li', { class: 'console-row console-item console-article-row', 'data-article-key': row.slug, 'data-article-state': row.state },
+        return el('li', { class: 'console-row console-item console-article-row', 'data-article-key': row.slug, 'data-article-status': row.state },
           el('span', { class: 'console-check', 'aria-hidden': 'true' }),
           el('div', { class: 'console-row-main' }, el('h3', {}, open), meta,
             el('p', { class: 'console-meta console-slug', lang: 'en' }, `/blog/${row.slug}/`)));

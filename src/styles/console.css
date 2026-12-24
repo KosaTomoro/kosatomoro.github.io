@@ -336,10 +336,10 @@ button.text-link.console-about-remove { padding: 0; font-size: var(--fs-sm); }
 /* 文章: the list's marks follow List100's circles (empty a draft, half a change, gold live, dashed offline); the sheet is
    wider, its body a monospace Markdown box under a row of tools, with the problems below it by line. */
 .console-article-row { --sep: 52px; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-.console-article-row[data-article-state='changed'] .console-check { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 0); }
-.console-article-row[data-article-state='live'] .console-check { border-color: var(--gold); background: var(--gold); }
-.console-article-row[data-article-state='offline'] .console-check, .console-article-row[data-article-state='deleting'] .console-check { border-style: dashed; }
-.console-article-row[data-article-state='deleting'] h3 { text-decoration: line-through; text-decoration-thickness: 1px; }
+.console-article-row[data-article-status='changed'] .console-check { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 0); }
+.console-article-row[data-article-status='live'] .console-check { border-color: var(--gold); background: var(--gold); }
+.console-article-row[data-article-status='offline'] .console-check, .console-article-row[data-article-status='deleting'] .console-check { border-style: dashed; }
+.console-article-row[data-article-status='deleting'] h3 { text-decoration: line-through; text-decoration-thickness: 1px; }
 .console-slug { font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .console-article-sheet { width: min(900px, 100% - 32px); }
 .console-article-tabs { justify-self: start; }
