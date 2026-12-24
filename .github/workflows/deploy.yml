@@ -29,16 +29,18 @@ jobs:
         with:
           # The console guard compares the push with the commit the site was last deployed from.
           fetch-depth: 0
-      # The owner's console publishes as a GitHub App, which may change only the files its publish function writes
-      # (supabase/functions/console-publish/config.ts; tests/console-guard.test.mjs keeps the two lists equal). A run
-      # started by any bot, other than a pull request's, deploys only if every change on main since the last successful
-      # deploy, in every commit and as a whole, is within that list: however the changes were split into pushes, and
-      # whether the runs of earlier pushes failed, were cancelled, replaced in the queue or run again. The last deploy
-      # comes from GitHub's deployment records for github-pages, counting only those GitHub Actions made for this
-      # workflow's deploy job (another app or a token can add records, which are ignored; removing one only widens what
-      # is checked); the commit comes from GitHub, and this file cannot be changed by an app without the Workflows
-      # permission. Nothing a push can change (paths aside, which are what is checked) is trusted, and the step runs
-      # before npm ci, so nothing from the push runs first. When it cannot tell, it fails. The same holds for every other
+      # The owner's console publishes as a GitHub App, which may change only what its publish function writes
+      # (supabase/functions/console-publish/config.ts; tests/console-guard.test.mjs keeps the two equal): three data
+      # files, added or changed as plain files, and new video covers, each only ever added, never changed or removed,
+      # named <YouTube ID>-<12 hex digits>.webp or .jpg, a plain file of 500 KB at most that is the whole WebP or JPEG its
+      # name says. A run started by any bot, other than a pull request's, deploys only if every change on main since the
+      # last successful deploy, in every commit and as a whole, is within that: however the changes were split into
+      # pushes, and whether the runs of earlier pushes failed, were cancelled, replaced in the queue or run again. The
+      # last deploy comes from GitHub's deployment records for github-pages, counting only those GitHub Actions made for
+      # this workflow's deploy job (another app or a token can add records, which are ignored; removing one only widens
+      # what is checked); the commit comes from GitHub, and this file cannot be changed by an app without the Workflows
+      # permission. Nothing a push can change is trusted but its paths and files, which are what is checked, and the step
+      # runs before npm ci, so nothing from the push runs first. When it cannot tell, it fails. The same holds for every other
       # app on protect-main's bypass list that lacks the Workflows permission: a change outside the list that one pushes
       # lands on main, and no run a bot starts deploys it. Runs a person starts (Run workflow, or merging a pull request)
       # are left as they are: such a run deploys whatever is on main, which is how the owner puts main live again, and
@@ -54,7 +56,10 @@ jobs:
         run: |
           # console-guard:start
           set -euo pipefail
-          allowed=(src/data/list100.json)
+          allowed=(src/data/list100.json src/data/videos.json src/data/curiosities.json)
+          covers=public/images/videos
+          cover_name='^public/images/videos/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$'
+          cover_max=512000
           fail() { echo "::error title=Console guard::$1"; exit 1; }
           yours="If you want them live (a pull request whose run failed, was cancelled or was replaced in the queue, or a push you trust from another app), deploy main yourself: Actions, Check and deploy blog, Run workflow on main. That run deploys everything on main, the console's commits included. Otherwise revert them in a pull request."
           [[ "$EVENT" == push ]] || fail "A bot may only push; this run was started by $EVENT."
@@ -76,18 +81,47 @@ jobs:
           git merge-base --is-ancestor "$live" "$AFTER" || fail "The commit the site was last deployed from (${live:0:7}) is not in this push's history."
           merge="$(git rev-list --min-parents=2 "$live..$AFTER" | head -n 1)"
           [[ -z "$merge" ]] || fail "Since the last deploy (${live:0:7}), main has a merge commit (${merge:0:7}), which a run started by a bot does not deploy. $yours"
+          # One change, as git's raw diff gives it, against the rule above; what breaks it goes into reasons. Paths git
+          # quotes (unusual characters) match nothing allowed, so they are refused.
+          blob="$(mktemp)"
+          reasons=()
+          inspect() {
+            local status="$1" mode="$2" sha="$3" path="$4" size head
+            if printf '%s\n' "${allowed[@]}" | grep -qxF -- "$path"; then
+              [[ "$status" == [AM] && "$mode" == 100644 ]] || reasons+=("$path may only be added or changed, as a plain file")
+            elif [[ "$path" == "$covers/"* ]]; then
+              if [[ "$status" != A ]]; then reasons+=("$path: a cover is only ever added, never changed or removed")
+              elif ! [[ "$path" =~ $cover_name ]]; then reasons+=("$path is not named as the console names covers")
+              elif [[ "$mode" != 100644 ]]; then reasons+=("$path must be a plain file")
+              else
+                size="$(git cat-file -s "$sha")"
+                git cat-file blob "$sha" > "$blob"
+                head="$(od -An -tx1 -N 12 "$blob" | tr -d ' \n')"
+                if (( size > cover_max )); then reasons+=("$path is larger than 500 KB")
+                elif [[ "$path" == *.webp ]] && ! { [[ "$head" =~ ^52494646[0-9a-f]{8}57454250$ ]] && (( 16#${head:14:2}${head:12:2}${head:10:2}${head:8:2} + 8 == size )); }; then
+                  reasons+=("$path is not a whole WebP file")
+                elif [[ "$path" == *.jpg ]] && ! [[ "$head" == ffd8ff* && "$(tail -c 2 "$blob" | od -An -tx1 | tr -d ' \n')" == ffd9 ]]; then
+                  reasons+=("$path is not a whole JPEG file")
+                fi
+              fi
+            else
+              reasons+=("$path is outside the console's files")
+            fi
+          }
+          check() {
+            local meta path mode sha status
+            reasons=()
+            while IFS=$'\t' read -r meta path; do
+              read -r _ mode _ sha status <<< "${meta#:}"
+              inspect "$status" "$mode" "$sha" "$path"
+            done
+            (( ${#reasons[@]} == 0 )) || fail "Since the last deploy (${live:0:7}), $1 what a run started by a bot may not deploy: $(IFS=';'; echo "${reasons[*]}"). $yours"
+          }
           for commit in $(git rev-list --reverse "$live..$AFTER"); do
-            outside="$(git diff-tree --no-commit-id --no-renames --name-only -r "$commit" | grep -vxF -f <(printf '%s\n' "${allowed[@]}") || true)"
-            [[ -z "$outside" ]] || fail "Since the last deploy (${live:0:7}), commit ${commit:0:7} changes files outside the console's list: $(echo $outside). A run started by a bot does not deploy them. $yours"
+            check "commit ${commit:0:7} changes" < <(git diff-tree --no-commit-id --no-renames --raw -r "$commit")
           done
-          changed="$(git diff --no-renames --name-only "$live" "$AFTER")"
-          outside="$(printf '%s\n' "$changed" | grep -vxF -f <(printf '%s\n' "${allowed[@]}") | grep . || true)"
-          [[ -z "$outside" ]] || fail "Since the last deploy (${live:0:7}), main changes files outside the console's list: $(echo $outside). $yours"
-          for path in "${allowed[@]}"; do
-            grep -qxF "$path" <<< "$changed" || continue
-            [[ "$(git ls-tree "$AFTER" -- "$path" | cut -d' ' -f1)" == 100644 ]] || fail "$path must stay a plain file."
-          done
-          echo "Since the last deploy (${live:0:7}), main changes only: $(echo $changed)"
+          check "main changes" < <(git diff --no-renames --raw "$live" "$AFTER")
+          echo "Since the last deploy (${live:0:7}), main changes only: $(echo $(git diff --no-renames --name-only "$live" "$AFTER"))"
           # console-guard:end
       - uses: actions/setup-node@v7
         with:

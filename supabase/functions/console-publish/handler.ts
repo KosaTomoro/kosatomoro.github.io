@@ -1,13 +1,15 @@
 // The console's publish function (a Supabase Edge Function; index.ts serves it). For the signed-in owner only, it
 // reads what is on main, publishes the owner's drafts as one commit by the console's GitHub App, takes a publish back,
-// and runs a failed check again once. It acts on the database as the owner, with the owner's own session and the
-// project's publishable key, so row level security applies and no secret Supabase key is used. It writes only the
-// files in config.ts's allowlist, checks content with the site's own rules, and refuses a goal changed on main since
-// its draft was started. Answers and logs carry short codes only: no key, token, GitHub message or draft text.
-import { allowedPaths as defaultAllowedPaths, branch, kindPaths, repository, siteOrigin, type Kind } from './config.ts';
-import { applyList100, commitMessage, hasTrailer, isPublishedArticle, undoList100, type Change, type Draft } from './content.ts';
-import { createGitHub, GitHubError, type GitHub, type GitHubCode } from './github.ts';
-import { checkLifeList } from '../_shared/content-schema.ts';
+// and runs a failed check again once. It acts on the database and on Storage as the owner, with the owner's own
+// session and the project's publishable key, so row level security applies and no secret Supabase key is used. It
+// writes only the data files in config.ts's allowlist and new covers under its cover rule, checks content with the
+// site's own rules and every cover from its bytes, and refuses an item changed on main since its draft was started.
+// Answers and logs carry short codes only: no key, token, GitHub message or draft text.
+import { allowedPaths as defaultAllowedPaths, branch, covers, kindPaths, repository, siteOrigin, uploadBucket, version, type Kind } from './config.ts';
+import { applyDrafts, commitMessage, hasTrailer, isPublishedArticle, kinds, qualify, undoChanges, type Change, type Draft } from './content.ts';
+import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode } from './github.ts';
+import { checkCover } from './images.ts';
+import { checkCuriosities, checkLifeList, checkVideos, type Video } from '../_shared/content-schema.ts';
 
 export type HandlerOptions = {
   /** The function's environment: SUPABASE_URL and its publishable key, and the App's ID and private key. */
@@ -18,6 +20,8 @@ export type HandlerOptions = {
   origins?: readonly string[];
   allowedPaths?: readonly string[];
   now?: () => number;
+  /** Tests only: how long an unanswered commit must be past before main's silence counts as nothing committed. */
+  settleAfter?: number;
   log?: (entry: Record<string, string>) => void;
 };
 
@@ -40,7 +44,7 @@ const statuses: Record<Code, number> = {
   invalid_content: 422, path_not_allowed: 422, outcome_unknown: 502,
 };
 
-/** Why an action stopped: a code, the goals it concerns, and for a commit that was made, its oid. */
+/** Why an action stopped: a code, the items it concerns, and for a commit that was made, its oid. */
 class Stop extends Error {
   code: Code;
   keys: string[];
@@ -74,6 +78,15 @@ const toStop = (error: unknown) =>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const recordColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,undo_base_sha,reason,rerun_at,created_at,updated_at';
 const maxBody = 16_384;
+/** Where the site serves the cover folder's files: /images/videos/<name>. */
+const coverPrefix = `/${covers.folder.replace(/^public\//, '')}/`;
+const coverName = (path: string) => (path.startsWith(coverPrefix) ? path.slice(coverPrefix.length) : '');
+/**
+ * GitHub ends an API request after ten seconds, so a commit it was asked for is made within seconds or not at all. Main
+ * not showing it two minutes after the record last changed is taken as known: the rest of the wait is margin for
+ * GitHub's replicas and for clocks. Until then a commit not found is not known to be missing.
+ */
+const defaultSettleAfter = 2 * 60_000;
 
 type PublishRecord = {
   id: string; status: string; items: unknown; drafts: unknown; base_sha: string | null; commit_sha: string | null;
@@ -132,6 +145,35 @@ function database(url: string, key: string, token: string, fetcher: typeof fetch
   return {
     rpc: <T>(name: string, args: Record<string, unknown>) => request<T>('POST', `/rest/v1/rpc/${name}`, args),
     select: <T>(path: string) => request<T>('GET', `/rest/v1/${path}`),
+    /** A cover waiting in the uploads bucket, read as the owner may read it: its bytes, or null when it is not there. */
+    async upload(name: string): Promise<Uint8Array | null> {
+      let response: Response;
+      try {
+        response = await fetcher(`${url}/storage/v1/object/authenticated/${uploadBucket}/covers/${name}`, {
+          headers: { apikey: key, authorization: `Bearer ${token}` },
+        });
+      } catch {
+        throw new Stop('supabase_unavailable');
+      }
+      if (response.status >= 500) throw new Stop('supabase_unavailable');
+      if (!response.ok) return null;
+      try {
+        return new Uint8Array(await response.arrayBuffer());
+      } catch {
+        throw new Stop('supabase_unavailable');
+      }
+    },
+    /** Removes covers from the uploads bucket once they are on main; a failure leaves them there, unused. */
+    async removeUploads(names: string[]) {
+      if (!names.length) return;
+      try {
+        await fetcher(`${url}/storage/v1/object/${uploadBucket}`, {
+          method: 'DELETE',
+          headers: { apikey: key, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ prefixes: names.map((name) => `covers/${name}`) }),
+        });
+      } catch {}
+    },
   };
 }
 type Database = ReturnType<typeof database>;
@@ -155,11 +197,20 @@ async function recordCommit(save: () => Promise<PublishRecord>, commit: string, 
   }
 }
 
+/** The new covers a publish's video changes put on main, by file name. */
+function addedCovers(changes: Change[]) {
+  return changes
+    .filter((change) => change.kind === 'video' && (change.after as Video).cover !== (change.before as Video | null)?.cover)
+    .map((change) => coverName((change.after as Video).cover))
+    .filter((name) => covers.name.test(name));
+}
+
 export function createHandler(options: HandlerOptions) {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const origins = options.origins ?? [siteOrigin];
   const paths = options.allowedPaths ?? defaultAllowedPaths;
+  const settleAfter = options.settleAfter ?? defaultSettleAfter;
   const log = options.log ?? ((entry) => console.log(JSON.stringify(entry)));
   let github: GitHub | undefined;
   let githubFor = '';
@@ -183,30 +234,59 @@ export function createHandler(options: HandlerOptions) {
     ];
   }
 
-  /** main's head and every goal on it, hidden ones included, as the site's rules read them. */
-  async function status(): Promise<Record<string, unknown>> {
+  /** 3 once the database has 20261225000000_console_curiosities.sql (videos, facts, uploads), else 2. */
+  async function databaseVersion(db: Database) {
+    try {
+      const value = await db.rpc<{ version?: unknown }>('console_capabilities', {});
+      return typeof value?.version === 'number' ? value.version : 3;
+    } catch (error) {
+      if (error instanceof Stop && error.code === 'not_set_up') return 2;
+      throw error;
+    }
+  }
+
+  /**
+   * main's head and every item on it, hidden ones included, as the site's rules read them; the covers in its folder;
+   * and this function's and the database's versions, so the console knows what it may edit.
+   */
+  async function status(db: Database): Promise<Record<string, unknown>> {
     const gh = gitHub();
-    if (!gh) return { ok: true, configured: false, ready: false, problem: 'not_configured', missing: missing() };
+    if (!gh) return { ok: true, configured: false, ready: false, problem: 'not_configured', missing: missing(), version };
     try {
       const token = await gh.token({ contents: 'read' });
-      const main = await gh.readMain(token, [kindPaths.list100]);
+      const main = await gh.readMain(token, [kindPaths.list100, kindPaths.video, kindPaths.fact], covers.folder);
       let goals;
       try {
         goals = checkLifeList(JSON.parse(main.files[kindPaths.list100] ?? 'null'));
       } catch {
-        return { ok: true, configured: true, ready: false, problem: 'main_invalid', head: main.head };
+        return { ok: true, configured: true, ready: false, problem: 'main_invalid', head: main.head, version };
       }
-      return { ok: true, configured: true, ready: true, head: main.head, bypass: await gh.bypass(token), list100: goals };
+      const databaseIs = await databaseVersion(db);
+      // A videos or facts file the rules refuse keeps 没用的小玩意 read-only; List100 goes on.
+      let curiosities: Record<string, unknown>;
+      try {
+        curiosities = {
+          videos: checkVideos(JSON.parse(main.files[kindPaths.video] ?? 'null')),
+          facts: checkCuriosities(JSON.parse(main.files[kindPaths.fact] ?? 'null')),
+        };
+      } catch {
+        curiosities = { curiositiesProblem: 'main_invalid' };
+      }
+      return {
+        ok: true, configured: true, ready: true, head: main.head, bypass: await gh.bypass(token), list100: goals,
+        version, database: databaseIs, kinds: databaseIs >= 3 ? kinds : ['list100'],
+        covers: [...(main.folder?.keys() ?? [])], ...curiosities,
+      };
     } catch (error) {
-      if (error instanceof GitHubError) return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code] };
+      if (error instanceof GitHubError) return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code], version };
       throw error;
     }
   }
 
   /**
    * Whether this publish's or undo's commit is on main after `base`, the main its last attempt started from: found (by
-   * its trailer), absent (base reached without it, so no commit was made) or unsure (base not within 500 commits).
-   * Without a base no attempt was made, so none can have committed.
+   * its trailer), absent (base reached without it) or unsure (base not within 500 commits). Without a base no attempt
+   * was made, so none can have committed.
    */
   async function findCommit(gh: GitHub, token: string, kind: 'publish' | 'undo', id: string, base: string | null):
     Promise<{ state: 'found'; oid: string } | { state: 'absent' } | { state: 'unsure' }> {
@@ -224,10 +304,20 @@ export function createHandler(options: HandlerOptions) {
     return { state: 'unsure' };
   }
 
+  /** Records a commit found on main for this record, and takes the covers it published out of the uploads. */
+  async function recordFound(db: Database, record: { id: string; items?: unknown }, kind: 'publish' | 'undo', oid: string) {
+    const markUnknown = () => db.rpc('mark_console_unknown', { p_id: record.id });
+    const saved = await recordCommit(() => (kind === 'publish'
+      ? db.rpc<PublishRecord>('finish_console_publish', { p_id: record.id, p_commit_sha: oid })
+      : db.rpc<PublishRecord>('revert_console_publish', { p_id: record.id, p_revert_sha: oid })), oid, markUnknown);
+    if (kind === 'publish') await db.removeUploads(addedCovers(Array.isArray(saved.items) ? saved.items as Change[] : []));
+    return saved;
+  }
+
   /**
-   * After a commit request that got no answer: look on main. Found, the record says committed (or reverted); absent,
-   * it says nothing was committed, which is then known; unsure, or main unreadable, it says unknown, and the console
-   * settles it later. Only the first two answer the request with a result.
+   * After a commit request that got no answer: look on main. Found, the record says committed (or reverted). Not found
+   * is not known yet, since GitHub may still be making the commit: the record says unknown, and settle decides once the
+   * wait above is over. Only a commit found answers the request with a result.
    */
   async function afterUnanswered(db: Database, gh: GitHub, token: string, kind: 'publish' | 'undo', id: string, base: string): Promise<[number, Record<string, unknown>]> {
     let found: Awaited<ReturnType<typeof findCommit>>;
@@ -236,20 +326,73 @@ export function createHandler(options: HandlerOptions) {
     } catch {
       found = { state: 'unsure' };
     }
-    const markUnknown = () => db.rpc('mark_console_unknown', { p_id: id });
-    if (found.state === 'found') {
-      const oid = found.oid;
-      const saved = await recordCommit(() => (kind === 'publish'
-        ? db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: oid })
-        : db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: oid })), oid, markUnknown);
-      return [200, { ok: true, publish: brief(saved) }];
-    }
-    if (found.state === 'absent') {
-      await db.rpc(kind === 'publish' ? 'fail_console_publish' : 'cancel_console_undo', { p_id: id, p_reason: 'github_unavailable' }).catch(() => {});
-      throw new Stop('github_unavailable');
-    }
-    await markUnknown().catch(() => {});
+    if (found.state === 'found') return [200, { ok: true, publish: brief(await recordFound(db, { id }, kind, found.oid)) }];
+    await db.rpc('mark_console_unknown', { p_id: id }).catch(() => {});
     throw new Stop('outcome_unknown');
+  }
+
+  /**
+   * A publish or undo whose outcome is unknown, or that was left unfinished for three minutes (its function stopped),
+   * settled from main: the commit it made, found by its trailer after the main its last attempt started from, is
+   * recorded; main's history without it says it made none, once that is known (an unknown record left alone for the
+   * wait above, or a stalled one); otherwise the record stays as it is (a stalled one becomes unknown).
+   */
+  async function settleRecord(db: Database, gh: GitHub, record: PublishRecord): Promise<PublishRecord> {
+    const unknown = record.status === 'unknown' || record.status === 'undo_unknown';
+    const stalled = (record.status === 'publishing' || record.status === 'reverting') && now() - Date.parse(record.updated_at) > 3 * 60_000;
+    if (!unknown && !stalled) return record;
+    const undoing = record.status === 'reverting' || record.status === 'undo_unknown';
+    const token = await gh.token({ contents: 'read' });
+    const found = await findCommit(gh, token, undoing ? 'undo' : 'publish', record.id, undoing ? record.undo_base_sha : record.base_sha);
+    if (found.state === 'found') return await recordFound(db, record, undoing ? 'undo' : 'publish', found.oid);
+    if (found.state === 'absent' && (stalled || now() - Date.parse(record.updated_at) >= settleAfter)) {
+      const reason = unknown ? 'unanswered' : 'stopped';
+      return undoing
+        ? await db.rpc<PublishRecord>('cancel_console_undo', { p_id: record.id, p_reason: reason })
+        : await db.rpc<PublishRecord>('fail_console_publish', { p_id: record.id, p_reason: reason });
+    }
+    return stalled ? await db.rpc<PublishRecord>('mark_console_unknown', { p_id: record.id }) : record;
+  }
+
+  /**
+   * Before a publish or undo starts again: one whose outcome is unknown is settled first, since a new attempt while
+   * GitHub could still be making the last one's commit could commit the same changes twice. Still unknown, it answers
+   * outcome_unknown; settled, it carries on from what main said.
+   */
+  async function settleFirst(db: Database, gh: GitHub, id: string, status: 'unknown' | 'undo_unknown') {
+    const [existing] = await db.select<PublishRecord[]>(`console_publishes?select=${recordColumns}&id=eq.${id}`);
+    if (existing?.status !== status) return existing ?? null;
+    let settled: PublishRecord;
+    try {
+      settled = await settleRecord(db, gh, existing);
+    } catch (error) {
+      if (error instanceof GitHubError) throw new Stop('outcome_unknown');
+      throw error;
+    }
+    if (settled.status === status) throw new Stop('outcome_unknown');
+    return settled;
+  }
+
+  /** The covers a publish adds: each new cover path not on main yet, read from the uploads and checked from its bytes. */
+  async function coverFiles(db: Database, changes: Change[], folder: Map<string, number> | null) {
+    const files: CommitFile[] = [];
+    for (const change of changes) {
+      if (change.kind !== 'video') continue;
+      const cover = (change.after as Video).cover;
+      if (cover === (change.before as Video | null)?.cover) continue;
+      const name = coverName(cover);
+      // A cover already on main is used again as it is (one an undo left there, say).
+      if (name && folder?.has(name)) continue;
+      const key = qualify('video', change.key);
+      if (!covers.name.test(name) || !name.startsWith(`${change.key}-`)) throw new Stop('invalid_content', [key], 'cover_path');
+      if (files.some((file) => file.path.endsWith(`/${name}`))) continue;
+      const bytes = await db.upload(name);
+      if (!bytes) throw new Stop('invalid_content', [key], 'cover_missing');
+      const problem = await checkCover(name, bytes);
+      if (problem) throw new Stop('invalid_content', [key], problem);
+      files.push({ path: `${covers.folder}/${name}`, base64: toBase64(bytes) });
+    }
+    return files;
   }
 
   async function publishDrafts(db: Database, gh: GitHub, record: PublishRecord, wanted: { id: string; revision: number }[]) {
@@ -260,33 +403,34 @@ export function createHandler(options: HandlerOptions) {
     // The checklist the owner confirmed showed these revisions; a draft saved since (in another tab) is reviewed again.
     const changed = wanted.filter((draft) => !rows.some((row) => row.id === draft.id && row.revision === draft.revision));
     if (changed.length) {
-      throw new Stop('drafts_changed', changed.flatMap((draft) => rows.filter((row) => row.id === draft.id).map((row) => row.item_key)));
+      throw new Stop('drafts_changed', changed.flatMap((draft) => rows.filter((row) => row.id === draft.id).map((row) => qualify(row.kind, row.item_key))));
     }
     if (rows.some((row) => !(row.kind in kindPaths))) throw new Stop('invalid_content');
     const files = [...new Set(rows.map((row) => kindPaths[row.kind as Kind]))];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
+    const withVideos = rows.some((row) => row.kind === 'video');
     const token = await gh.token({ contents: 'write' });
-    // Started again (after a lost answer, an unknown outcome or a stop): the last attempt's commit may be on main.
+    // Started again (after a known failure or a stop): the last attempt's commit may be on main all the same.
     if (record.base_sha) {
       const found = await findCommit(gh, token, 'publish', id, record.base_sha);
       if (found.state === 'found') return { commit: found.oid, token };
       if (found.state === 'unsure') throw new Unanswered(record.base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, files);
-      const applied = applyList100(main.files[kindPaths.list100], rows);
+      const main = await gh.readMain(token, files, withVideos ? covers.folder : undefined);
+      const applied = applyDrafts(main.files, rows);
       if (!applied.ok) throw new Stop(applied.error, applied.keys, applied.detail);
-      if (!applied.changes.length) throw new Stop('no_changes', applied.unchanged.map((draft) => draft.item_key));
+      if (!applied.changes.length) throw new Stop('no_changes', applied.unchanged.map((draft) => qualify(draft.kind, draft.item_key)));
       await checkArticles(gh, token, main.head, applied.posts);
+      const added = await coverFiles(db, applied.changes, main.folder);
       await db.rpc('stage_console_publish', { p_id: id, p_base_sha: main.head, p_items: applied.changes });
       try {
         const commit = await gh.commit(token, {
-          expectedHead: main.head, ...commitMessage('publish', id, applied.changes),
-          files: [{ path: kindPaths.list100, text: applied.text }],
+          expectedHead: main.head, ...commitMessage('publish', id, applied.changes), files: [...applied.files, ...added],
         });
         return { commit, token };
       } catch (error) {
-        // main moved between reading and committing: read it again, and check the goals again against it.
+        // main moved between reading and committing: read it again, and check the items again against it.
         if (error instanceof GitHubError && error.code === 'moved') continue;
         // Any other answer is GitHub refusing: nothing was committed.
         if (error instanceof GitHubError && error.code !== 'unavailable') throw error;
@@ -306,7 +450,9 @@ export function createHandler(options: HandlerOptions) {
 
   async function undoPublish(db: Database, gh: GitHub, record: PublishRecord, changes: Change[]) {
     const id = record.id;
-    if (!paths.includes(kindPaths.list100)) throw new Stop('path_not_allowed');
+    const files = [...new Set(changes.map((change) => kindPaths[change.kind]))];
+    if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
+    const withVideos = changes.some((change) => change.kind === 'video');
     const token = await gh.token({ contents: 'write' });
     if (record.undo_base_sha) {
       const found = await findCommit(gh, token, 'undo', id, record.undo_base_sha);
@@ -314,16 +460,17 @@ export function createHandler(options: HandlerOptions) {
       if (found.state === 'unsure') throw new Unanswered(record.undo_base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, [kindPaths.list100]);
-      const undone = undoList100(main.files[kindPaths.list100], changes);
+      const main = await gh.readMain(token, files, withVideos ? covers.folder : undefined);
+      const undone = undoChanges(main.files, changes);
       if (!undone.ok) throw new Stop(undone.error, undone.keys);
+      // A video goes back to its cover before, which the console never removes; a person could have.
+      const gone = changes.filter((change) => change.kind === 'video' && change.before
+        && !main.folder?.has(coverName((change.before as Video).cover)));
+      if (gone.length) throw new Stop('undo_conflict', gone.map((change) => qualify('video', change.key)), 'cover_missing');
       await checkArticles(gh, token, main.head, undone.posts);
       await db.rpc('stage_console_undo', { p_id: id, p_base_sha: main.head });
       try {
-        const commit = await gh.commit(token, {
-          expectedHead: main.head, ...commitMessage('undo', id, changes),
-          files: [{ path: kindPaths.list100, text: undone.text }],
-        });
+        const commit = await gh.commit(token, { expectedHead: main.head, ...commitMessage('undo', id, changes), files: undone.files });
         return { commit, token };
       } catch (error) {
         if (error instanceof GitHubError && error.code === 'moved') continue;
@@ -335,7 +482,7 @@ export function createHandler(options: HandlerOptions) {
   }
 
   async function act(action: string, body: Record<string, unknown>, db: Database): Promise<[number, Record<string, unknown>]> {
-    if (action === 'status') return [200, await status()];
+    if (action === 'status') return [200, await status(db)];
     const id = body.publishId;
     if (typeof id !== 'string' || !uuid.test(id)) throw new Stop('bad_request');
     const gh = gitHub();
@@ -348,6 +495,8 @@ export function createHandler(options: HandlerOptions) {
           && Number.isInteger(draft.revision) && draft.revision > 0)
         || new Set(wanted.map((draft) => draft.id)).size !== wanted.length) throw new Stop('bad_request');
       const drafts = (wanted as { id: string; revision: number }[]).map((draft) => ({ id: draft.id, revision: draft.revision }));
+      const earlier = await settleFirst(db, gh, id, 'unknown');
+      if (earlier?.status === 'committed') return [200, { ok: true, repeated: true, publish: brief(earlier) }];
       const record = await db.rpc<PublishRecord>('begin_console_publish', { p_id: id, p_drafts: drafts });
       // The same request again (a double click, a retry after a lost answer) never commits a second time.
       if (!record.started) {
@@ -356,9 +505,7 @@ export function createHandler(options: HandlerOptions) {
       }
       try {
         const { commit } = await publishDrafts(db, gh, record, drafts);
-        const saved = await recordCommit(() => db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: commit }), commit,
-          () => db.rpc('mark_console_unknown', { p_id: id }));
-        return [200, { ok: true, publish: brief(saved) }];
+        return [200, { ok: true, publish: brief(await recordFound(db, record, 'publish', commit)) }];
       } catch (error) {
         if (error instanceof Unanswered) return await afterUnanswered(db, gh, (error as Unanswered & { token?: string }).token ?? await gh.token({ contents: 'read' }), 'publish', id, error.base);
         const stop = toStop(error);
@@ -368,6 +515,8 @@ export function createHandler(options: HandlerOptions) {
     }
 
     if (action === 'undo') {
+      const earlier = await settleFirst(db, gh, id, 'undo_unknown');
+      if (earlier?.status === 'reverted') return [200, { ok: true, repeated: true, publish: brief(earlier) }];
       let record: PublishRecord;
       try {
         record = await db.rpc<PublishRecord>('begin_console_undo', { p_id: id });
@@ -380,13 +529,12 @@ export function createHandler(options: HandlerOptions) {
       }
       try {
         const changes = Array.isArray(record.items) ? record.items as Change[] : [];
-        if (!changes.length || !changes.every((change) => change && change.kind === 'list100' && typeof change.key === 'string' && change.after && typeof change.after === 'object')) {
+        if (!changes.length || !changes.every((change) => change && kinds.includes(change.kind) && typeof change.key === 'string'
+          && change.after && typeof change.after === 'object')) {
           throw new Stop('main_invalid');
         }
         const { commit } = await undoPublish(db, gh, record, changes);
-        const saved = await recordCommit(() => db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: commit }), commit,
-          () => db.rpc('mark_console_unknown', { p_id: id }));
-        return [200, { ok: true, publish: brief(saved) }];
+        return [200, { ok: true, publish: brief(await recordFound(db, record, 'undo', commit)) }];
       } catch (error) {
         if (error instanceof Unanswered) return await afterUnanswered(db, gh, (error as Unanswered & { token?: string }).token ?? await gh.token({ contents: 'read' }), 'undo', id, error.base);
         const stop = toStop(error);
@@ -395,33 +543,11 @@ export function createHandler(options: HandlerOptions) {
       }
     }
 
-    // A publish or undo whose outcome is unknown, or that was left unfinished for three minutes (its function stopped):
-    // record the commit it made, found on main by its trailer after the main its last attempt started from, or that it
-    // made none once main's history shows that. It never commits anything itself; while main cannot tell, it stays as
-    // it is (a stalled one becomes unknown).
+    // Never commits anything itself: see settleRecord.
     if (action === 'settle') {
       const [record] = await db.select<PublishRecord[]>(`console_publishes?select=${recordColumns}&id=eq.${id}`);
       if (!record) throw new Stop('not_committed');
-      const unknown = record.status === 'unknown' || record.status === 'undo_unknown';
-      const stalled = (record.status === 'publishing' || record.status === 'reverting') && now() - Date.parse(record.updated_at) > 3 * 60_000;
-      if (!unknown && !stalled) return [200, { ok: true, publish: brief(record) }];
-      const undoing = record.status === 'reverting' || record.status === 'undo_unknown';
-      const token = await gh.token({ contents: 'read' });
-      const found = await findCommit(gh, token, undoing ? 'undo' : 'publish', id, undoing ? record.undo_base_sha : record.base_sha);
-      let saved: PublishRecord;
-      if (found.state === 'found') {
-        saved = undoing
-          ? await db.rpc<PublishRecord>('revert_console_publish', { p_id: id, p_revert_sha: found.oid })
-          : await db.rpc<PublishRecord>('finish_console_publish', { p_id: id, p_commit_sha: found.oid });
-      } else if (found.state === 'absent') {
-        const reason = unknown ? 'unanswered' : 'stopped';
-        saved = undoing
-          ? await db.rpc<PublishRecord>('cancel_console_undo', { p_id: id, p_reason: reason })
-          : await db.rpc<PublishRecord>('fail_console_publish', { p_id: id, p_reason: reason });
-      } else {
-        saved = stalled ? await db.rpc<PublishRecord>('mark_console_unknown', { p_id: id }) : record;
-      }
-      return [200, { ok: true, publish: brief(saved) }];
+      return [200, { ok: true, publish: brief(await settleRecord(db, gh, record)) }];
     }
 
     if (action === 'rerun') {
@@ -517,7 +643,7 @@ export function createHandler(options: HandlerOptions) {
         // Before the console's migration has run, the Ideas owner check tells the owner what is missing.
         if (!(error instanceof Stop && error.code === 'not_set_up')) throw error;
         if ((await db.rpc<boolean>('is_ideas_owner', {})) !== true) throw new Stop('not_owner');
-        if (action === 'status') return reply(200, { ok: true, configured: !!gitHub(), ready: false, problem: 'not_set_up' });
+        if (action === 'status') return reply(200, { ok: true, configured: !!gitHub(), ready: false, problem: 'not_set_up', version });
         throw error;
       }
       if (!owner) throw new Stop('not_owner');

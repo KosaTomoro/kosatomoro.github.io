@@ -1,21 +1,35 @@
 // Publishing from the console: the owner's private drafts and the publish records in Supabase (row level security,
-// owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql), and the publish function
-// (supabase/functions/console-publish), which reads main and commits to it as the console's GitHub App. Until the
-// owner has run the migration, deployed the function and set up the App, the setup is "off" with the reason, and
-// nothing here can write: List100 stays read-only and nothing looks published.
+// owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql, and for videos, facts and
+// covers 20261225000000_console_curiosities.sql), and the publish function (supabase/functions/console-publish),
+// which reads main and commits to it as the console's GitHub App. Until the owner has run the migration, deployed the
+// function and set up the App, the setup is "off" with the reason, and nothing here can write: List100 stays
+// read-only and nothing looks published. A function or database a step behind (Phase 2) keeps List100 working, and
+// the setup says which update 没用的小玩意 still waits for.
 //
 // Tabs of the same browser hear each other's saves and publishes on a BroadcastChannel; another device's save shows
 // up as a stale revision (40001) when this one saves.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { IdeasClient } from './ideas-client';
-import type { LifeItem } from './content-schema';
+import type { Curiosity, LifeItem, Video } from './content-schema';
 
 export type Goal = LifeItem;
-export type Draft = {
-  id: string; kind: 'list100'; item_key: string; data: Goal; base: Goal | null; revision: number;
+export type Kind = 'list100' | 'video' | 'fact';
+export type { Curiosity, Video };
+/** A draft of any kind; each editor reads its own kind's data. */
+export type Draft<T = Goal> = {
+  id: string; kind: Kind; item_key: string; data: T; base: T | null; revision: number;
   created_at: string; updated_at: string; deleted_at: string | null;
 };
-export type Change = { kind: 'list100'; key: string; change: 'add' | 'edit' | 'status' | 'hide' | 'show'; before: Goal | null; after: Goal };
+export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show';
+export type Change = { kind: Kind; key: string; change: ChangeKind; before: Goal | Video | Curiosity | null; after: Goal | Video | Curiosity };
+/**
+ * 没用的小玩意's part of the setup: ready with main's videos, facts and cover files, or off because the publish
+ * function (Phase 2 has no version) or the database (no 20261225000000 migration) is a step behind, or because main's
+ * videos or facts file breaks the site's rules.
+ */
+export type Curiosities =
+  | { state: 'ready'; videos: Video[]; facts: Curiosity[]; covers: string[] }
+  | { state: 'off'; reason: 'function_update' | 'database_update' | 'main_invalid' };
 export type Publish = {
   /** unknown and undo_unknown: the function could not tell whether its commit landed; settle finds out from main. */
   id: string; status: 'publishing' | 'unknown' | 'committed' | 'failed' | 'reverting' | 'undo_unknown' | 'reverted'; items: Change[];
@@ -26,13 +40,16 @@ export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type Setup =
   | { state: 'checking' }
   | { state: 'off'; reason: string; missing?: string[] }
-  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[] };
+  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[]; curiosities: Curiosities };
 export type Answer = { ok: true; [key: string]: unknown } | { ok: false; error: string; keys?: string[]; detail?: string; commit?: string };
-export type SaveResult = { ok: true; draft: Draft } | { ok: false; conflict: boolean };
+export type SaveResult<T = Goal> = { ok: true; draft: Draft<T> } | { ok: false; conflict: boolean };
+/** Messages between tabs. kind is missing from a tab of the Phase 2 console, which edits List100 only. */
 type Message =
-  | { type: 'saved'; tab: string; key: string; id: string; revision: number }
+  | { type: 'saved'; tab: string; kind?: Kind; key: string; id: string; revision: number }
   | { type: 'changed'; tab: string }
-  | { type: 'editing'; tab: string; key: string | null };
+  | { type: 'editing'; tab: string; kind?: Kind; key: string | null };
+/** Whether a message from another tab is about this kind's item. */
+export const about = (message: { kind?: Kind; key: string | null }, kind: Kind, key: string) => (message.kind ?? 'list100') === kind && message.key === key;
 
 /** The same goal whatever the order of its keys (jsonb keeps its own order). */
 export function stable(value: unknown): string {
@@ -54,6 +71,17 @@ export const unsettled = (record: Publish) => record.status === 'unknown' || rec
 const missingTable = (error: { code?: string } | null, status: number) =>
   !!error && (status === 404 || error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST202');
 const thirtyDays = 30 * 24 * 60 * 60_000;
+
+/** 没用的小玩意's part of a status answer: which update it waits for, or main's videos, facts and covers. */
+function curiositiesOf(answer: Record<string, unknown>): Curiosities {
+  if (typeof answer.version !== 'number' || answer.version < 3) return { state: 'off', reason: 'function_update' };
+  if (typeof answer.database !== 'number' || answer.database < 3) return { state: 'off', reason: 'database_update' };
+  if (!Array.isArray(answer.videos) || !Array.isArray(answer.facts)) return { state: 'off', reason: 'main_invalid' };
+  return {
+    state: 'ready', videos: answer.videos as Video[], facts: answer.facts as Curiosity[],
+    covers: Array.isArray(answer.covers) ? answer.covers.filter((name): name is string => typeof name === 'string') : [],
+  };
+}
 
 export type Publishing = ReturnType<typeof startPublishing>;
 
@@ -109,7 +137,7 @@ export function startPublishing(ideasClient: IdeasClient) {
   async function readDrafts(): Promise<'ok' | 'missing' | 'failed'> {
     for (let attempt = 0; ; attempt += 1) {
       const before = writes;
-      const { data, error, status } = await client.from('console_drafts').select(draftColumns).eq('kind', 'list100').order('updated_at', { ascending: false });
+      const { data, error, status } = await client.from('console_drafts').select(draftColumns).order('updated_at', { ascending: false });
       if (error) return missingTable(error, status) ? 'missing' : 'failed';
       if (writes === before) {
         drafts = (data ?? []) as Draft[];
@@ -137,7 +165,10 @@ export function startPublishing(ideasClient: IdeasClient) {
     const answer = await call({ action: 'status' });
     if (answer.ok && answer.ready === true && Array.isArray(answer.list100) && typeof answer.head === 'string') {
       const bypass = answer.bypass;
-      return { state: 'ready', head: answer.head, goals: answer.list100 as Goal[], bypass: bypass === 'always' || bypass === 'never' || bypass === 'pull_requests_only' ? bypass : 'unknown' };
+      return {
+        state: 'ready', head: answer.head, goals: answer.list100 as Goal[], curiosities: curiositiesOf(answer),
+        bypass: bypass === 'always' || bypass === 'never' || bypass === 'pull_requests_only' ? bypass : 'unknown',
+      };
     }
     if (answer.ok) {
       const problem = String(answer.problem ?? 'unknown');
@@ -176,10 +207,17 @@ export function startPublishing(ideasClient: IdeasClient) {
   // says nothing was committed. Nothing is committed by this. Every load does it, so a reload or another device ends
   // with the record, the drafts and the history matching main.
   let settling = false;
+  let settleTimer: ReturnType<typeof setTimeout> | undefined;
+  let settleRound = 0;
+  let settleUntil = 0;
   async function settle() {
     if (settling) return;
     const due = publishes.filter(unsettled);
-    if (!due.length) return;
+    if (!due.length) {
+      settleRound = 0;
+      settleUntil = 0;
+      return;
+    }
     settling = true;
     try {
       for (const record of due) await call({ action: 'settle', publishId: record.id });
@@ -188,18 +226,28 @@ export function startPublishing(ideasClient: IdeasClient) {
     } finally {
       settling = false;
     }
+    // Still not known: main may not tell yet (a commit GitHub could still be making counts as missing only a couple of
+    // minutes after it was asked for). Look again, more slowly each time, for twenty minutes at most.
+    if (!stopped && publishes.some(unsettled)) {
+      settleUntil ||= Date.now() + 20 * 60_000;
+      if (Date.now() < settleUntil) {
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => void settle(), [5000, 10_000, 20_000, 30_000][settleRound++] ?? 60_000);
+      }
+    }
   }
 
-  async function save(input: { id: string; key: string; data: Goal; base: Goal | null; revision: number | null }): Promise<SaveResult> {
+  async function save<T = Goal>(input: { id: string; kind?: Kind; key: string; data: T; base: T | null; revision: number | null }): Promise<SaveResult<T>> {
     writes += 1;
+    const kind = input.kind ?? 'list100';
     const { data, error } = await client.rpc('save_console_draft', {
-      p_id: input.id, p_kind: 'list100', p_key: input.key, p_data: input.data, p_base: input.base, p_revision: input.revision,
+      p_id: input.id, p_kind: kind, p_key: input.key, p_data: input.data, p_base: input.base, p_revision: input.revision,
     });
     writes += 1;
     if (error) return { ok: false, conflict: error.code === '40001' };
-    const draft = data as Draft;
-    drafts = [draft, ...drafts.filter((item) => item.id !== draft.id)];
-    post({ type: 'saved', tab, key: draft.item_key, id: draft.id, revision: draft.revision });
+    const draft = data as Draft<T>;
+    drafts = [draft as unknown as Draft, ...drafts.filter((item) => item.id !== draft.id)];
+    post({ type: 'saved', tab, kind, key: draft.item_key, id: draft.id, revision: draft.revision });
     emit();
     return { ok: true, draft };
   }
@@ -232,10 +280,18 @@ export function startPublishing(ideasClient: IdeasClient) {
 
   return {
     get setup() { return setup; },
-    /** The drafts being worked on, newest first. */
-    get drafts() { return drafts.filter((draft) => !draft.deleted_at); },
-    /** Drafts deleted in the last 30 days, which can be brought back. */
-    get deleted() { return drafts.filter((draft) => draft.deleted_at && Date.now() - Date.parse(draft.deleted_at) < thirtyDays); },
+    /** List100's drafts being worked on, newest first (what the Phase 2 console called drafts). */
+    get drafts() { return drafts.filter((draft) => !draft.deleted_at && draft.kind === 'list100'); },
+    /** List100's drafts deleted in the last 30 days, which can be brought back. */
+    get deleted() { return drafts.filter((draft) => draft.kind === 'list100' && draft.deleted_at && Date.now() - Date.parse(draft.deleted_at) < thirtyDays); },
+    /** One kind's drafts being worked on, newest first. */
+    draftsOf<T>(kind: Kind) { return drafts.filter((draft) => !draft.deleted_at && draft.kind === kind) as unknown as Draft<T>[]; },
+    /** One kind's drafts deleted in the last 30 days. */
+    deletedOf<T>(kind: Kind) {
+      return drafts.filter((draft) => draft.kind === kind && draft.deleted_at && Date.now() - Date.parse(draft.deleted_at) < thirtyDays) as unknown as Draft<T>[];
+    },
+    /** The client, for the covers the console uploads (console-covers.ts). */
+    client,
     get publishes() { return publishes; },
     get recordsRead() { return recordsRead; },
     /** Some publish or undo is under way or its outcome is not known yet. */
@@ -259,7 +315,7 @@ export function startPublishing(ideasClient: IdeasClient) {
       call({ action: 'publish', publishId, drafts: selection.map((draft) => ({ id: draft.id, revision: draft.revision })) }).then(settled),
     undo: (publishId: string) => call({ action: 'undo', publishId }).then(settled),
     rerun: (publishId: string, runId: number) => call({ action: 'rerun', publishId, runId }).then(settled),
-    editing: (key: string | null) => post({ type: 'editing', tab, key }),
+    editing: (key: string | null, kind: Kind = 'list100') => post({ type: 'editing', tab, kind, key }),
     on(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -270,6 +326,7 @@ export function startPublishing(ideasClient: IdeasClient) {
     },
     stop() {
       stopped = true;
+      clearTimeout(settleTimer);
       listeners.clear();
       messageListeners.clear();
       channel?.close();

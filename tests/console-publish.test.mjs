@@ -1,17 +1,20 @@
 // The console's publish function (supabase/functions/console-publish), run in Node against local stand-ins for
 // Supabase and GitHub (tests/console-stand-ins.mjs): who may call it, what it says before the owner's setup, and
-// publishing, undoing and running checks again, with the refusals along the way. The App's key is made here for each
-// run and never written anywhere.
+// publishing, undoing and running checks again, with the refusals along the way, for List100 goals, videos with their
+// covers and small facts, alone or mixed. The App's key is made here for each run and never written anywhere.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
-import { repository as functionRepository, siteOrigin } from '../supabase/functions/console-publish/config.ts';
+import { covers as coverRule, repository as functionRepository, siteOrigin, version } from '../supabase/functions/console-publish/config.ts';
+import { checkCover, imageSize as coverSize, imageType } from '../supabase/functions/console-publish/images.ts';
+import { imageSize as buildSize } from '../scripts/image-size.mjs';
 import { repository, site } from '../src/config.ts';
-import { createConsoleDatabase, createGitHubStandIn } from './console-stand-ins.mjs';
+import { coverName, createConsoleDatabase, createGitHubStandIn, jpeg, webp } from './console-stand-ins.mjs';
 import { copiesOf, copyText, ruleFiles } from '../scripts/sync-function-rules.mjs';
+
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -28,15 +31,33 @@ const goals = [
 const listText = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const endpoint = 'https://supabase.test/functions/v1/console-publish';
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const videosFile = 'src/data/videos.json';
+const factsFile = 'src/data/curiosities.json';
+const oldCover = webp(1280, 720, { length: 400 });
+const videos = [
+  { youtube: 'Vid000000A1', date: '2026-05-01', duration: '2:35', cover: '/images/videos/Vid000000A1.webp', zh: { tag: '旅行', title: '第一支视频' }, en: { tag: 'Travel', title: 'The first video' } },
+  { youtube: 'Vid000000B2', date: '2026-02-01', duration: '1:05', cover: '/images/videos/Vid000000B2.webp', zh: { tag: '旅行', title: '下线的视频' }, en: { tag: 'Travel', title: 'A video taken offline' }, hidden: true },
+];
+const facts = [
+  { id: 2, date: '2026-12-09', zh: { topic: '海洋', title: '第二条', body: '第二条的正文。' }, en: { topic: 'Ocean', title: 'The second fact', body: 'The second body.' } },
+  { id: 1, date: '2026-12-01', zh: { topic: '植物', title: '第一条', body: '第一条的正文。' }, en: { topic: 'Botany', title: 'The first fact', body: 'The first body.' } },
+];
 
-function world({ env = {}, allowedPaths } = {}) {
-  const db = createConsoleDatabase();
+function world({ env = {}, allowedPaths, phase = 3 } = {}) {
+  // One clock for the database, the function and GitHub, so a test can let minutes pass.
+  const clock = { offset: 0 };
+  const now = () => Date.now() + clock.offset;
+  const db = createConsoleDatabase({ now, phase });
   // failing: database functions that fail once each time they are listed, as if Supabase did not answer.
   const supabase = { migration: true, down: false, requests: [], failing: [] };
   const github = createGitHubStandIn({
-    repository, appId, publicKey,
+    repository, appId, publicKey, now,
     files: {
       [list]: listText(goals),
+      [videosFile]: listText(videos),
+      [factsFile]: listText(facts),
+      'public/images/videos/Vid000000A1.webp': oldCover,
+      'public/images/videos/Vid000000B2.webp': oldCover,
       'src/content/blog/first-post.md': '---\ntitle: "First"\ndescription: "First"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: false\n---\n\nText\n',
       'src/content/blog/unpublished-post.md': '---\ntitle: "Later"\ndescription: "Later"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: true\n---\n\nText\n',
       'README.md': 'Readme\n',
@@ -50,6 +71,10 @@ function world({ env = {}, allowedPaths } = {}) {
     assert.equal(headers.get('apikey'), 'sb_publishable_standin', 'the function uses the publishable key');
     const who = people[headers.get('authorization')?.replace(/^Bearer /, '')];
     if (url.pathname === '/auth/v1/user') return who ? json(200, { id: who }) : json(403, { code: 403, error_code: 'bad_jwt', msg: 'invalid JWT: token is expired' });
+    if (url.pathname.startsWith('/storage/v1/')) {
+      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: who === 'owner', body: init.body ? JSON.parse(init.body) : undefined });
+      return answer.bytes ? new Response(answer.bytes, { status: 200, headers: { 'content-type': answer.type } }) : json(answer.status, answer.body);
+    }
     if (!who) return json(401, { code: 'PGRST301', message: 'JWT expired' });
     if (url.pathname === '/rest/v1/rpc/is_ideas_owner') return json(200, who === 'owner');
     const missing = { code: 'PGRST202', message: 'Could not find the function in the schema cache' };
@@ -82,6 +107,7 @@ function world({ env = {}, allowedPaths } = {}) {
     },
     githubApi: 'https://github.test',
     allowedPaths,
+    now,
     log: (entry) => logs.push(entry),
   });
   async function call(body, { token = 'owner-token', origin = siteOrigin } = {}) {
@@ -96,11 +122,23 @@ function world({ env = {}, allowedPaths } = {}) {
   function draft(goal, base) {
     return db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'list100', p_key: String(goal.id), p_data: goal, p_base: base ?? null, p_revision: null }).body;
   }
+  /** A draft of a video (keyed by its YouTube ID) or a fact (by its id). */
+  function draftOf(kind, item, base) {
+    const key = kind === 'video' ? item.youtube : String(item.id);
+    return db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: kind, p_key: key, p_data: item, p_base: base ?? null, p_revision: null }).body;
+  }
+  /** A cover the console uploaded, as Storage keeps it; returns the path the video names. */
+  function upload(name, bytes, type = name.endsWith('.jpg') ? 'image/jpeg' : 'image/webp') {
+    db.uploads.set(`covers/${name}`, { bytes: Buffer.from(bytes), type });
+    return `/images/videos/${name}`;
+  }
   const publish = (drafts, publishId = crypto.randomUUID()) =>
     call({ action: 'publish', publishId, drafts: drafts.map((item) => ({ id: item.id, revision: item.revision })) }).then((answer) => ({ ...answer, publishId }));
   const mainList = () => JSON.parse(github.head().tree.get(list));
+  const mainFile = (path) => JSON.parse(github.head().tree.get(path));
   const consoleCommits = () => github.commits.filter((commit) => commit.author === 'console-app[bot]');
-  return { db, github, supabase, call, logs, draft, publish, mainList, consoleCommits, handler };
+  const pass = (ms) => { clock.offset += ms; };
+  return { db, github, supabase, call, logs, draft, draftOf, upload, publish, mainList, mainFile, consoleCommits, handler, pass };
 }
 
 test('only the site may call the function, and only with a live session of the owner', async () => {
@@ -132,7 +170,7 @@ test('only the site may call the function, and only with a live session of the o
 
 test('before the owner\'s setup, status says what is missing and nothing is published', async () => {
   let w = world({ env: { CONSOLE_GITHUB_APP_ID: undefined, CONSOLE_GITHUB_PRIVATE_KEY: undefined } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'] });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 3 });
   const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
   const refused = await w.publish([goal]);
   assert.deepEqual([refused.status, refused.body], [503, { ok: false, error: 'not_configured' }]);
@@ -140,31 +178,45 @@ test('before the owner\'s setup, status says what is missing and nothing is publ
 
   w = world();
   w.supabase.migration = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up' }, 'the migration has not run');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 3 }, 'the migration has not run');
   assert.equal((await w.call({ action: 'status' }, { token: 'stranger-token' })).body.error, 'not_owner', 'that is the owner\'s to know');
 
   w = world();
   w.github.state.installed = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed' });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 3 });
   w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: 'not a private key' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid' });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 3 });
   w = world({ env: { CONSOLE_GITHUB_APP_ID: '999999' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused' }, 'a JWT for another App');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 3 }, 'a JWT for another App');
   w = world();
   w.github.state.down = true;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable' });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 3 });
 });
 
-test('status reads every goal on main, hidden ones included, and whether the App may bypass the ruleset', async () => {
+test('status reads every item on main, hidden ones included, the covers there, both versions, and whether the App may bypass', async () => {
   for (const pasted of [privateKey, privateKey.replace(/\n/g, '\\n'), privateKey.replace(/\n/g, ' '), privateKey.replace(/\n/g, '')]) {
     const w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: pasted } });
     const answer = await w.call({ action: 'status' });
-    assert.deepEqual(answer.body, { ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals }, 'a key pasted with or without its line breaks');
+    assert.deepEqual(answer.body, {
+      ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals,
+      version: 3, database: 3, kinds: ['list100', 'video', 'fact'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
+    }, 'a key pasted with or without its line breaks');
     assert.deepEqual(w.github.state.tokensIssued, [{ contents: 'read' }], 'status asks for read access only');
   }
   const w = world();
   w.github.state.bypass = 'never';
   assert.equal((await w.call({ action: 'status' })).body.bypass, 'never');
+
+  // The Phase 2 database (no 20261225000000_console_curiosities.sql): List100 only, and the console says what is missing.
+  const older = world({ phase: 2 });
+  const answer = (await older.call({ action: 'status' })).body;
+  assert.deepEqual([answer.ready, answer.database, answer.kinds, answer.list100], [true, 2, ['list100'], goals]);
+  // A videos file the rules refuse keeps 没用的小玩意 read-only and List100 going.
+  const broken = world();
+  broken.github.addCommit('Break the videos (#5)', { [videosFile]: '[{"youtube": "short"}]\n' });
+  const told = (await broken.call({ action: 'status' })).body;
+  assert.deepEqual([told.ready, told.curiositiesProblem, told.videos, told.list100], [true, 'main_invalid', undefined, goals]);
+  assert.equal(version, 3);
 });
 
 test('a publish makes one commit to the allowed file, records it and drops the drafts', async () => {
@@ -239,13 +291,19 @@ test('a publish whose answer was lost while GitHub stays unreachable is unknown,
   assert.deepEqual(made.db.drafts, [], 'the published draft is gone');
   assert.equal(made.consoleCommits().length, 1, 'nothing committed again');
 
-  // No commit was made (the request never reached GitHub): main's history after the base shows it, so it is known.
+  // No commit was made (the request never reached GitHub). Main's history after the base without it is not known to
+  // be final at once, since GitHub could still be making the commit: it is, two minutes on.
   const none = world();
   const other = none.draft({ ...goals[1], status: 'doing' }, goals[1]);
   Object.assign(none.github.state, { dropCommit: true, downAfterCommit: true });
   const dropped = await none.publish([other]);
   assert.deepEqual([dropped.status, dropped.body.error, none.db.publishes[0].status], [502, 'outcome_unknown', 'unknown']);
   none.github.state.down = false;
+  const soon = await none.call({ action: 'settle', publishId: dropped.publishId });
+  assert.equal(soon.body.publish.status, 'unknown', 'not found yet is not known yet');
+  const early = await none.publish([other], dropped.publishId);
+  assert.deepEqual([early.status, early.body.error], [502, 'outcome_unknown'], 'the same request again waits too, rather than commit twice');
+  none.pass(121_000);
   const known = await none.call({ action: 'settle', publishId: dropped.publishId });
   assert.deepEqual([known.body.publish.status, known.body.publish.reason], ['failed', 'unanswered']);
   assert.equal(none.db.drafts.length, 1, 'the draft stays');
@@ -255,12 +313,29 @@ test('a publish whose answer was lost while GitHub stays unreachable is unknown,
   assert.deepEqual([retried.status, retried.body.publish.status], [200, 'committed']);
   assert.equal(none.consoleCommits().length, 1);
 
-  // Dropped, but GitHub answers the check: nothing was committed, and that is known at once.
+  // Dropped, while GitHub answers the look on main: not found yet, so not known yet, until the wait is over.
   const quick = world();
   const third = quick.draft({ ...goals[1], status: 'doing' }, goals[1]);
   quick.github.state.dropCommit = true;
   const refused = await quick.publish([third]);
-  assert.deepEqual([refused.status, refused.body, quick.db.publishes[0].status], [502, { ok: false, error: 'github_unavailable' }, 'failed']);
+  assert.deepEqual([refused.status, refused.body, quick.db.publishes[0].status], [502, { ok: false, error: 'outcome_unknown' }, 'unknown']);
+  quick.pass(121_000);
+  const later = await quick.call({ action: 'settle', publishId: refused.publishId });
+  assert.deepEqual([later.body.publish.status, later.body.publish.reason], ['failed', 'unanswered']);
+
+  // GitHub finishes the commit only after the function's first look: the record stays unknown, and settle records the
+  // commit once it is there. Nothing is ever said to be uncommitted.
+  const late = world();
+  const fifth = late.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  late.github.state.lateCommit = true;
+  const unanswered = await late.publish([fifth]);
+  assert.deepEqual([unanswered.status, unanswered.body.error, late.db.publishes[0].status, late.consoleCommits().length], [502, 'outcome_unknown', 'unknown', 0]);
+  const meanwhile = await late.publish([fifth], unanswered.publishId);
+  assert.deepEqual([meanwhile.body.error, late.consoleCommits().length], ['outcome_unknown', 0], 'asked again meanwhile, it makes no second attempt');
+  const finished = late.github.releaseLateCommit();
+  const found = await late.call({ action: 'settle', publishId: unanswered.publishId });
+  assert.deepEqual([found.body.publish.status, found.body.publish.commit_sha, late.consoleCommits().length], ['committed', finished.oid, 1]);
+  assert.deepEqual(late.db.drafts, [], 'the published draft is gone');
 
   // The same request again while unknown: it first looks on main, and records the commit it finds.
   const repeat = world();
@@ -291,12 +366,28 @@ test('an undo whose answer was lost is unknown until main tells, made or not', a
       assert.equal(w.db.drafts.length, 1, 'the change is a draft again');
       assert.equal(w.consoleCommits().length, before + 1);
     } else {
-      assert.deepEqual([settled.body.publish.status, settled.body.publish.reason], ['committed', 'unanswered']);
+      assert.equal(settled.body.publish.status, 'undo_unknown', 'not found yet is not known yet');
+      const early = await w.call({ action: 'undo', publishId: published.publishId });
+      assert.deepEqual([early.body.error, w.consoleCommits().length], ['outcome_unknown', before], 'asked again meanwhile, it makes no second attempt');
+      w.pass(121_000);
+      const known = await w.call({ action: 'settle', publishId: published.publishId });
+      assert.deepEqual([known.body.publish.status, known.body.publish.reason], ['committed', 'unanswered']);
       assert.equal(w.consoleCommits().length, before, 'nothing was undone');
       const again = await w.call({ action: 'undo', publishId: published.publishId });
       assert.deepEqual([again.status, again.body.publish.status], [200, 'reverted'], 'and it can be undone after all');
     }
   }
+
+  // GitHub finishes the undo's commit only after the function's first look: unknown, then recorded once it is there.
+  const w = world();
+  const published = await w.publish([w.draft({ ...goals[1], status: 'doing' }, goals[1])]);
+  w.github.state.lateCommit = true;
+  const unanswered = await w.call({ action: 'undo', publishId: published.publishId });
+  assert.deepEqual([unanswered.body.error, w.db.publishes[0].status], ['outcome_unknown', 'undo_unknown']);
+  const made = w.github.releaseLateCommit();
+  const found = await w.call({ action: 'settle', publishId: published.publishId });
+  assert.deepEqual([found.body.publish.status, found.body.publish.revert_sha], ['reverted', made.oid]);
+  assert.equal(w.db.drafts.length, 1, 'the change is a draft again');
 });
 
 test('a commit whose record could not be written is recorded later, from main', async () => {
@@ -476,6 +567,189 @@ test('a publish or undo left unfinished is settled from main, never committed ag
   assert.deepEqual([stopped.body.publish.status, stopped.body.publish.reason], ['failed', 'stopped']);
   assert.equal(w.consoleCommits().length, 1);
   assert.ok(w.db.drafts.some((draft) => draft.id === other.id), 'the draft stays');
+});
+
+test('a video and a fact publish as goals do: added, changed, taken offline and put back, each change in one commit', async () => {
+  const w = world();
+  // A new video with its cover: the data and the cover file in one commit, the cover taken from the uploads.
+  const bytes = webp(1280, 720, { length: 900 });
+  const added = { youtube: 'Vid000000C3', date: '2026-06-01', duration: '3:01', cover: w.upload(coverName('Vid000000C3', bytes), bytes), zh: { tag: '城市', title: '新视频' }, en: { tag: 'City', title: 'A new video' } };
+  const fact = { id: 3, date: '2026-12-24', zh: { topic: '天文', title: '第三条', body: '正文。\n\n第二段。' }, en: { topic: 'Space', title: 'The third fact', body: 'Body.\n\nSecond paragraph.' } };
+  const first = await w.publish([w.draftOf('video', added), w.draftOf('fact', fact)]);
+  assert.equal(first.status, 200, first.text);
+  const commit = w.github.head();
+  assert.deepEqual(commit.paths, [videosFile, factsFile, `public${added.cover}`], 'the two data files and the new cover, nothing else');
+  assert.equal(commit.message, `Publish from console: 2 changes\n\n- Video Vid000000C3: add\n- Fact #3: add\n\nConsole-Publish: ${first.publishId}`);
+  assert.deepEqual(w.mainFile(videosFile), [added, ...videos], 'the newest video first, as the file keeps them');
+  assert.deepEqual(w.mainFile(factsFile), [fact, ...facts], 'the highest id first');
+  assert.ok(Buffer.from(commit.tree.get(`public${added.cover}`)).equals(bytes), 'the cover exactly as uploaded');
+  assert.equal(w.db.uploads.size, 0, 'the upload leaves the bucket once it is on main');
+  assert.deepEqual(w.db.drafts, []);
+
+  // Changed, taken offline and back online.
+  const reworded = { ...facts[0], en: { ...facts[0].en, body: 'The second body, reworded.' } };
+  const offline = { ...videos[0], hidden: true };
+  const second = await w.publish([w.draftOf('fact', reworded, facts[0]), w.draftOf('video', offline, videos[0])]);
+  assert.equal(w.github.head().message, `Publish from console: 2 changes\n\n- Video Vid000000A1: take offline\n- Fact #2: edit\n\nConsole-Publish: ${second.publishId}`);
+  assert.deepEqual(w.github.head().paths, [videosFile, factsFile], 'no cover changed, none written');
+  const back = await w.publish([w.draftOf('video', videos[0], offline)]);
+  assert.match(w.github.head().message, /- Video Vid000000A1: put back online/);
+  assert.deepEqual(w.mainFile(videosFile)[1], videos[0], 'back as it was, in its place');
+  assert.equal(back.status, 200);
+
+  // Nothing new, and a change made elsewhere meanwhile.
+  const taken = await w.publish([w.draftOf('fact', { ...fact, en: { ...fact.en, title: 'Another third fact' } }, null)]);
+  assert.deepEqual([taken.status, taken.body.error, taken.body.keys], [409, 'conflict', ['fact:3']], 'a new fact whose id was taken on main since');
+  w.db.drafts.length = 0;
+  const unchanged = await w.publish([w.draftOf('video', w.mainFile(videosFile)[0], w.mainFile(videosFile)[0])]);
+  assert.deepEqual([unchanged.status, unchanged.body.error, unchanged.body.keys], [409, 'no_changes', ['video:Vid000000C3']]);
+  w.github.addCommit('Reword a fact (#40)', { [factsFile]: listText(w.mainFile(factsFile).map((item) => (item.id === 1 ? { ...item, zh: { ...item.zh, title: '第一条，改过' } } : item))) });
+  const conflict = await w.publish([w.draftOf('fact', { ...facts[1], en: { ...facts[1].en, title: 'Mine' } }, facts[1])]);
+  assert.deepEqual([conflict.status, conflict.body.error, conflict.body.keys], [409, 'conflict', ['fact:1']]);
+});
+
+test('one publish may mix List100, videos and facts, and lands entirely or not at all', async () => {
+  const w = world();
+  const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  const video = w.draftOf('video', { ...videos[0], en: { ...videos[0].en, title: 'The first video, renamed' } }, videos[0]);
+  const fact = { id: 3, date: '2026-12-24', zh: { topic: '天文', title: '第三条', body: '正文。' }, en: { topic: 'Space', title: 'The third fact', body: 'Body.' } };
+  const halfDone = w.draftOf('fact', { ...fact, en: { topic: 'Space', title: '', body: 'Body.' } });
+  const refused = await w.publish([goal, video, halfDone]);
+  assert.deepEqual([refused.status, refused.body.error, refused.body.keys], [422, 'invalid_content', ['fact:3']], 'one item without English stops them all');
+  assert.equal(w.consoleCommits().length, 0, 'nothing committed');
+  w.db.drafts.splice(w.db.drafts.indexOf(w.db.drafts.find((item) => item.id === halfDone.id)), 1);
+  const ready = w.draftOf('fact', fact);
+  const answer = await w.publish([goal, video, ready]);
+  assert.equal(answer.status, 200, answer.text);
+  const commit = w.github.head();
+  assert.deepEqual(commit.paths, [list, videosFile, factsFile], 'one commit, three files');
+  assert.equal(commit.message, `Publish from console: 3 changes\n\n- List100 #2: status todo → doing\n- Video Vid000000A1: edit\n- Fact #3: add\n\nConsole-Publish: ${answer.publishId}`);
+  assert.deepEqual(w.db.publishes.find((record) => record.id === answer.publishId).items.map((item) => `${item.kind}:${item.key} ${item.change}`), ['list100:2 status', 'video:Vid000000A1 edit', 'fact:3 add']);
+  // And it is undone in one commit too.
+  const undone = await w.call({ action: 'undo', publishId: answer.publishId });
+  assert.equal(undone.status, 200, undone.text);
+  assert.deepEqual([w.mainList(), w.mainFile(videosFile), w.mainFile(factsFile)], [goals, videos, facts], 'everything back as it was');
+  assert.deepEqual(w.db.drafts.map((item) => `${item.kind}:${item.item_key}`).sort(), ['fact:3', 'list100:2', 'video:Vid000000A1'], 'the three changes are drafts again');
+});
+
+test('a cover is checked from its own bytes: its type, size, shape and name, and that it was uploaded at all', async () => {
+  const good = webp(1280, 720, { length: 600 });
+  const bad = {
+    cover_type: [Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg> not really an image'.padEnd(80, ' ')), 'webp'],
+    cover_size: [webp(1280, 720, { length: 512001 }), 'webp'],
+    cover_shape: [webp(1000, 1000), 'webp'],
+    cover_jpeg_named_webp: [jpeg(1280, 720), 'webp'],
+    cover_cut_short: [webp(1280, 720, { length: 600 }).subarray(0, 300), 'webp'],
+    cover_jpeg_cut_short: [jpeg(1280, 720, 600).subarray(0, 300), 'jpg'],
+  };
+  const expected = { cover_type: 'cover_type', cover_size: 'cover_size', cover_shape: 'cover_shape', cover_jpeg_named_webp: 'cover_type', cover_cut_short: 'cover_type', cover_jpeg_cut_short: 'cover_type' };
+  for (const [label, [bytes, extension]] of Object.entries(bad)) {
+    const w = world();
+    const cover = w.upload(coverName('Vid000000A1', bytes, extension), bytes);
+    const answer = await w.publish([w.draftOf('video', { ...videos[0], cover }, videos[0])]);
+    assert.deepEqual([answer.status, answer.body.error, answer.body.keys, answer.body.detail], [422, 'invalid_content', ['video:Vid000000A1'], expected[label]], label);
+    assert.equal(w.consoleCommits().length, 0, `${label}: nothing committed`);
+  }
+  const names = {
+    cover_hash: (w) => w.upload(`Vid000000A1-${'0'.repeat(12)}.webp`, good),
+    cover_path: () => `/images/elsewhere/${coverName('Vid000000A1', good)}`,
+    another_video: (w) => w.upload(coverName('Vid000000B2', good), good),
+    not_named_by_hash: (w) => w.upload('Vid000000A1-new.webp', good),
+    cover_missing: () => `/images/videos/${coverName('Vid000000A1', good)}`,
+  };
+  const outcome = { cover_hash: 'cover_hash', cover_path: 'cover_path', another_video: 'cover_path', not_named_by_hash: 'cover_path', cover_missing: 'cover_missing' };
+  for (const [label, path] of Object.entries(names)) {
+    const w = world();
+    const answer = await w.publish([w.draftOf('video', { ...videos[0], cover: path(w) }, videos[0])]);
+    assert.deepEqual([answer.status, answer.body.error, answer.body.detail], [422, 'invalid_content', outcome[label]], label);
+    assert.equal(w.consoleCommits().length, 0, `${label}: nothing committed`);
+  }
+  // A JPEG cover, and a cover already on main used again (no file written for it).
+  const w = world();
+  const photo = jpeg(1920, 1080, 2000);
+  const answer = await w.publish([w.draftOf('video', { ...videos[0], cover: w.upload(coverName('Vid000000A1', photo, 'jpg'), photo) }, videos[0])]);
+  assert.equal(answer.status, 200, answer.text);
+  assert.deepEqual(w.github.head().paths, [videosFile, `public/images/videos/${coverName('Vid000000A1', photo, 'jpg')}`]);
+  const reused = await w.publish([w.draftOf('video', { ...videos[0], cover: '/images/videos/Vid000000B2.webp' }, w.mainFile(videosFile)[0])]);
+  assert.equal(reused.status, 200, reused.text);
+  assert.deepEqual(w.github.head().paths, [videosFile], 'a cover on main is used as it is');
+});
+
+test('undo takes back an added video and a changed cover; the cover files stay in the repository', async () => {
+  const w = world();
+  const newCover = webp(1280, 720, { length: 700 });
+  const addedCover = webp(1920, 1080, { length: 800 });
+  const changed = { ...videos[0], cover: w.upload(coverName('Vid000000A1', newCover), newCover) };
+  const added = { youtube: 'Vid000000C3', date: '2026-06-01', duration: '0:59', cover: w.upload(coverName('Vid000000C3', addedCover), addedCover), zh: { tag: '城市', title: '新视频' }, en: { tag: 'City', title: 'A new video' } };
+  const published = await w.publish([w.draftOf('video', changed, videos[0]), w.draftOf('video', added)]);
+  assert.equal(published.status, 200, published.text);
+  const files = [`public${changed.cover}`, `public${added.cover}`];
+  assert.ok(files.every((path) => w.github.head().tree.has(path)), 'both covers committed');
+  const undone = await w.call({ action: 'undo', publishId: published.publishId });
+  assert.equal(undone.status, 200, undone.text);
+  assert.deepEqual(w.github.head().paths, [videosFile], 'the undo changes the data file only');
+  assert.deepEqual(w.mainFile(videosFile), videos, 'the added video is gone and the changed one has its old cover back');
+  assert.ok(files.every((path) => w.github.head().tree.has(path)), 'the covers stay: the console never removes a file');
+  // Brought back as drafts, they publish again without uploading anything: their covers are on main now.
+  assert.equal(w.db.uploads.size, 0);
+  const again = await w.publish(w.db.drafts.filter((item) => item.kind === 'video'));
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(w.github.head().paths, [videosFile]);
+  // A cover the undo would go back to, removed meanwhile by someone else, makes the undo a conflict.
+  w.github.addCommit('Remove a cover (#41)', { 'public/images/videos/Vid000000A1.webp': null });
+  const redo = await w.publish([w.draftOf('video', { ...w.mainFile(videosFile).find((item) => item.youtube === 'Vid000000A1'), cover: '/images/videos/Vid000000B2.webp' }, w.mainFile(videosFile).find((item) => item.youtube === 'Vid000000A1'))]);
+  assert.equal(redo.status, 200, redo.text);
+  w.github.addCommit('Restore nothing (#42)', { 'README.md': 'Readme again\n' });
+  const second = await w.call({ action: 'undo', publishId: again.publishId });
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error, 'undo_conflict', 'the item changed since');
+});
+
+test('an undo that would bring back a removed cover is refused, and a lost answer with a cover is settled from main', async () => {
+  const w = world();
+  const bytes = webp(1280, 720, { length: 500 });
+  const published = await w.publish([w.draftOf('video', { ...videos[0], cover: w.upload(coverName('Vid000000A1', bytes), bytes) }, videos[0])]);
+  w.github.addCommit('Remove the old cover (#43)', { 'public/images/videos/Vid000000A1.webp': null });
+  const refused = await w.call({ action: 'undo', publishId: published.publishId });
+  assert.deepEqual([refused.status, refused.body.error, refused.body.keys, refused.body.detail], [409, 'undo_conflict', ['video:Vid000000A1'], 'cover_missing']);
+
+  const lost = world();
+  const cover = webp(1280, 720, { length: 520 });
+  const draft = lost.draftOf('video', { ...videos[0], cover: lost.upload(coverName('Vid000000A1', cover), cover) }, videos[0]);
+  lost.github.state.downAfterCommit = true;
+  const unanswered = await lost.publish([draft]);
+  assert.deepEqual([unanswered.body.error, lost.db.publishes[0].status], ['outcome_unknown', 'unknown']);
+  assert.equal(lost.db.uploads.size, 1, 'the upload stays while the outcome is not known');
+  lost.github.state.down = false;
+  const settled = await lost.call({ action: 'settle', publishId: unanswered.publishId });
+  assert.equal(settled.body.publish.status, 'committed');
+  assert.ok(lost.github.head().tree.has(`public/images/videos/${coverName('Vid000000A1', cover)}`));
+  assert.equal(lost.db.uploads.size, 0, 'and leaves once the commit is recorded');
+});
+
+test('the allowlist covers the kinds: a narrower one refuses a video before GitHub is asked for anything', async () => {
+  const w = world({ allowedPaths: [list] });
+  const answer = await w.publish([w.draftOf('video', { ...videos[0], en: { ...videos[0].en, title: 'Renamed' } }, videos[0])]);
+  assert.deepEqual([answer.status, answer.body.error], [422, 'path_not_allowed']);
+  assert.deepEqual(w.github.state.requests, []);
+  // The Phase 2 database keeps List100 working with this function.
+  const older = world({ phase: 2 });
+  const published = await older.publish([older.draft({ ...goals[1], status: 'doing' }, goals[1])]);
+  assert.equal(published.status, 200, published.text);
+  assert.equal(older.draftOf('video', videos[0]).code, '23514', 'a video draft cannot be saved there');
+});
+
+test('the function reads a cover\'s size as the build does, and checks covers by their bytes', async () => {
+  const samples = [webp(1280, 720), webp(1280, 720, { kind: 'VP8 ' }), webp(1280, 720, { kind: 'VP8L' }), webp(640, 360), jpeg(1280, 720), jpeg(3840, 2160)];
+  for (const bytes of samples) {
+    assert.deepEqual(coverSize(new Uint8Array(bytes)), buildSize(bytes), 'the same width and height as scripts/image-size.mjs');
+  }
+  assert.equal(imageType(new Uint8Array(webp(16, 9))), 'webp');
+  assert.equal(imageType(new Uint8Array(jpeg(16, 9))), 'jpg');
+  assert.equal(imageType(new Uint8Array(Buffer.from('GIF89a'.padEnd(64, '\0')))), null, 'only WebP and JPEG');
+  const bytes = webp(1280, 720);
+  assert.equal(await checkCover(coverName('Vid000000A1', bytes), new Uint8Array(bytes)), null);
+  assert.equal(coverRule.maxBytes, 512000, 'the build\'s limit: 500 × 1024 bytes');
 });
 
 test('the copies of the content rules, the function\'s and the console\'s, match the originals', () => {

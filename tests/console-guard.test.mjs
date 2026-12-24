@@ -9,7 +9,8 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, mkdirSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { allowedPaths } from '../supabase/functions/console-publish/config.ts';
+import { allowedPaths, covers } from '../supabase/functions/console-publish/config.ts';
+import { coverName, jpeg, webp } from './console-stand-ins.mjs';
 
 const workflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
 const step = workflow.slice(workflow.indexOf('- name: Check that a console push changes only console content'));
@@ -63,9 +64,15 @@ test('the guard runs first, for every run a bot starts except a pull request\'s,
   assert.doesNotMatch(script, /BEFORE|event\.before/, 'the push\'s own range is not what the guard compares with');
 });
 
-test('the guard allows the same files as the publish function', () => {
+test('the guard allows the same files, and the same covers, as the publish function', () => {
   const listed = script.match(/^allowed=\(([^)]*)\)$/m)?.[1].split(/\s+/).filter(Boolean);
   assert.deepEqual(listed, [...allowedPaths]);
+  assert.equal(script.match(/^covers=(\S+)$/m)?.[1], covers.folder, 'the same cover folder');
+  assert.equal(Number(script.match(/^cover_max=(\d+)$/m)?.[1]), covers.maxBytes, 'the same size limit');
+  // The same name rule: the function's, for a file in the folder, written as bash's =~ takes it.
+  const name = script.match(/^cover_name='(.*)'$/m)?.[1];
+  assert.equal(name, `^${covers.folder}/${covers.name.source.slice(1).replace('(?:', '(')}`);
+  assert.deepEqual(Object.keys(covers.types).sort(), ['jpg', 'webp'], 'WebP and JPEG, which the guard checks by their bytes');
 });
 
 // A throwaway repository with main's files, and pushes made on top of it.
@@ -182,7 +189,7 @@ test('a change split over two pushes fails: the second push is checked from the 
     const second = repo.commit('Publish from console: 1 change', { 'src/data/list100.json': '[{"id":1}]\n' });
     const result = await repo.guard(second, { before: first });
     assert.equal(result.passed, false, result.output);
-    assert.match(result.output, new RegExp(`commit ${first.slice(0, 7)} changes files outside the console's list: src/pages/index\\.astro`));
+    assert.match(result.output, new RegExp(`commit ${first.slice(0, 7)} changes what a run started by a bot may not deploy: src/pages/index\\.astro is outside the console's files`));
   } finally {
     repo.done();
   }
@@ -256,6 +263,83 @@ test('only a deploy GitHub Actions recorded counts: another app\'s or a token\'s
     assert.match((await repo.guard(published)).output, /No successful deploy of the site was found/);
   } finally {
     repo.done();
+  }
+});
+
+test('videos, facts and new covers pass; a cover changed, removed, misnamed, too large or not what it says does not', async () => {
+  const cover = webp(1280, 720, { length: 4000 });
+  const photo = jpeg(1920, 1080, 6000);
+  const path = (bytes, extension = 'webp', video = 'Vid000000A1') => `${covers.folder}/${coverName(video, bytes, extension)}`;
+  // Allowed: the data files and a new cover of each type, in one push or several.
+  {
+    const repo = repository();
+    try {
+      repo.commit('Publish from console: 2 changes', { 'src/data/videos.json': '[{"youtube":"Vid000000A1"}]\n', [path(cover)]: cover });
+      const after = repo.commit('Publish from console: 2 changes', { 'src/data/curiosities.json': '[{"id":1}]\n', [path(photo, 'jpg')]: photo });
+      const result = await repo.guard(after);
+      assert.ok(result.passed, result.output);
+      assert.match(result.output, /main changes only: public\/images\/videos\/Vid000000A1-[0-9a-f]{12}\.jpg public\/images\/videos\/Vid000000A1-[0-9a-f]{12}\.webp src\/data\/curiosities\.json src\/data\/videos\.json/);
+    } finally {
+      repo.done();
+    }
+  }
+  const fake = Buffer.from('<html><script>alert(1)</script></html>'.padEnd(64, ' '));
+  const cases = {
+    'a cover changed': (repo) => {
+      repo.commit('Add a cover', { [path(cover)]: cover });
+      repo.git('tag', '-f', 'deployed');
+      return repo.commit('Change it', { [path(cover)]: webp(1280, 720, { length: 4100 }) });
+    },
+    'a cover removed': (repo) => {
+      repo.commit('Add a cover', { [path(cover)]: cover });
+      repo.git('tag', '-f', 'deployed');
+      return repo.commit('Remove it', { [path(cover)]: null });
+    },
+    'a cover added, then changed in the same push': (repo) => {
+      repo.commit('Add a cover', { [path(cover)]: cover });
+      return repo.commit('Change it', { [path(cover)]: webp(1280, 720, { length: 4100 }) });
+    },
+    'a cover renamed': (repo) => {
+      repo.commit('Add a cover', { [path(cover)]: cover });
+      repo.git('tag', '-f', 'deployed');
+      repo.git('mv', path(cover), path(cover, 'webp', 'Vid000000B2'));
+      return repo.commit('Rename it');
+    },
+    'an existing site file replaced': (repo) => repo.commit('Replace', { 'public/images/videos/4K1mHQfDgiA.webp': webp(1280, 720, { length: 4200 }) }),
+    'a cover of another type': (repo) => repo.commit('PNG', { [path(cover, 'png')]: cover }),
+    'a cover not named as the console names them': (repo) => repo.commit('Name', { [`${covers.folder}/mine.webp`]: cover }),
+    'a cover in a folder below': (repo) => repo.commit('Deeper', { [`${covers.folder}/more/${coverName('Vid000000A1', cover)}`]: cover }),
+    'a cover over 500 KB': (repo) => { const big = webp(1280, 720, { length: 512001 }); return repo.commit('Big', { [path(big)]: big }); },
+    'a text file named as a WebP': (repo) => repo.commit('Fake', { [path(fake)]: fake }),
+    'a JPEG named as a WebP': (repo) => repo.commit('JPEG', { [path(photo)]: photo }),
+    'a WebP cut short': (repo) => { const short = webp(1280, 720, { length: 4000 }).subarray(0, 2000); return repo.commit('Short', { [path(short)]: short }); },
+    'a JPEG cut short': (repo) => { const short = photo.subarray(0, 3000); return repo.commit('Short', { [path(short, 'jpg')]: short }); },
+    'a cover that is a link': (repo) => {
+      mkdirSync(join(repo.folder, covers.folder), { recursive: true });
+      symlinkSync('../../../README.md', join(repo.folder, path(cover)));
+      return repo.commit('Link');
+    },
+    'a cover that is executable': (repo) => {
+      repo.write(path(cover), cover);
+      chmodSync(join(repo.folder, path(cover)), 0o755);
+      return repo.commit('Executable');
+    },
+    'another image on the site': (repo) => repo.commit('Avatar', { 'public/images/avatar.webp': cover }),
+    'a data file removed': (repo) => repo.commit('Remove', { 'src/data/list100.json': null }),
+  };
+  for (const [label, push] of Object.entries(cases)) {
+    const repo = repository();
+    try {
+      repo.commit('Covers already on the site', { 'public/images/videos/4K1mHQfDgiA.webp': cover });
+      repo.git('tag', 'deployed');
+      const after = push(repo);
+      deployed([repo.git('rev-parse', 'deployed')]);
+      const result = await repo.guard(after);
+      assert.equal(result.passed, false, `${label}: ${result.output}`);
+      assert.match(result.output, /::error title=Console guard::.*may not deploy/, label);
+    } finally {
+      repo.done();
+    }
   }
 });
 

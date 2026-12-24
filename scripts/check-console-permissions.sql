@@ -42,7 +42,7 @@ begin
     null;
   end;
   begin
-    perform public.save_console_draft(other_goal, 'video', 'abc', goal_data, null, null);
+    perform public.save_console_draft(other_goal, 'article', 'abc', goal_data, null, null);
     raise exception 'A draft of a kind the console does not edit was saved';
   exception when check_violation then
     null;
@@ -256,6 +256,85 @@ begin
 end;
 $$;
 
+-- 没用的小玩意 (20261225000000_console_curiosities.sql): drafts of videos and facts, each kind with its own keys, the
+-- capabilities the console and the function read, and the private bucket where a new cover waits until it is
+-- published. Storage's own server (uploads over HTTP, its size and type limits) is not part of a local run; its
+-- tables and these policies are.
+reset role;
+do $$
+begin
+  assert (select not public and file_size_limit = 512000 and allowed_mime_types = array['image/webp', 'image/jpeg']
+    from storage.buckets where id = 'console-uploads'), 'The uploads bucket is not private and limited';
+end;
+$$;
+insert into storage.buckets (id, name) values ('elsewhere', 'elsewhere');
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+do $$
+declare
+  video_data constant jsonb := '{"youtube": "aB3_dE5-gH7", "date": "2026-12-24", "duration": "1:05", "cover": "/images/videos/aB3_dE5-gH7-0123456789ab.webp", "zh": {"tag": "旅行", "title": "新视频"}, "en": {"tag": "Travel", "title": "A new video"}}';
+  fact_data constant jsonb := '{"id": 4, "date": "2026-12-24", "zh": {"topic": "海洋", "title": "新知识", "body": "正文"}, "en": {"topic": "Ocean", "title": "A new fact", "body": "Body"}}';
+  saved jsonb;
+  capabilities jsonb;
+  changed integer;
+begin
+  saved := public.save_console_draft('50000000-0000-4000-8000-000000000001', 'video', 'aB3_dE5-gH7', video_data, null, null);
+  assert saved->>'kind' = 'video' and saved->>'item_key' = 'aB3_dE5-gH7', 'A video draft was not saved';
+  saved := public.save_console_draft('50000000-0000-4000-8000-000000000002', 'fact', '4', fact_data, null, null);
+  assert saved->>'kind' = 'fact' and saved->>'item_key' = '4', 'A fact draft was not saved';
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'video', 'not-an-id', video_data, null, null);
+    raise exception 'A video draft without a YouTube ID was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'fact', '0', fact_data, null, null);
+    raise exception 'A fact draft without a positive id was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'video', 'aB3_dE5-gH7', video_data, null, null);
+    raise exception 'A second draft of the same video was created';
+  exception when serialization_failure then
+    null;
+  end;
+  capabilities := public.console_capabilities();
+  assert capabilities->'kinds' ? 'list100' and capabilities->'kinds' ? 'video' and capabilities->'kinds' ? 'fact'
+    and capabilities->>'uploads' = 'console-uploads', 'The capabilities do not name the new kinds';
+
+  -- The owner adds, reads and deletes covers named as on the site, and nothing else, anywhere else.
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-0123456789ab.webp');
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-ba9876543210.jpg');
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads') = 2, 'The owner cannot read the uploads';
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatar.webp');
+    raise exception 'An upload outside covers/ was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-0123456789ab.png');
+    raise exception 'An upload of another type was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('elsewhere', 'covers/aB3_dE5-gH7-0123456789ab.webp');
+    raise exception 'The owner wrote to another bucket';
+  exception when insufficient_privilege then
+    null;
+  end;
+  -- No update policy: the same name always holds the same bytes, so an upload is never replaced.
+  update storage.objects set name = 'covers/aB3_dE5-gH7-ffffffffffff.webp' where bucket_id = 'console-uploads';
+  get diagnostics changed = row_count;
+  assert changed = 0, 'An upload was replaced';
+  delete from storage.objects where bucket_id = 'console-uploads' and name like '%.jpg';
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads') = 1, 'The owner cannot delete an upload';
+end;
+$$;
+
 -- A visitor reads nothing and calls nothing.
 set local role anon;
 do $$
@@ -296,6 +375,26 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  begin
+    perform public.console_capabilities();
+    raise exception 'A visitor can read the console capabilities';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'video', 'aB3_dE5-gH7', '{}', null, null);
+    raise exception 'A visitor saved a video draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads') = 0, 'A visitor can see the uploads';
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-aaaaaaaaaaaa.webp');
+    raise exception 'A visitor added an upload';
+  exception when insufficient_privilege then
+    null;
+  end;
+  delete from storage.objects where bucket_id = 'console-uploads';
 end;
 $$;
 
@@ -343,6 +442,35 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  begin
+    perform public.console_capabilities();
+    raise exception 'Another account can read the console capabilities';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'fact', '9', '{}', null, null);
+    raise exception 'Another account saved a fact draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads') = 0, 'Another account can see the uploads';
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-bbbbbbbbbbbb.webp');
+    raise exception 'Another account added an upload';
+  exception when insufficient_privilege then
+    null;
+  end;
+  delete from storage.objects where bucket_id = 'console-uploads';
+end;
+$$;
+
+-- The owner's upload is still there: neither the visitor nor the other account could delete it.
+select set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
+do $$
+begin
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name = 'covers/aB3_dE5-gH7-0123456789ab.webp') = 1,
+    'A visitor or another account deleted the owner''s upload';
 end;
 $$;
 
