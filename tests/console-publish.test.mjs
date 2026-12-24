@@ -61,7 +61,7 @@ const profile = {
 };
 const oldAvatar = { jpg: jpeg(400, 400, 900), webp: webp(400, 400, { length: 700 }), avif: Buffer.from('stand-in avif bytes') };
 
-function world({ env = {}, allowedPaths, phase = 4 } = {}) {
+function world({ env = {}, allowedPaths, phase = 5 } = {}) {
   // One clock for the database, the function and GitHub, so a test can let minutes pass.
   const clock = { offset: 0 };
   const now = () => Date.now() + clock.offset;
@@ -83,6 +83,7 @@ function world({ env = {}, allowedPaths, phase = 4 } = {}) {
       'public/images/posts/first-post/figure.png': Buffer.from('a post image'),
       'src/content/blog/first-post.md': '---\ntitle: "First"\ndescription: "First"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: false\n---\n\nText\n',
       'src/content/blog/unpublished-post.md': '---\ntitle: "Later"\ndescription: "Later"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: true\n---\n\nText\n',
+      'src/data/tags.json': '{\n  "职业思考": {\n    "name": "Career",\n    "slug": "career"\n  }\n}\n',
       'README.md': 'Readme\n',
     },
   });
@@ -202,7 +203,7 @@ test('only the site may call the function, and only with a live session of the o
 
 test('before the owner\'s setup, status says what is missing and nothing is published', async () => {
   let w = world({ env: { CONSOLE_GITHUB_APP_ID: undefined, CONSOLE_GITHUB_PRIVATE_KEY: undefined } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 5 });
   const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
   const refused = await w.publish([goal]);
   assert.deepEqual([refused.status, refused.body], [503, { ok: false, error: 'not_configured' }]);
@@ -210,19 +211,19 @@ test('before the owner\'s setup, status says what is missing and nothing is publ
 
   w = world();
   w.supabase.migration = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 4 }, 'the migration has not run');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 5 }, 'the migration has not run');
   assert.equal((await w.call({ action: 'status' }, { token: 'stranger-token' })).body.error, 'not_owner', 'that is the owner\'s to know');
 
   w = world();
   w.github.state.installed = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 5 });
   w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: 'not a private key' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 5 });
   w = world({ env: { CONSOLE_GITHUB_APP_ID: '999999' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 4 }, 'a JWT for another App');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 5 }, 'a JWT for another App');
   w = world();
   w.github.state.down = true;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 5 });
 });
 
 test('status reads every item on main, hidden ones included, the covers there, both versions, and whether the App may bypass', async () => {
@@ -231,9 +232,15 @@ test('status reads every item on main, hidden ones included, the covers there, b
     const answer = await w.call({ action: 'status' });
     assert.deepEqual(answer.body, {
       ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals,
-      version: 4, database: 4, kinds: ['list100', 'video', 'fact', 'profile'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
+      version: 5, database: 5, kinds: ['list100', 'video', 'fact', 'profile', 'article'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
       avatars: ['avatar.avif', 'avatar.jpg', 'avatar.webp'], profile,
+      // Every article's state and fields, never its text, and the English tag names.
+      articles: answer.body.articles, tags: { 职业思考: { name: 'Career', slug: 'career' } },
     }, 'a key pasted with or without its line breaks');
+    assert.deepEqual(answer.body.articles.map((article) => [article.slug, article.zh?.title, article.zh?.draft, article.en]), [
+      ['first-post', 'First', false, null], ['unpublished-post', 'Later', true, null],
+    ]);
+    assert.ok(answer.body.articles.every((article) => /^[0-9a-f]{40}$/.test(article.zh.oid) && !('text' in article.zh)), 'an article is named by its blob, never sent whole');
     assert.deepEqual(w.github.state.tokensIssued, [{ contents: 'read' }], 'status asks for read access only');
   }
   const w = world();
@@ -249,7 +256,15 @@ test('status reads every item on main, hidden ones included, the covers there, b
   broken.github.addCommit('Break the videos (#5)', { [videosFile]: '[{"youtube": "short"}]\n' });
   const told = (await broken.call({ action: 'status' })).body;
   assert.deepEqual([told.ready, told.curiositiesProblem, told.videos, told.list100], [true, 'main_invalid', undefined, goals]);
-  assert.equal(version, 4);
+  // The Phase 4 database (no 20261227000000_console_articles.sql): everything but articles.
+  const fourth = (await world({ phase: 4 }).call({ action: 'status' })).body;
+  assert.deepEqual([fourth.database, fourth.kinds], [4, ['list100', 'video', 'fact', 'profile']]);
+  // A tags file the rules refuse keeps 文章 read-only and the rest going.
+  const tagless = world();
+  tagless.github.addCommit('Break the tags (#6)', { 'src/data/tags.json': '{"中文": {"name": "", "slug": "x"}}\n' });
+  const noted = (await tagless.call({ action: 'status' })).body;
+  assert.deepEqual([noted.ready, noted.articlesProblem, noted.articles, noted.list100], [true, 'main_invalid', undefined, goals]);
+  assert.equal(version, 5);
 });
 
 test('a publish makes one commit to the allowed file, records it and drops the drafts', async () => {

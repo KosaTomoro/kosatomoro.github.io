@@ -10,7 +10,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const ruleFiles = ['src/lib/content-schema.ts', 'src/lib/dates.ts'];
+// The article rules import content-schema.ts, dates.ts and categories.ts, so those travel with them.
+export const ruleFiles = ['src/lib/content-schema.ts', 'src/lib/dates.ts', 'src/lib/categories.ts', 'src/lib/article-markdown.ts', 'src/lib/article-files.ts'];
 export const copyFolders = ['supabase/functions/_shared', 'src/lib/console-rules'];
 export const copiesOf = (file) => copyFolders.map((folder) => join(folder, file.split('/').pop()));
 export const copyText = (file, text) =>

@@ -9,7 +9,7 @@
 // nothing, so a copy in src/lib/console-rules/ and supabase/functions/_shared/ works unchanged (npm run
 // sync:function-rules).
 
-export type ProblemCode = 'html' | 'comment' | 'heading' | 'link' | 'image' | 'alt' | 'footnote' | 'code';
+export type ProblemCode = 'html' | 'comment' | 'heading' | 'link' | 'image' | 'alt' | 'footnote' | 'code' | 'anchor' | 'site_link' | 'image_missing';
 export type MarkdownProblem = { line: number; code: ProblemCode; text: string };
 export type Heading = { depth: number; id: string; text: string; line: number };
 export type Rendered = {

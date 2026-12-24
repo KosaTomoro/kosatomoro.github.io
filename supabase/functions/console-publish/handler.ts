@@ -5,11 +5,18 @@
 // writes only the data files in config.ts's allowlist and new covers and avatars under their rules, checks content
 // with the site's own rules and every image from its bytes, and refuses an item changed on main since its draft was
 // started. Answers and logs carry short codes only: no key, token, GitHub message or draft text.
-import { allowedPaths as defaultAllowedPaths, avatars, branch, covers, kindPaths, repository, siteOrigin, uploadBucket, version, type Kind } from './config.ts';
-import { applyDrafts, avatarChange, avatarFiles, commitMessage, hasTrailer, isPublishedArticle, kinds, qualify, stable, undoChanges, type Change, type Draft } from './content.ts';
+import {
+  allowedPaths as defaultAllowedPaths, articles as articleRule, avatars, branch, covers, kindPaths, postImages, recentSignIn, repository,
+  siteOrigin, uploadBucket, version, type DataKind,
+} from './config.ts';
+import { applyDrafts, avatarChange, avatarFiles, commitMessage, hasTrailer, kinds, qualify, stable, undoChanges, type Change, type Draft } from './content.ts';
+import {
+  applyArticles, articleImages, articleKey, articlePaths, goalsAfter, libraryFrom, parseTags, siteProblems, summarize, tagsText, undoArticle,
+  type ArticleChange, type ArticleDraft, type Library,
+} from './articles.ts';
 import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode } from './github.ts';
-import { checkAvatar, checkCover } from './images.ts';
-import { checkCuriosities, checkLifeList, checkProfile, checkVideos, type Profile, type Video } from '../_shared/content-schema.ts';
+import { checkAvatar, checkCover, checkPostImage } from './images.ts';
+import { checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, type LifeItem, type Profile, type TagName, type Video } from '../_shared/content-schema.ts';
 
 export type HandlerOptions = {
   /** The function's environment: SUPABASE_URL and its publishable key, and the App's ID and private key. */
@@ -32,7 +39,7 @@ export type Code =
   | 'github_unavailable' | 'github_refused' | 'supabase_unavailable' | 'record_failed'
   | 'drafts_changed' | 'conflict' | 'undo_conflict' | 'main_invalid' | 'main_busy' | 'no_changes'
   | 'busy' | 'in_progress' | 'not_committed' | 'already_rerun' | 'not_failed' | 'not_latest'
-  | 'invalid_content' | 'path_not_allowed' | 'outcome_unknown';
+  | 'invalid_content' | 'path_not_allowed' | 'outcome_unknown' | 'reauth_required';
 
 const statuses: Record<Code, number> = {
   bad_request: 400, origin_refused: 403, too_large: 413, method_not_allowed: 405,
@@ -41,7 +48,7 @@ const statuses: Record<Code, number> = {
   github_unavailable: 502, github_refused: 502, supabase_unavailable: 502, record_failed: 502,
   drafts_changed: 409, conflict: 409, undo_conflict: 409, main_invalid: 409, main_busy: 409, no_changes: 409,
   busy: 409, in_progress: 409, not_committed: 409, already_rerun: 409, not_failed: 409, not_latest: 409,
-  invalid_content: 422, path_not_allowed: 422, outcome_unknown: 502,
+  invalid_content: 422, path_not_allowed: 422, outcome_unknown: 502, reauth_required: 403,
 };
 
 /** Why an action stopped: a code, the items it concerns, and for a commit that was made, its oid. */
@@ -210,7 +217,23 @@ function addedUploads(changes: Change[]) {
       const changed = avatarChange((change.before as Profile).avatar, (change.after as Profile).avatar);
       return 'files' in changed ? changed.files.map((name) => `avatars/${name}`) : [];
     });
-  return [...covered, ...avatared];
+  // An article's images on main now: the console names them by their hash, and the uploads are no longer needed.
+  const articled = changes
+    .filter((change) => (change.kind as string) === 'article' && change.after)
+    .flatMap((change) => articleImages((change as unknown as ArticleChange).after).filter((name) => postImages.name.test(name)).map((name) => `posts/${change.key}/${name}`));
+  return [...covered, ...avatared, ...articled];
+}
+
+/** When the session's owner signed in, from the token's authentication methods (amr); 0 when it does not say. */
+export function signedInAt(token: string) {
+  try {
+    const part = token.split('.')[1] ?? '';
+    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='))) as { amr?: { timestamp?: unknown }[] };
+    const times = (Array.isArray(payload.amr) ? payload.amr : []).map((entry) => Number(entry?.timestamp)).filter((value) => Number.isFinite(value) && value > 0);
+    return times.length ? Math.max(...times) * 1000 : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export function createHandler(options: HandlerOptions) {
@@ -243,8 +266,9 @@ export function createHandler(options: HandlerOptions) {
   }
 
   /**
-   * 4 once the database has 20261226000000_console_about.sql (the profile and its avatars), 3 with
-   * 20261225000000_console_curiosities.sql (videos, facts, uploads), else 2.
+   * 5 once the database has 20261227000000_console_articles.sql (articles and their images), 4 with
+   * 20261226000000_console_about.sql (the profile and its avatars), 3 with 20261225000000_console_curiosities.sql
+   * (videos, facts, uploads), else 2.
    */
   async function databaseVersion(db: Database) {
     try {
@@ -256,17 +280,34 @@ export function createHandler(options: HandlerOptions) {
     }
   }
 
+  /** Every article on main at a commit: both folders' files read whole, with the id of each file's contents. */
+  async function readLibrary(gh: GitHub, token: string, head: string) {
+    const listed = await gh.folders(token, head, [articleRule.zh, articleRule.en]);
+    const zhFiles = (listed[articleRule.zh] ?? []).filter((file) => file.name.endsWith('.md'));
+    const enFiles = (listed[articleRule.en] ?? []).filter((file) => file.name.endsWith('.md'));
+    const texts = await gh.texts(token, [...zhFiles, ...enFiles].map((file) => file.oid));
+    const read = (files: typeof zhFiles) => files.filter((file) => texts.has(file.oid)).map((file) => ({ name: file.name, text: texts.get(file.oid)! }));
+    const library = libraryFrom(read(zhFiles), read(enFiles));
+    const oids = new Map<string, { zh: string | null; en: string | null }>();
+    for (const file of zhFiles) oids.set(file.name.slice(0, -3), { zh: file.oid, en: null });
+    for (const file of enFiles) {
+      const slug = file.name.slice(0, -3);
+      oids.set(slug, { zh: oids.get(slug)?.zh ?? null, en: file.oid });
+    }
+    return { library, oids };
+  }
+
   /**
    * main's head and every item on it, hidden ones included, as the site's rules read them; the covers in their folder
-   * and the avatar files in theirs; and this function's and the database's versions, so the console knows what it may
-   * edit.
+   * and the avatar files in theirs; every article's state and fields (its text comes with the article action) and the
+   * English tag names; and this function's and the database's versions, so the console knows what it may edit.
    */
   async function status(db: Database): Promise<Record<string, unknown>> {
     const gh = gitHub();
     if (!gh) return { ok: true, configured: false, ready: false, problem: 'not_configured', missing: missing(), version };
     try {
       const token = await gh.token({ contents: 'read' });
-      const main = await gh.readMain(token, [kindPaths.list100, kindPaths.video, kindPaths.fact, kindPaths.profile], [covers.folder, avatars.folder]);
+      const main = await gh.readMain(token, [kindPaths.list100, kindPaths.video, kindPaths.fact, kindPaths.profile, articleRule.tags], [covers.folder, avatars.folder]);
       let goals;
       try {
         goals = checkLifeList(JSON.parse(main.files[kindPaths.list100] ?? 'null'));
@@ -291,16 +332,45 @@ export function createHandler(options: HandlerOptions) {
       } catch {
         about = { aboutProblem: 'main_invalid' };
       }
+      // A tags.json the rules refuse keeps 文章 read-only; the rest goes on.
+      let writing: Record<string, unknown>;
+      const tags = parseTags(main.files[articleRule.tags]);
+      if (!tags) writing = { articlesProblem: 'main_invalid' };
+      else {
+        const { library, oids } = await readLibrary(gh, token, main.head);
+        writing = { articles: summarize(library, oids), tags };
+      }
       return {
         ok: true, configured: true, ready: true, head: main.head, bypass: await gh.bypass(token), list100: goals,
-        version, database: databaseIs, kinds: databaseIs >= 4 ? kinds : databaseIs >= 3 ? ['list100', 'video', 'fact'] : ['list100'],
+        version, database: databaseIs,
+        kinds: databaseIs >= 5 ? [...kinds, 'article'] : databaseIs >= 4 ? kinds : databaseIs >= 3 ? ['list100', 'video', 'fact'] : ['list100'],
         covers: [...(main.folders[covers.folder]?.keys() ?? [])], ...curiosities,
         avatars: [...(main.folders[avatars.folder]?.keys() ?? [])].filter((name) => name.startsWith('avatar')).sort(), ...about,
+        ...writing,
       };
     } catch (error) {
       if (error instanceof GitHubError) return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code], version };
       throw error;
     }
+  }
+
+  /** One article as main has it, for editing: both files whole, its image folder's files, the English tag names. */
+  async function articleOnMain(gh: GitHub, slug: string) {
+    if (!isPostSlug(slug)) throw new Stop('bad_request');
+    const token = await gh.token({ contents: 'read' });
+    const paths = articlePaths(slug);
+    const main = await gh.readMain(token, [paths.zh, paths.en, articleRule.tags], [paths.folder]);
+    const tags = parseTags(main.files[articleRule.tags]);
+    if (!tags) throw new Stop('main_invalid');
+    // A file GraphQL could not give whole is read from its blob.
+    const listed = await gh.folders(token, main.head, [articleRule.zh, articleRule.en]);
+    const ids = [listed[articleRule.zh]?.find((file) => file.name === `${slug}.md`)?.oid, listed[articleRule.en]?.find((file) => file.name === `${slug}.md`)?.oid];
+    const texts = await gh.texts(token, ids.filter((oid): oid is string => !!oid));
+    return {
+      ok: true, head: main.head, tags,
+      article: { slug, zh: ids[0] ? texts.get(ids[0]) ?? null : null, en: ids[1] ? texts.get(ids[1]) ?? null : null },
+      images: [...(main.folders[paths.folder]?.keys() ?? [])].sort(),
+    };
   }
 
   /**
@@ -439,7 +509,22 @@ export function createHandler(options: HandlerOptions) {
     return files;
   }
 
-  async function publishDrafts(db: Database, gh: GitHub, record: PublishRecord, wanted: { id: string; revision: number }[]) {
+  /** The images an article publish adds: each one main lacks, read from the uploads and checked from its bytes. */
+  async function postImageFiles(db: Database, uploads: { slug: string; name: string }[]) {
+    const files: CommitFile[] = [];
+    for (const { slug, name } of uploads) {
+      const key = articleKey(slug);
+      if (!postImages.name.test(name)) throw new Stop('invalid_content', [key], 'image_path');
+      const bytes = await db.upload(`posts/${slug}/${name}`);
+      if (!bytes) throw new Stop('invalid_content', [key], 'image_missing');
+      const problem = await checkPostImage(name, bytes);
+      if (problem) throw new Stop('invalid_content', [key], problem);
+      files.push({ path: `${articlePaths(slug).folder}/${name}`, base64: toBase64(bytes) });
+    }
+    return files;
+  }
+
+  async function publishDrafts(db: Database, gh: GitHub, record: PublishRecord, wanted: { id: string; revision: number }[], signedIn: number) {
     const id = record.id;
     const rows = await db.select<Draft[]>(
       `console_drafts?select=id,kind,item_key,data,base,revision&deleted_at=is.null&id=in.(${wanted.map((draft) => draft.id).join(',')})`,
@@ -449,12 +534,18 @@ export function createHandler(options: HandlerOptions) {
     if (changed.length) {
       throw new Stop('drafts_changed', changed.flatMap((draft) => rows.filter((row) => row.id === draft.id).map((row) => qualify(row.kind, row.item_key))));
     }
-    if (rows.some((row) => !(row.kind in kindPaths))) throw new Stop('invalid_content');
-    const files = [...new Set(rows.map((row) => kindPaths[row.kind as Kind]))];
+    const dataRows = rows.filter((row) => row.kind !== 'article');
+    const articleRows = rows.filter((row) => row.kind === 'article') as ArticleDraft[];
+    if (dataRows.some((row) => !(row.kind in kindPaths))) throw new Stop('invalid_content');
+    // An article is written only at its own address, which must be one.
+    if (articleRows.some((row) => !isPostSlug(row.item_key))) throw new Stop('path_not_allowed');
+    const files = [...new Set([...dataRows.map((row) => kindPaths[row.kind as DataKind]), ...(articleRows.length ? [articleRule.tags] : [])])];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
+    const reads = [...new Set([...files, ...(articleRows.length || dataRows.some((row) => row.kind === 'list100') ? [kindPaths.list100, articleRule.tags] : [])])];
     const folders = [
       ...(rows.some((row) => row.kind === 'video') ? [covers.folder] : []),
       ...(rows.some((row) => row.kind === 'profile') ? [avatars.folder] : []),
+      ...articleRows.map((row) => articlePaths(row.item_key).folder),
     ];
     const token = await gh.token({ contents: 'write' });
     // Started again (after a known failure or a stop): the last attempt's commit may be on main all the same.
@@ -464,19 +555,51 @@ export function createHandler(options: HandlerOptions) {
       if (found.state === 'unsure') throw new Unanswered(record.base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, files, folders);
-      const applied = applyDrafts(main.files, rows);
+      const main = await gh.readMain(token, reads, folders);
+      const applied = applyDrafts(main.files, dataRows);
       if (!applied.ok) throw new Stop(applied.error, applied.keys, applied.detail);
-      if (!applied.changes.length) throw new Stop('no_changes', applied.unchanged.map((draft) => qualify(draft.kind, draft.item_key)));
-      await checkArticles(gh, token, main.head, applied.posts);
+      // Articles: applied to main's, and the whole site checked as the build would check it.
+      let articleChanges: ArticleChange[] = [];
+      let articleUnchanged: ArticleDraft[] = [];
+      const commitFiles: CommitFile[] = [...applied.files];
+      const deletions: string[] = [];
+      let uploads: { slug: string; name: string }[] = [];
+      const needsSite = articleRows.length > 0 || applied.posts.length > 0;
+      if (needsSite) {
+        const mainTags = parseTags(main.files[articleRule.tags]);
+        if (!mainTags) throw new Stop('main_invalid');
+        const { library } = await readLibrary(gh, token, main.head);
+        const folderFiles = Object.fromEntries(Object.entries(main.folders).map(([path, entries]) => [path, [...entries.keys()].map((name) => ({ name }))]));
+        const done = applyArticles(library, articleRows, folderFiles, mainTags);
+        if (!done.ok) throw new Stop(done.error, done.keys, done.detail);
+        articleChanges = done.changes;
+        articleUnchanged = done.unchanged;
+        if (done.deletes && now() - signedIn > recentSignIn) throw new Stop('reauth_required', done.changes.filter((change) => change.change === 'delete').map((change) => articleKey(change.key)));
+        const goalChanges = applied.changes.filter((change) => change.kind === 'list100');
+        const refusal = siteProblems({
+          library, changes: articleChanges, names: done.tags ?? mainTags, folders: folderFiles,
+          goals: goalsAfter(main.files[kindPaths.list100], goalChanges.map((change) => change.after as LifeItem)),
+          changedGoals: new Set(goalChanges.map((change) => change.key)),
+        });
+        if (refusal) throw new Stop(refusal.error, refusal.keys, refusal.detail);
+        commitFiles.push(...done.files);
+        if (done.tags) commitFiles.push({ path: articleRule.tags, text: tagsText(done.tags) });
+        deletions.push(...done.deletions);
+        uploads = done.uploads;
+      }
+      const allChanges = [...applied.changes, ...(articleChanges as unknown as Change[])];
+      if (!allChanges.length) {
+        throw new Stop('no_changes', [...applied.unchanged, ...articleUnchanged].map((draft) => qualify(draft.kind, draft.item_key)));
+      }
       const added = [
         ...await coverFiles(db, applied.changes, main.folders[covers.folder] ?? null),
         ...await avatarFilesToAdd(db, applied.changes, main.folders[avatars.folder]),
+        ...await postImageFiles(db, uploads),
       ];
-      await db.rpc('stage_console_publish', { p_id: id, p_base_sha: main.head, p_items: applied.changes });
+      await db.rpc('stage_console_publish', { p_id: id, p_base_sha: main.head, p_items: allChanges });
       try {
         const commit = await gh.commit(token, {
-          expectedHead: main.head, ...commitMessage('publish', id, applied.changes), files: [...applied.files, ...added],
+          expectedHead: main.head, ...commitMessage('publish', id, allChanges), files: [...commitFiles, ...added], deletions,
         });
         return { commit, token };
       } catch (error) {
@@ -490,21 +613,19 @@ export function createHandler(options: HandlerOptions) {
     throw new Stop('main_busy');
   }
 
-  /** A goal may link only an article that is published on main. */
-  async function checkArticles(gh: GitHub, token: string, head: string, posts: { key: string; slug: string }[]) {
-    if (!posts.length) return;
-    const files = await gh.readFiles(token, head, posts.map((post) => `src/content/blog/${post.slug}.md`));
-    const unpublished = posts.filter((post) => !isPublishedArticle(files[`src/content/blog/${post.slug}.md`] ?? null));
-    if (unpublished.length) throw new Stop('invalid_content', unpublished.map((post) => post.key), 'post');
-  }
-
   async function undoPublish(db: Database, gh: GitHub, record: PublishRecord, changes: Change[]) {
     const id = record.id;
-    const files = [...new Set(changes.map((change) => kindPaths[change.kind]))];
+    const dataChanges = changes.filter((change) => (change.kind as string) !== 'article');
+    const articleChanges = changes.filter((change) => (change.kind as string) === 'article') as unknown as ArticleChange[];
+    if (articleChanges.some((change) => !isPostSlug(change.key))) throw new Stop('path_not_allowed');
+    const files = [...new Set(dataChanges.map((change) => kindPaths[change.kind as DataKind]))];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
+    const goalsChange = dataChanges.some((change) => change.kind === 'list100');
+    const reads = [...new Set([...files, ...(articleChanges.length || goalsChange ? [kindPaths.list100, articleRule.tags] : [])])];
     const folders = [
-      ...(changes.some((change) => change.kind === 'video') ? [covers.folder] : []),
-      ...(changes.some((change) => change.kind === 'profile') ? [avatars.folder] : []),
+      ...(dataChanges.some((change) => change.kind === 'video') ? [covers.folder] : []),
+      ...(dataChanges.some((change) => change.kind === 'profile') ? [avatars.folder] : []),
+      ...articleChanges.map((change) => articlePaths(change.key).folder),
     ];
     const token = await gh.token({ contents: 'write' });
     if (record.undo_base_sha) {
@@ -513,22 +634,52 @@ export function createHandler(options: HandlerOptions) {
       if (found.state === 'unsure') throw new Unanswered(record.undo_base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, files, folders);
-      const undone = undoChanges(main.files, changes);
+      const main = await gh.readMain(token, reads, folders);
+      const undone = undoChanges(main.files, dataChanges);
       if (!undone.ok) throw new Stop(undone.error, undone.keys);
       // A video goes back to its cover before, which the console never removes; a person could have.
-      const gone = changes.filter((change) => change.kind === 'video' && change.before
+      const gone = dataChanges.filter((change) => change.kind === 'video' && change.before
         && !main.folders[covers.folder]?.has(coverName((change.before as Video).cover)));
       if (gone.length) throw new Stop('undo_conflict', gone.map((change) => qualify('video', change.key)), 'cover_missing');
       // The same for the avatar the profile goes back to, every file of it, when the publish changed the avatar.
-      const lost = changes.filter((change) => change.kind === 'profile' && change.before
+      const lost = dataChanges.filter((change) => change.kind === 'profile' && change.before
         && stable((change.before as Profile).avatar) !== stable((change.after as Profile).avatar)
         && avatarFiles((change.before as Profile).avatar).some((name) => !main.folders[avatars.folder]?.has(name)));
       if (lost.length) throw new Stop('undo_conflict', lost.map((change) => qualify('profile', change.key)), 'avatar_missing');
-      await checkArticles(gh, token, main.head, undone.posts);
+      const commitFiles: CommitFile[] = [...undone.files];
+      const deletions: string[] = [];
+      if (articleChanges.length || undone.posts.length) {
+        const mainTags = parseTags(main.files[articleRule.tags]);
+        if (!mainTags) throw new Stop('main_invalid');
+        const { library } = await readLibrary(gh, token, main.head);
+        const folderFiles = Object.fromEntries(Object.entries(main.folders).map(([path, entries]) => [path, [...entries.keys()].map((name) => ({ name }))]));
+        const restored: ArticleChange[] = [];
+        for (const change of articleChanges) {
+          const folder = folderFiles[articlePaths(change.key).folder] ?? [];
+          const result = undoArticle(change, library.get(change.key) ?? null, folder);
+          if (!result.ok) throw new Stop(result.error, result.keys, result.detail);
+          commitFiles.push(...result.files);
+          deletions.push(...result.deletions);
+          if (result.restoreImages && record.base_sha) {
+            // The images the delete took away, byte for byte, from the commit before the publish.
+            const before = (await gh.folders(token, record.base_sha, [articlePaths(change.key).folder]))[articlePaths(change.key).folder] ?? [];
+            for (const file of before) commitFiles.push({ path: `${articlePaths(change.key).folder}/${file.name}`, base64: toBase64(await gh.blob(token, file.oid)) });
+            folderFiles[articlePaths(change.key).folder] = before.map((file) => ({ name: file.name }));
+          } else if (!change.before) folderFiles[articlePaths(change.key).folder] = [];
+          // The undo as a change: from what main has to what the article was.
+          restored.push({ kind: 'article', key: change.key, change: change.change, before: library.get(change.key) ?? null, after: change.before ? { ...change.before } : null });
+        }
+        const goalChanges = dataChanges.filter((change) => change.kind === 'list100');
+        const refusal = siteProblems({
+          library, changes: restored, names: mainTags, folders: folderFiles, undo: true,
+          goals: goalsAfter(main.files[kindPaths.list100], goalChanges.map((change) => change.before as LifeItem | null).filter((goal): goal is LifeItem => !!goal)),
+          changedGoals: new Set(goalChanges.map((change) => change.key)),
+        });
+        if (refusal) throw new Stop(refusal.error, refusal.keys, refusal.detail);
+      }
       await db.rpc('stage_console_undo', { p_id: id, p_base_sha: main.head });
       try {
-        const commit = await gh.commit(token, { expectedHead: main.head, ...commitMessage('undo', id, changes), files: undone.files });
+        const commit = await gh.commit(token, { expectedHead: main.head, ...commitMessage('undo', id, changes), files: commitFiles, deletions });
         return { commit, token };
       } catch (error) {
         if (error instanceof GitHubError && error.code === 'moved') continue;
@@ -539,8 +690,18 @@ export function createHandler(options: HandlerOptions) {
     throw new Stop('main_busy');
   }
 
-  async function act(action: string, body: Record<string, unknown>, db: Database): Promise<[number, Record<string, unknown>]> {
+  async function act(action: string, body: Record<string, unknown>, db: Database, signedIn: number): Promise<[number, Record<string, unknown>]> {
     if (action === 'status') return [200, await status(db)];
+    if (action === 'article') {
+      const gh = gitHub();
+      if (!gh) throw new Stop('not_configured');
+      if (typeof body.slug !== 'string') throw new Stop('bad_request');
+      try {
+        return [200, await articleOnMain(gh, body.slug)];
+      } catch (error) {
+        throw toStop(error);
+      }
+    }
     const id = body.publishId;
     if (typeof id !== 'string' || !uuid.test(id)) throw new Stop('bad_request');
     const gh = gitHub();
@@ -562,7 +723,7 @@ export function createHandler(options: HandlerOptions) {
         return [200, { ok: true, repeated: true, publish: brief(record) }];
       }
       try {
-        const { commit } = await publishDrafts(db, gh, record, drafts);
+        const { commit } = await publishDrafts(db, gh, record, drafts, signedIn);
         return [200, { ok: true, publish: brief(await recordFound(db, record, 'publish', commit)) }];
       } catch (error) {
         if (error instanceof Unanswered) return await afterUnanswered(db, gh, (error as Unanswered & { token?: string }).token ?? await gh.token({ contents: 'read' }), 'publish', id, error.base);
@@ -587,8 +748,9 @@ export function createHandler(options: HandlerOptions) {
       }
       try {
         const changes = Array.isArray(record.items) ? record.items as Change[] : [];
-        if (!changes.length || !changes.every((change) => change && kinds.includes(change.kind) && typeof change.key === 'string'
-          && change.after && typeof change.after === 'object')) {
+        // An article's change may have no after (a deletion); every other change has one.
+        if (!changes.length || !changes.every((change) => change && typeof change.key === 'string'
+          && (kinds.includes(change.kind as DataKind) ? change.after && typeof change.after === 'object' : (change.kind as string) === 'article'))) {
           throw new Stop('main_invalid');
         }
         const { commit } = await undoPublish(db, gh, record, changes);
@@ -676,7 +838,7 @@ export function createHandler(options: HandlerOptions) {
         throw new Stop('bad_request');
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Stop('bad_request');
-      if (typeof body.action === 'string' && ['status', 'publish', 'undo', 'settle', 'rerun'].includes(body.action)) action = body.action;
+      if (typeof body.action === 'string' && ['status', 'article', 'publish', 'undo', 'settle', 'rerun'].includes(body.action)) action = body.action;
       else throw new Stop('bad_request');
 
       const token = request.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
@@ -705,7 +867,7 @@ export function createHandler(options: HandlerOptions) {
         throw error;
       }
       if (!owner) throw new Stop('not_owner');
-      const [status, answer] = await act(action, body, db);
+      const [status, answer] = await act(action, body, db, signedInAt(token));
       return reply(status, answer);
     } catch (error) {
       return refuse(toStop(error));

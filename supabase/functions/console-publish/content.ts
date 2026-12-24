@@ -6,13 +6,14 @@
 // and written the way the site writes its data files: JSON.stringify(value, null, 2) and a final newline, the items the
 // publish did not touch left as they were.
 import { checkCuriosities, checkLifeList, checkProfile, checkVideos, type Curiosity, type LifeItem, type Profile, type Video } from '../_shared/content-schema.ts';
-import { avatars, kindPaths, type Kind } from './config.ts';
+import { avatars, kindPaths, type DataKind, type Kind } from './config.ts';
 
 export type Item = LifeItem | Video | Curiosity | Profile;
 /** An item of a list file: a goal, a video or a fact. */
 type ListItem = LifeItem | Video | Curiosity;
 export type Draft = { id: string; kind: string; item_key: string; data: unknown; base: unknown; revision: number };
-export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show';
+export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show' | 'delete';
+/** A change to one item; an article's (articles.ts) has the article's files, and no after when it is deleted. */
 export type Change = { kind: Kind; key: string; change: ChangeKind; before: Item | null; after: Item };
 export type Refusal = {
   ok: false;
@@ -22,9 +23,10 @@ export type Refusal = {
   detail?: string;
 };
 
-export const kinds = Object.keys(kindPaths) as Kind[];
+/** The kinds kept in data files, in the order a commit lists them; articles come after them. */
+export const kinds = Object.keys(kindPaths) as DataKind[];
 /** The kinds whose file is a list of items; the profile's file is the one item it holds. */
-type ListKind = Exclude<Kind, 'profile'>;
+type ListKind = Exclude<DataKind, 'profile'>;
 /** How an answer names an item: a List100 goal by its ID alone, anything else as kind:key. */
 export const qualify = (kind: string, key: string) => (kind === 'list100' ? key : `${kind}:${key}`);
 
@@ -146,7 +148,7 @@ function place(kind: ListKind, raw: Record<string, unknown>[], item: ListItem) {
 }
 
 const sortChanges = (changes: Change[]) =>
-  changes.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || (a.kind === 'profile' || b.kind === 'profile' ? 0 : specs[a.kind].order(a.key, b.key)));
+  changes.sort((a, b) => kinds.indexOf(a.kind as DataKind) - kinds.indexOf(b.kind as DataKind) || (a.kind === 'profile' || b.kind === 'profile' ? 0 : specs[a.kind as ListKind].order(a.key, b.key)));
 
 export type Applied = {
   ok: true;
@@ -330,7 +332,9 @@ const changeWords: Record<ChangeKind, (change: Change) => string> = {
   status: (change) => `status ${(change.before as LifeItem | null)?.status} → ${(change.after as LifeItem).status}`,
   hide: () => 'take offline',
   show: () => 'put back online',
+  delete: () => 'delete',
 };
+const label = (change: Change) => (change.kind === 'profile' ? 'Profile' : change.kind === 'article' ? `Article ${change.key}` : specs[change.kind as ListKind].label(change.key));
 
 /**
  * The commit message: what changed, item by item, without any of the items' text, and a trailer that ties the commit
@@ -338,7 +342,7 @@ const changeWords: Record<ChangeKind, (change: Change) => string> = {
  */
 export function commitMessage(kind: 'publish' | 'undo', id: string, changes: Change[]) {
   const count = `${changes.length} change${changes.length === 1 ? '' : 's'}`;
-  const lines = changes.map((change) => `- ${change.kind === 'profile' ? 'Profile' : specs[change.kind].label(change.key)}: ${changeWords[change.change](change)}`);
+  const lines = changes.map((change) => `- ${label(change)}: ${changeWords[change.change](change)}`);
   return kind === 'publish'
     ? { headline: `Publish from console: ${count}`, body: `${lines.join('\n')}\n\nConsole-Publish: ${id}` }
     : { headline: `Undo console publish: ${count}`, body: `${lines.join('\n')}\n\nConsole-Undo: ${id}` };
