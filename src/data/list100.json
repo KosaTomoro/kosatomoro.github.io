@@ -198,5 +198,21 @@
       "zh": "拥有一个纯铝合金键盘（TickType EVO75）",
       "en": "Own an all-aluminum keyboard (TickType EVO75)"
     }
+  },
+  {
+    "id": 26,
+    "status": "done",
+    "title": {
+      "zh": "拥有自己的一只小狗和小猫（饱嗝和大虎）",
+      "en": "Have a dog and a cat of my own (Baoge and Dahu)"
+    }
+  },
+  {
+    "id": 27,
+    "status": "todo",
+    "title": {
+      "zh": "跟我的爱人生一个女孩和男孩（先生女儿后生男孩）",
+      "en": "Have a girl and a boy with my partner (daughter first, then son)"
+    }
   }
 ]
