@@ -1,7 +1,7 @@
 -- Run against a disposable database after applying every migration in supabase/migrations/, in filename order, as
--- with scripts/check-ideas-permissions.sql. It checks the console's drafts (goals, videos, facts and the profile), its
--- publish records and its private uploads (covers and avatars) for the owner, a visitor and a signed-in account that
--- is not the owner, then rolls back.
+-- with scripts/check-ideas-permissions.sql. It checks the console's drafts (goals, videos, facts, the profile and
+-- articles), its publish records and its private uploads (covers, avatars and article images) for the owner, a
+-- visitor and a signed-in account that is not the owner, then rolls back.
 begin;
 
 insert into auth.users (id, email) values
@@ -43,7 +43,8 @@ begin
     null;
   end;
   begin
-    perform public.save_console_draft(other_goal, 'article', 'abc', goal_data, null, null);
+    -- Articles are a kind since 20261227000000_console_articles.sql; a page is not one.
+    perform public.save_console_draft(other_goal, 'page', 'abc', goal_data, null, null);
     raise exception 'A draft of a kind the console does not edit was saved';
   exception when check_violation then
     null;
@@ -264,7 +265,8 @@ $$;
 reset role;
 do $$
 begin
-  assert (select not public and file_size_limit = 512000 and allowed_mime_types = array['image/webp', 'image/jpeg']
+  -- 20261227000000_console_articles.sql adds GIF, for article images kept as they are.
+  assert (select not public and file_size_limit = 512000 and allowed_mime_types = array['image/webp', 'image/jpeg', 'image/gif']
     from storage.buckets where id = 'console-uploads'), 'The uploads bucket is not private and limited';
 end;
 $$;
@@ -362,7 +364,7 @@ begin
     null;
   end;
   capabilities := public.console_capabilities();
-  assert (capabilities->>'version')::integer = 4 and capabilities->'kinds' ? 'profile' and capabilities->'kinds' ? 'list100'
+  assert (capabilities->>'version')::integer >= 4 and capabilities->'kinds' ? 'profile' and capabilities->'kinds' ? 'list100'
     and capabilities->'kinds' ? 'video' and capabilities->'kinds' ? 'fact' and capabilities->>'uploads' = 'console-uploads',
     'The capabilities do not say version 4 with the profile';
 
@@ -411,6 +413,119 @@ begin
   assert changed = 0, 'An avatar upload was replaced';
   delete from storage.objects where bucket_id = 'console-uploads' and name = 'avatars/avatar-ba9876543210.webp';
   assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'avatars/%') = 1, 'The owner cannot delete an avatar upload';
+end;
+$$;
+
+-- 文章 (20261227000000_console_articles.sql): an article's draft keyed by its address, holding both files whole (up to
+-- 1 MB, while other drafts stay within 16 KB), its new images waiting in the same private bucket under
+-- posts/<address>/, and the database's version 5.
+do $$
+declare
+  article_data constant jsonb := '{"slug": "new-post", "zh": "---\ntitle: 新文章\n---\n\n正文\n", "en": null}';
+  long_data jsonb;
+  saved jsonb;
+  capabilities jsonb;
+  changed integer;
+begin
+  saved := public.save_console_draft('70000000-0000-4000-8000-000000000001', 'article', 'new-post', article_data, null, null);
+  assert saved->>'kind' = 'article' and saved->>'item_key' = 'new-post', 'The article draft was not saved';
+  -- An article as long as the rules allow: 60,000 Chinese characters and 120,000 more for its English version.
+  long_data := jsonb_build_object('slug', 'new-post', 'zh', repeat('字', 60000), 'en', repeat('word ', 24000));
+  saved := public.save_console_draft('70000000-0000-4000-8000-000000000001', 'article', 'new-post', long_data, null, 1);
+  assert (saved->>'revision')::integer = 2, 'A long article draft could not be saved';
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'too-long', jsonb_build_object('slug', 'too-long', 'zh', repeat('字', 400000)), null, null);
+    raise exception 'An article draft over 1 MB was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'fact', '77', jsonb_build_object('pad', repeat('x', 20000)), null, null);
+    raise exception 'A fact draft over 16 KB was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'page', article_data, null, null);
+    raise exception 'An article draft at a reserved address was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'Bad_Slug', article_data, null, null);
+    raise exception 'An article draft at an address that cannot be one was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'a' || repeat('b', 60), article_data, null, null);
+    raise exception 'An article draft with an address over 60 characters was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'new-post', article_data, null, null);
+    raise exception 'A second draft of one article was created';
+  exception when serialization_failure then
+    null;
+  end;
+  capabilities := public.console_capabilities();
+  assert (capabilities->>'version')::integer = 5 and capabilities->'kinds' ? 'article' and capabilities->'kinds' ? 'profile'
+    and capabilities->'kinds' ? 'list100' and capabilities->'kinds' ? 'video' and capabilities->'kinds' ? 'fact',
+    'The capabilities do not say version 5 with articles';
+
+  -- The owner adds an article's images named as on the site, in its own folder, and nothing else under posts/.
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/0123456789ab.webp');
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/ba9876543210.jpg');
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/abcdefabcdef.gif');
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'posts/%') = 3, 'The owner cannot read the article images';
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/photo.webp');
+    raise exception 'An article image not named by its hash was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/0123456789ab.png');
+    raise exception 'An article image of another type was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/more/0123456789ab.webp');
+    raise exception 'An article image in a folder below was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/page/0123456789ab.webp');
+    raise exception 'An article image for a reserved address was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/Bad_Slug/0123456789ab.webp');
+    raise exception 'An article image for an address that cannot be one was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/0123456789ab.webp');
+    raise exception 'An article image outside an article folder was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('elsewhere', 'posts/new-post/0123456789ab.webp');
+    raise exception 'The owner wrote an article image to another bucket';
+  exception when insufficient_privilege then
+    null;
+  end;
+  update storage.objects set name = 'posts/new-post/ffffffffffff.webp' where bucket_id = 'console-uploads' and name like 'posts/%';
+  get diagnostics changed = row_count;
+  assert changed = 0, 'An article image upload was replaced';
+  delete from storage.objects where bucket_id = 'console-uploads' and name = 'posts/new-post/abcdefabcdef.gif';
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'posts/%') = 2, 'The owner cannot delete an article image upload';
 end;
 $$;
 
@@ -482,6 +597,18 @@ begin
   begin
     insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-aaaaaaaaaaaa.jpg');
     raise exception 'A visitor added an avatar upload';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'visitor-post', '{"slug": "visitor-post", "zh": null, "en": null}', null, null);
+    raise exception 'A visitor saved an article draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/aaaaaaaaaaaa.webp');
+    raise exception 'A visitor added an article image';
   exception when insufficient_privilege then
     null;
   end;
@@ -564,6 +691,18 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'article', 'other-post', '{"slug": "other-post", "zh": null, "en": null}', null, null);
+    raise exception 'Another account saved an article draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'posts/new-post/bbbbbbbbbbbb.webp');
+    raise exception 'Another account added an article image';
+  exception when insufficient_privilege then
+    null;
+  end;
   delete from storage.objects where bucket_id = 'console-uploads';
 end;
 $$;
@@ -578,6 +717,10 @@ begin
     'A visitor or another account deleted the owner''s avatar upload';
   assert (select count(*) from public.console_drafts where kind = 'profile' and deleted_at is null) = 1,
     'A visitor or another account changed the owner''s profile draft';
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'posts/new-post/%') = 2,
+    'A visitor or another account deleted the owner''s article images';
+  assert (select count(*) from public.console_drafts where kind = 'article' and deleted_at is null) = 1,
+    'A visitor or another account changed the owner''s article draft';
 end;
 $$;
 
