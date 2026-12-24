@@ -28,3 +28,27 @@ export function formatter(timeZone: string | undefined) {
   const clock = new Intl.DateTimeFormat('zh-CN', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return { at: (time: string | number) => day.format(new Date(time)), clock: (time: string | number) => clock.format(new Date(time)) };
 }
+
+const arrows = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
+/** A radio group of buttons: only the chosen one is a Tab stop, and the arrow keys move and choose, as in a radio group. */
+export function rove(group: HTMLElement, choose: (value: string) => void) {
+  const radios = () => [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const sync = () => {
+    const list = radios();
+    const checked = list.find((radio) => radio.getAttribute('aria-checked') === 'true') ?? list[0];
+    for (const radio of list) radio.tabIndex = radio === checked ? 0 : -1;
+  };
+  group.addEventListener('keydown', (event) => {
+    if (!arrows.includes(event.key)) return;
+    event.preventDefault();
+    const list = radios();
+    const index = list.indexOf(document.activeElement as HTMLButtonElement);
+    const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+    const next = event.key === 'Home' ? list[0] : event.key === 'End' ? list[list.length - 1] : list[(index + step + list.length) % list.length];
+    next.focus();
+    choose(next.value);
+  });
+  sync();
+  return sync;
+}

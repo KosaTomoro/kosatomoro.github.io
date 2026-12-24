@@ -5,6 +5,7 @@ import { resolve, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { checkLinks } from '../tests/links.mjs';
+import { avatarName, jpeg, webp } from '../tests/console-stand-ins.mjs';
 import { linkNodeModules } from './link-node-modules.mjs';
 
 const root = resolve('.');
@@ -122,9 +123,48 @@ try {
     { id: techId, status: 'doing', title: { zh: '进行中的示例目标', en: 'Fixture goal in progress' }, post: 'fixture-tech-11' },
     { id: hiddenId, status: 'done', title: { zh: '隐藏的目标', en: 'Hidden fixture goal' }, hidden: true }]);
 
+  // The console edits the profile, so the site must take any profile the rules accept: other texts, a new avatar with
+  // no AVIF, and from one job to six. Every text holds markup characters and a closing script tag, which must reach
+  // the pages, their meta tags, structured data and feeds as text.
+  const avatarBytes = { jpg: jpeg(400, 400, 900), webp: webp(400, 400, { length: 700 }) };
+  const avatarFiles = Object.fromEntries(Object.entries(avatarBytes).map(([type, bytes]) => [type, `/images/${avatarName(bytes, type)}`]));
+  for (const [type, path] of Object.entries(avatarFiles)) writeFileSync(join(work, `public${path}`), avatarBytes[type]);
+  const raw = `</script><x-raw a="1">'&`;
+  const job = (index) => ({
+    start: `20${10 + index}-0${index + 1}`, end: `20${11 + index}-0${index + 1}`,
+    company: `夹具公司 </b><x-raw> ${index + 1}`, status: `"实习" & 'x' <x-raw>`, role: `</li></ol><x-raw> 角色 ${index + 1}`,
+  });
+  const fixtureProfile = {
+    tagline: { zh: `</s><x-raw>"`, en: `</script><x-raw>"'&` },
+    description: { zh: `${raw} 夹具简介`, en: `${raw} A fixture description` },
+    motto: `${raw} motto`,
+    personalLine: { zh: `</h1><x-raw>"'&`, en: `${raw} personal` },
+    welcome: { zh: `</div><x-raw>"欢迎"`, en: `${raw} welcome` },
+    intro: { zh: [`${raw} <!-- 注释 --> <iframe src="//evil.example"></iframe>`], en: [`${raw} <!-- note --> <iframe src="//evil.example"></iframe>`, `${raw} second`] },
+    avatar: { ...avatarFiles, size: 400 },
+    birth: '2001-02',
+    experience: [job(0)],
+  };
+  editJson(dataFile('profile'), () => fixtureProfile);
+
   const build = siteBuild();
   assert.equal(build.status, 0, build.stdout + build.stderr);
   const read = (path) => readFileSync(join(work, 'dist', path), 'utf8');
+  // Inside a quoted attribute value `<` is only text to a browser, so those values are blanked, in start tags, before
+  // looking for markup.
+  const noValues = (html) => html.replace(/<[a-zA-Z](?:[^>"']|"[^"]*"|'[^']*')*>/g, (tag) => tag.replace(/"[^"]*"|'[^']*'/g, '""'));
+  const noRawText = () => {
+    const walkAll = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walkAll(join(dir, entry.name)) : [join(dir, entry.name)]);
+    for (const file of walkAll(join(work, 'dist')).filter((name) => /\.(?:html|xml)$/.test(name))) {
+      const found = noValues(readFileSync(file, 'utf8')).match(/<\/?x-raw|<iframe|<!-- (?:注释|note)/i);
+      assert.equal(found, null, `${file.slice(work.length)} carries profile text as markup: ${found?.input.slice(found.index - 200, found.index + 100)}`);
+    }
+    for (const page of ['en/index.html', 'zh/index.html']) {
+      assert.match(read(page), /&lt;x-raw a=&quot;1&quot;&gt;/, `${page} shows the markup as text`);
+      assert.doesNotMatch(read(page), /type="image\/avif"/, `${page}: a new avatar has no AVIF`);
+    }
+  };
+  noRawText();
   const first = read('blog/index.html');
   assert.equal(rowCount(first), 14);
   assert.equal(existsSync(join(work, 'dist/blog/2/index.html')), false);
@@ -278,6 +318,8 @@ try {
   refuses('Two tags that share an English address', () => translatedPost('fixture-shared-tag', 'Fixture Tag'),
     /share the English address \/en\/tags\/fixture-tag\//);
 
+  // Six jobs, the most the rules allow, for the builds below.
+  editJson(dataFile('profile'), (profile) => ({ ...profile, experience: Array.from({ length: 6 }, (_, index) => job(index)) }));
   // Taking articles offline never breaks the build: first every translation, then every article.
   for (const name of readdirSync(join(work, 'src/content/en'))) {
     const file = join(work, 'src/content/en', name);
@@ -288,6 +330,8 @@ try {
   assert.equal(JSON.parse(read('pagefind/pagefind-entry.json')).languages.en, undefined, 'with no translation there is no English index');
   assert.match(read('en/blog/index.html'), /class="empty-state"/);
   artifactTests('the fixture site with every translation offline');
+  assert.equal((read('zh/index.html').match(/class="experience-period"/g) ?? []).length, 6, 'six jobs');
+  noRawText();
   for (const name of readdirSync(join(work, 'src/content/blog'))) {
     const file = join(work, 'src/content/blog', name);
     if (/^draft: false$/m.test(readFileSync(file, 'utf8'))) edit(file, /^draft: false$/m, 'draft: true');
@@ -301,7 +345,7 @@ try {
   assert.equal(rowCount(read('blog/index.html')), 0);
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
   artifactTests('the fixture site with no published article');
-  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, Markdown that passes the article check, hidden entries that reach no page, the artifact tests on this site with all its articles, without translations and without articles, and refused tags, tag counts, subfolders, file names, raw HTML, impossible dates, videos without a YouTube ID, goals without English or reusing a hidden ID, missing List100 articles, an over-long profile line and tags without a usable English address.');
+  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, Markdown that passes the article check, hidden entries that reach no page, the artifact tests on this site with all its articles, without translations and without articles, and refused tags, tag counts, subfolders, file names, raw HTML, impossible dates, videos without a YouTube ID, goals without English or reusing a hidden ID, missing List100 articles, an over-long profile line and tags without a usable English address; and a fixture profile with a new avatar, one job and six, whose markup characters reach every page, feed and structured data as text.');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

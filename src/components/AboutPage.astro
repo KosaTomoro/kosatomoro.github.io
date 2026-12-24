@@ -1,5 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
+import AboutHero from './AboutHero.astro';
 import Icon from './Icon.astro';
 import ListProgress from './ListProgress.astro';
 import PostList from './PostList.astro';
@@ -13,34 +14,11 @@ const locale = getLocale(Astro.url.pathname);
 const t = copy(locale);
 const recent = (await getPosts(locale)).slice(0, 3);
 const completed = lifeList.filter(({ status }) => status === 'done').length;
-const [firstName, ...lastName] = site.name.split(' ');
 ---
 <Base home>
   <div class="shell about-page">
-    <div class="home-kicker">
-      <p class="eyebrow">{t.aboutEyebrow}</p>
-      <p class="home-motto">{profile.motto}</p>
-    </div>
-    <article class="about-hero" aria-labelledby="about-title">
-      <header class="about-heading">
-        <h1 id="about-title"><span>{firstName}</span>{' '}<span class="name-last">{lastName.join(' ')}</span></h1>
-        <p class="intro-line">{profile.personalLine[locale]}</p>
-      </header>
-      <aside class="about-profile" aria-label={t.profile}>
-        <div class="profile-portrait"><picture>
-          {profile.avatar.avif && <source srcset={profile.avatar.avif} type="image/avif" />}{profile.avatar.webp && <source srcset={profile.avatar.webp} type="image/webp" />}
-          <img src={profile.avatar.jpg} width={profile.avatar.size} height={profile.avatar.size} alt={t.avatar} fetchpriority="high" />
-        </picture></div>
-        <div class="profile-details">
-          <p class="birth"><span>{t.born}</span><time datetime={birth.datetime}>{birth.label}</time></p>
-          <section class="experience" aria-labelledby="experience-title">
-            <h2 id="experience-title">{t.experience}</h2>
-            <ol>{experience.map(({ period, company, status, role }) => <li><span class="experience-period">{period}</span><strong class="experience-job">{company} ({status})</strong><span class="experience-role">({role})</span></li>)}</ol>
-          </section>
-        </div>
-      </aside>
-      <div class="about-body"><p class="about-welcome">{profile.welcome[locale]}</p>{profile.intro[locale].map((paragraph) => <p>{paragraph}</p>)}</div>
-    </article>
+    <AboutHero locale={locale} name={site.name} motto={profile.motto} personalLine={profile.personalLine[locale]} welcome={profile.welcome[locale]}
+      intro={profile.intro[locale]} avatar={profile.avatar} birth={birth} experience={experience} />
     <div class="home-journal">
       {recent.length > 0 && <section class="home-section" aria-labelledby="recent-title">
         <div class="section-heading"><h2 id="recent-title">{t.recent}</h2><a class="text-link chev" href={localPath('/blog/', locale)}>{t.allPosts}</a></div>

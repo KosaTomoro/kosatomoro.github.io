@@ -1,18 +1,19 @@
 // The console's publish function (supabase/functions/console-publish), run in Node against local stand-ins for
 // Supabase and GitHub (tests/console-stand-ins.mjs): who may call it, what it says before the owner's setup, and
 // publishing, undoing and running checks again, with the refusals along the way, for List100 goals, videos with their
-// covers and small facts, alone or mixed. The App's key is made here for each run and never written anywhere.
+// covers, small facts and the home page's profile with its avatar, alone or mixed. The App's key is made here for each
+// run and never written anywhere.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
-import { covers as coverRule, repository as functionRepository, siteOrigin, version } from '../supabase/functions/console-publish/config.ts';
-import { checkCover, imageSize as coverSize, imageType } from '../supabase/functions/console-publish/images.ts';
+import { avatars as avatarRule, covers as coverRule, repository as functionRepository, siteOrigin, version } from '../supabase/functions/console-publish/config.ts';
+import { checkAvatar, checkCover, imageSize as coverSize, imageType } from '../supabase/functions/console-publish/images.ts';
 import { imageSize as buildSize } from '../scripts/image-size.mjs';
 import { repository, site } from '../src/config.ts';
-import { coverName, createConsoleDatabase, createGitHubStandIn, jpeg, webp } from './console-stand-ins.mjs';
+import { avatarName, coverName, createConsoleDatabase, createGitHubStandIn, jpeg, webp } from './console-stand-ins.mjs';
 import { copiesOf, copyText, ruleFiles } from '../scripts/sync-function-rules.mjs';
 
 
@@ -42,8 +43,25 @@ const facts = [
   { id: 2, date: '2026-12-09', zh: { topic: '海洋', title: '第二条', body: '第二条的正文。' }, en: { topic: 'Ocean', title: 'The second fact', body: 'The second body.' } },
   { id: 1, date: '2026-12-01', zh: { topic: '植物', title: '第一条', body: '第一条的正文。' }, en: { topic: 'Botany', title: 'The first fact', body: 'The first body.' } },
 ];
+// A stand-in profile (never the site's own), its avatar in the three formats the site started with.
+const profileFile = 'src/data/profile.json';
+const profile = {
+  tagline: { zh: '替身标题', en: 'Stand-in title' },
+  description: { zh: '替身网站的简介。', en: 'A stand-in site description.' },
+  motto: 'A stand-in motto.',
+  personalLine: { zh: '替身的短句。', en: 'A stand-in line.' },
+  welcome: { zh: '你好，这是替身。', en: 'Hello from a stand-in.' },
+  intro: { zh: ['替身简介的第一段。', '第二段。'], en: ['The first stand-in paragraph.', 'The second.'] },
+  avatar: { jpg: '/images/avatar.jpg', webp: '/images/avatar.webp', avif: '/images/avatar.avif', size: 400 },
+  birth: '2001-02',
+  experience: [
+    { start: '2025-03', end: '2026-12', company: 'Stand-in Co', status: 'Full-time', role: 'Engineer' },
+    { start: '2024-01', end: '2025-02', company: 'Stand-in Lab', status: 'Intern', role: 'Researcher' },
+  ],
+};
+const oldAvatar = { jpg: jpeg(400, 400, 900), webp: webp(400, 400, { length: 700 }), avif: Buffer.from('stand-in avif bytes') };
 
-function world({ env = {}, allowedPaths, phase = 3 } = {}) {
+function world({ env = {}, allowedPaths, phase = 4 } = {}) {
   // One clock for the database, the function and GitHub, so a test can let minutes pass.
   const clock = { offset: 0 };
   const now = () => Date.now() + clock.offset;
@@ -56,8 +74,13 @@ function world({ env = {}, allowedPaths, phase = 3 } = {}) {
       [list]: listText(goals),
       [videosFile]: listText(videos),
       [factsFile]: listText(facts),
+      [profileFile]: listText(profile),
       'public/images/videos/Vid000000A1.webp': oldCover,
       'public/images/videos/Vid000000B2.webp': oldCover,
+      'public/images/avatar.jpg': oldAvatar.jpg,
+      'public/images/avatar.webp': oldAvatar.webp,
+      'public/images/avatar.avif': oldAvatar.avif,
+      'public/images/posts/first-post/figure.png': Buffer.from('a post image'),
       'src/content/blog/first-post.md': '---\ntitle: "First"\ndescription: "First"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: false\n---\n\nText\n',
       'src/content/blog/unpublished-post.md': '---\ntitle: "Later"\ndescription: "Later"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: true\n---\n\nText\n',
       'README.md': 'Readme\n',
@@ -132,13 +155,22 @@ function world({ env = {}, allowedPaths, phase = 3 } = {}) {
     db.uploads.set(`covers/${name}`, { bytes: Buffer.from(bytes), type });
     return `/images/videos/${name}`;
   }
+  /** An avatar file the console uploaded, named by its bytes unless a name is given; returns the path the profile names. */
+  function uploadAvatar(bytes, extension = 'jpg', name = avatarName(bytes, extension)) {
+    db.uploads.set(`avatars/${name}`, { bytes: Buffer.from(bytes), type: extension === 'jpg' ? 'image/jpeg' : 'image/webp' });
+    return `/images/${name}`;
+  }
+  /** The profile's draft, keyed "profile", begun from base (main's profile, unless another is given). */
+  function draftProfile(data, base = profile) {
+    return db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'profile', p_key: 'profile', p_data: data, p_base: base, p_revision: null }).body;
+  }
   const publish = (drafts, publishId = crypto.randomUUID()) =>
     call({ action: 'publish', publishId, drafts: drafts.map((item) => ({ id: item.id, revision: item.revision })) }).then((answer) => ({ ...answer, publishId }));
   const mainList = () => JSON.parse(github.head().tree.get(list));
   const mainFile = (path) => JSON.parse(github.head().tree.get(path));
   const consoleCommits = () => github.commits.filter((commit) => commit.author === 'console-app[bot]');
   const pass = (ms) => { clock.offset += ms; };
-  return { db, github, supabase, call, logs, draft, draftOf, upload, publish, mainList, mainFile, consoleCommits, handler, pass };
+  return { db, github, supabase, call, logs, draft, draftOf, draftProfile, upload, uploadAvatar, publish, mainList, mainFile, consoleCommits, handler, pass };
 }
 
 test('only the site may call the function, and only with a live session of the owner', async () => {
@@ -170,7 +202,7 @@ test('only the site may call the function, and only with a live session of the o
 
 test('before the owner\'s setup, status says what is missing and nothing is published', async () => {
   let w = world({ env: { CONSOLE_GITHUB_APP_ID: undefined, CONSOLE_GITHUB_PRIVATE_KEY: undefined } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 3 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 4 });
   const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
   const refused = await w.publish([goal]);
   assert.deepEqual([refused.status, refused.body], [503, { ok: false, error: 'not_configured' }]);
@@ -178,19 +210,19 @@ test('before the owner\'s setup, status says what is missing and nothing is publ
 
   w = world();
   w.supabase.migration = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 3 }, 'the migration has not run');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 4 }, 'the migration has not run');
   assert.equal((await w.call({ action: 'status' }, { token: 'stranger-token' })).body.error, 'not_owner', 'that is the owner\'s to know');
 
   w = world();
   w.github.state.installed = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 3 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 4 });
   w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: 'not a private key' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 3 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 4 });
   w = world({ env: { CONSOLE_GITHUB_APP_ID: '999999' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 3 }, 'a JWT for another App');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 4 }, 'a JWT for another App');
   w = world();
   w.github.state.down = true;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 3 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 4 });
 });
 
 test('status reads every item on main, hidden ones included, the covers there, both versions, and whether the App may bypass', async () => {
@@ -199,7 +231,8 @@ test('status reads every item on main, hidden ones included, the covers there, b
     const answer = await w.call({ action: 'status' });
     assert.deepEqual(answer.body, {
       ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals,
-      version: 3, database: 3, kinds: ['list100', 'video', 'fact'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
+      version: 4, database: 4, kinds: ['list100', 'video', 'fact', 'profile'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
+      avatars: ['avatar.avif', 'avatar.jpg', 'avatar.webp'], profile,
     }, 'a key pasted with or without its line breaks');
     assert.deepEqual(w.github.state.tokensIssued, [{ contents: 'read' }], 'status asks for read access only');
   }
@@ -216,7 +249,7 @@ test('status reads every item on main, hidden ones included, the covers there, b
   broken.github.addCommit('Break the videos (#5)', { [videosFile]: '[{"youtube": "short"}]\n' });
   const told = (await broken.call({ action: 'status' })).body;
   assert.deepEqual([told.ready, told.curiositiesProblem, told.videos, told.list100], [true, 'main_invalid', undefined, goals]);
-  assert.equal(version, 3);
+  assert.equal(version, 4);
 });
 
 test('a publish makes one commit to the allowed file, records it and drops the drafts', async () => {
@@ -737,6 +770,202 @@ test('the allowlist covers the kinds: a narrower one refuses a video before GitH
   const published = await older.publish([older.draft({ ...goals[1], status: 'doing' }, goals[1])]);
   assert.equal(published.status, 200, published.text);
   assert.equal(older.draftOf('video', videos[0]).code, '23514', 'a video draft cannot be saved there');
+});
+
+test('status reads the profile and the avatar files; a profile the rules refuse keeps 关于 read-only and the rest going', async () => {
+  // The Phase 3 database (no 20261226000000_console_about.sql): no profile among the kinds, so the console waits for it.
+  const third = world({ phase: 3 });
+  const answer = (await third.call({ action: 'status' })).body;
+  assert.deepEqual([answer.database, answer.kinds, answer.profile, answer.avatars], [3, ['list100', 'video', 'fact'], profile, ['avatar.avif', 'avatar.jpg', 'avatar.webp']]);
+  assert.equal(third.draftProfile(profile).code, '23514', 'a profile draft cannot be saved there');
+  // A profile file the rules refuse: 关于 says so, List100, videos and facts go on.
+  const broken = world();
+  broken.github.addCommit('Break the profile (#6)', { [profileFile]: listText({ ...profile, motto: '' }) });
+  const told = (await broken.call({ action: 'status' })).body;
+  assert.deepEqual([told.ready, told.aboutProblem, told.profile, told.list100, told.videos], [true, 'main_invalid', undefined, goals, videos]);
+});
+
+test('a profile edit publishes the whole file in one commit, as the site writes it, and drops the draft', async () => {
+  const w = world();
+  const edited = { ...profile, motto: 'A new motto, said <b>"loudly"</b> & </script>.', intro: { ...profile.intro, en: ['The first stand-in paragraph, reworded.'] } };
+  const draft = w.draftProfile(edited);
+  const published = await w.publish([draft]);
+  assert.equal(published.status, 200, published.text);
+  const commit = w.github.head();
+  assert.deepEqual(commit.paths, [profileFile], 'the profile file and nothing else');
+  assert.equal(commit.message, `Publish from console: 1 change\n\n- Profile: edit\n\nConsole-Publish: ${published.publishId}`);
+  assert.equal(commit.tree.get(profileFile), listText(edited), 'written as JSON.stringify(value, null, 2) with a final newline, text as text');
+  assert.deepEqual(Object.keys(JSON.parse(commit.tree.get(profileFile))), Object.keys(profile), 'the keys in the order the site writes them');
+  assert.deepEqual(w.db.drafts, []);
+  assert.deepEqual(w.db.publishes[0].items.map((item) => `${item.kind}:${item.key} ${item.change}`), ['profile:profile edit']);
+  // Nothing left to publish, a change made on main meanwhile, and a draft the rules refuse.
+  const same = await w.publish([w.draftProfile(edited, edited)]);
+  assert.deepEqual([same.status, same.body.error, same.body.keys], [409, 'no_changes', ['profile:profile']]);
+  w.db.drafts.length = 0;
+  w.github.addCommit('Reword the welcome (#44)', { [profileFile]: listText({ ...edited, welcome: { ...edited.welcome, en: 'Hello again.' } }) });
+  const conflict = await w.publish([w.draftProfile({ ...edited, motto: 'Mine.' }, edited)]);
+  assert.deepEqual([conflict.status, conflict.body.error, conflict.body.keys], [409, 'conflict', ['profile:profile']]);
+  w.db.drafts.length = 0;
+  const current = w.mainFile(profileFile);
+  for (const refused of [
+    { ...current, welcome: { zh: current.welcome.zh, en: '' } },
+    { ...current, intro: { zh: ['一', '二', '三', '四'], en: current.intro.en } },
+    { ...current, experience: Array.from({ length: 7 }, () => current.experience[0]) },
+    { ...current, birth: '2001-13' },
+    { ...current, experience: [{ ...current.experience[0], end: '2020-01' }] },
+  ]) {
+    const answer = await w.publish([w.draftProfile(refused, current)]);
+    assert.deepEqual([answer.status, answer.body.error, answer.body.keys], [422, 'invalid_content', ['profile:profile']]);
+    w.db.drafts.length = 0;
+  }
+  assert.equal(w.consoleCommits().length, 1, 'only the first publish committed');
+});
+
+test('a new avatar goes into the same commit as the profile, from the uploads, and never over a file that is there', async () => {
+  const w = world();
+  const jpg = jpeg(400, 400, 1200);
+  const page = webp(400, 400, { length: 800 });
+  const avatar = { jpg: w.uploadAvatar(jpg), webp: w.uploadAvatar(page, 'webp'), size: 400 };
+  const published = await w.publish([w.draftProfile({ ...profile, avatar })]);
+  assert.equal(published.status, 200, published.text);
+  const commit = w.github.head();
+  assert.deepEqual(commit.paths, [profileFile, `public${avatar.jpg}`, `public${avatar.webp}`], 'the profile and the two new files, nothing else');
+  assert.ok(Buffer.from(commit.tree.get(`public${avatar.jpg}`)).equals(jpg) && Buffer.from(commit.tree.get(`public${avatar.webp}`)).equals(page), 'each file exactly as uploaded');
+  assert.deepEqual(w.mainFile(profileFile).avatar, avatar, 'no AVIF once the avatar is new');
+  for (const old of ['jpg', 'webp', 'avif']) assert.ok(Buffer.from(commit.tree.get(`public/images/avatar.${old}`)).equals(oldAvatar[old]), `avatar.${old} is left as it was`);
+  assert.equal(w.db.uploads.size, 0, 'the uploads leave the bucket once they are on main');
+  // Made in Safari: a JPEG only, which the page then uses too.
+  const safari = jpeg(400, 400, 1300);
+  const second = await w.publish([w.draftProfile({ ...profile, avatar: { jpg: w.uploadAvatar(safari), size: 400 } }, w.mainFile(profileFile))]);
+  assert.equal(second.status, 200, second.text);
+  assert.deepEqual(w.github.head().paths, [profileFile, `public/images/${avatarName(safari)}`]);
+  // A name main has already is used as it is, never written again, whatever the bucket holds under it.
+  const taken = avatarName(jpg);
+  w.db.uploads.set(`avatars/${taken}`, { bytes: jpeg(400, 400, 1500), type: 'image/jpeg' });
+  const again = await w.publish([w.draftProfile({ ...profile, avatar: { jpg: `/images/${taken}`, size: 400 } }, w.mainFile(profileFile))]);
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(w.github.head().paths, [profileFile], 'no image written: the file on main stays as it was');
+  assert.ok(Buffer.from(w.github.head().tree.get(`public/images/${taken}`)).equals(jpg));
+  assert.ok(w.consoleCommits().every((item) => item.paths.every((path) => !/^public\/images\/avatar\.(?:jpg|webp|avif)$/.test(path))), 'no console commit touches avatar.jpg, .webp or .avif');
+});
+
+test('an avatar is checked from its own bytes and as a whole set: size, type, name, hash, both formats and the old files', async () => {
+  const good = jpeg(400, 400, 900);
+  const goodWebp = webp(400, 400, { length: 600 });
+  const cases = {
+    'a picture of another size': [(w) => ({ jpg: w.uploadAvatar(jpeg(401, 400, 900)), size: 400 }), 'avatar_shape'],
+    'a picture four times as large': [(w) => ({ jpg: w.uploadAvatar(jpeg(800, 800, 900)), webp: w.uploadAvatar(goodWebp, 'webp'), size: 400 }), 'avatar_shape'],
+    'a WebP of another size': [(w) => ({ jpg: w.uploadAvatar(good), webp: w.uploadAvatar(webp(400, 300, { length: 600 }), 'webp'), size: 400 }), 'avatar_shape'],
+    'a file that is not really an image': [(w) => ({ jpg: w.uploadAvatar(Buffer.from('<svg onload="alert(1)"></svg>'.padEnd(90, ' '))), size: 400 }), 'avatar_type'],
+    'a JPEG named as a WebP': [(w) => ({ jpg: w.uploadAvatar(good), webp: w.uploadAvatar(jpeg(400, 400, 700), 'webp'), size: 400 }), 'avatar_type'],
+    'a JPEG cut short': [(w) => ({ jpg: w.uploadAvatar(jpeg(400, 400, 900).subarray(0, 400)), size: 400 }), 'avatar_type'],
+    'a WebP cut short': [(w) => ({ jpg: w.uploadAvatar(good), webp: w.uploadAvatar(webp(400, 400, { length: 600 }).subarray(0, 300), 'webp'), size: 400 }), 'avatar_type'],
+    'a file over 500 KB': [(w) => ({ jpg: w.uploadAvatar(jpeg(400, 400, 512001)), size: 400 }), 'avatar_size'],
+    'a name that is not its hash': [(w) => ({ jpg: w.uploadAvatar(good, 'jpg', `avatar-${'0'.repeat(12)}.jpg`), size: 400 }), 'avatar_hash'],
+    'the upload missing': [() => ({ jpg: `/images/${avatarName(good)}`, size: 400 }), 'avatar_missing'],
+    'one of the two formats missing': [(w) => ({ jpg: w.uploadAvatar(good), webp: `/images/${avatarName(goodWebp, 'webp')}`, size: 400 }), 'avatar_missing'],
+    'a name the console does not give': [(w) => { w.uploadAvatar(good, 'jpg', 'avatar-new.jpg'); return { jpg: '/images/avatar-new.jpg', size: 400 }; }, 'avatar_path'],
+    'a file in another folder': [() => ({ jpg: `/images/posts/${avatarName(good)}`, size: 400 }), 'avatar_path'],
+    'avatar.jpg replaced, the WebP alone new': [(w) => ({ jpg: '/images/avatar.jpg', webp: w.uploadAvatar(goodWebp, 'webp'), size: 400 }), 'avatar_set'],
+    'the old AVIF kept with a new JPEG': [(w) => ({ jpg: w.uploadAvatar(good), avif: '/images/avatar.avif', size: 400 }), 'avatar_set'],
+    'the old WebP kept with a new JPEG': [(w) => ({ jpg: w.uploadAvatar(good), webp: '/images/avatar.webp', size: 400 }), 'avatar_set'],
+    'another size written down': [(w) => ({ jpg: w.uploadAvatar(good), size: 800 }), 'avatar_set'],
+  };
+  for (const [label, [make, problem]] of Object.entries(cases)) {
+    const w = world();
+    const answer = await w.publish([w.draftProfile({ ...profile, avatar: make(w) })]);
+    assert.deepEqual([answer.status, answer.body.error, answer.body.keys, answer.body.detail], [422, 'invalid_content', ['profile:profile'], problem], label);
+    assert.equal(w.consoleCommits().length, 0, `${label}: nothing committed`);
+    assert.equal(w.github.state.requests.filter((request) => /graphql/.test(request)).length >= 1, true);
+  }
+  // The function checks the files as the build reads them.
+  for (const bytes of [jpeg(400, 400), webp(400, 400), webp(400, 400, { kind: 'VP8 ' }), webp(400, 400, { kind: 'VP8L' })]) {
+    assert.deepEqual(coverSize(new Uint8Array(bytes)), buildSize(bytes));
+  }
+  assert.equal(await checkAvatar(avatarName(good), new Uint8Array(good)), null);
+  assert.equal(await checkAvatar(avatarName(goodWebp, 'webp'), new Uint8Array(goodWebp)), null);
+  assert.deepEqual([avatarRule.side, avatarRule.maxBytes, avatarRule.folder], [400, 512000, 'public/images']);
+});
+
+test('undo of an avatar change puts the old avatar back and leaves the new files; it is refused once an old file has gone', async () => {
+  const w = world();
+  const jpg = jpeg(400, 400, 1000);
+  const page = webp(400, 400, { length: 650 });
+  const avatar = { jpg: w.uploadAvatar(jpg), webp: w.uploadAvatar(page, 'webp'), size: 400 };
+  const published = await w.publish([w.draftProfile({ ...profile, welcome: { ...profile.welcome, zh: '你好，新头像。' }, avatar })]);
+  assert.equal(published.status, 200, published.text);
+  const undone = await w.call({ action: 'undo', publishId: published.publishId });
+  assert.equal(undone.status, 200, undone.text);
+  assert.deepEqual(w.github.head().paths, [profileFile], 'the undo changes the profile file only');
+  assert.match(w.github.head().message, /^Undo console publish: 1 change\n\n- Profile: edit\n\nConsole-Undo: /);
+  assert.deepEqual(w.mainFile(profileFile), profile, 'the old avatar, AVIF included, and the old text are back');
+  assert.ok([avatar.jpg, avatar.webp].every((path) => w.github.head().tree.has(`public${path}`)), 'the new files stay: the console never removes a file');
+  const back = w.db.drafts.filter((item) => item.kind === 'profile');
+  assert.equal(back.length, 1, 'the change is a draft again');
+  // Published again, it uses the files main has now: nothing is uploaded, nothing written but the profile.
+  const again = await w.publish(back);
+  assert.equal(again.status, 200, again.text);
+  assert.deepEqual(w.github.head().paths, [profileFile]);
+  assert.deepEqual(w.mainFile(profileFile).avatar, avatar);
+  // Someone removes the old AVIF from main meanwhile: undoing the second publish would name a file that is not there.
+  w.github.addCommit('Remove the AVIF (#45)', { 'public/images/avatar.avif': null });
+  const refused = await w.call({ action: 'undo', publishId: again.publishId });
+  assert.deepEqual([refused.status, refused.body.error, refused.body.keys, refused.body.detail], [409, 'undo_conflict', ['profile:profile'], 'avatar_missing']);
+  // A text-only change never needs the avatar's files.
+  const text = await w.publish([w.draftProfile({ ...w.mainFile(profileFile), motto: 'Only the motto.' }, w.mainFile(profileFile))]);
+  assert.equal(text.status, 200, text.text);
+  w.github.addCommit('Remove the old JPEG too (#46)', { 'public/images/avatar.jpg': null });
+  assert.equal((await w.call({ action: 'undo', publishId: text.publishId })).status, 200, 'the avatar is the same before and after');
+  // The profile changed on main after a publish (a merged pull request, say): undoing it would undo that too.
+  w.db.drafts.length = 0;
+  const later = await w.publish([w.draftProfile({ ...w.mainFile(profileFile), motto: 'Later.' }, w.mainFile(profileFile))]);
+  assert.equal(later.status, 200, later.text);
+  w.github.addCommit('Reword the welcome (#48)', { [profileFile]: listText({ ...w.mainFile(profileFile), welcome: { ...profile.welcome, en: 'Hello, reworded.' } }) });
+  const moved = await w.call({ action: 'undo', publishId: later.publishId });
+  assert.deepEqual([moved.status, moved.body.error, moved.body.keys], [409, 'undo_conflict', ['profile:profile']]);
+  assert.equal(w.mainFile(profileFile).welcome.en, 'Hello, reworded.', 'the change made elsewhere stays');
+});
+
+test('one publish may mix List100, videos, facts and the profile, and an unanswered one is settled from main', async () => {
+  const w = world();
+  const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  const coverBytes = webp(1280, 720, { length: 900 });
+  const video = w.draftOf('video', { ...videos[0], cover: w.upload(coverName('Vid000000A1', coverBytes), coverBytes) }, videos[0]);
+  const fact = w.draftOf('fact', { id: 3, date: '2026-12-24', zh: { topic: '天文', title: '第三条', body: '正文。' }, en: { topic: 'Space', title: 'The third fact', body: 'Body.' } });
+  const avatarBytes = jpeg(400, 400, 1100);
+  const about = w.draftProfile({ ...profile, avatar: { jpg: w.uploadAvatar(avatarBytes), size: 400 } });
+  w.github.state.downAfterCommit = true;
+  const unanswered = await w.publish([about, fact, goal, video]);
+  assert.deepEqual([unanswered.body.error, w.db.publishes[0].status], ['outcome_unknown', 'unknown'], 'committed, the answer lost');
+  assert.equal(w.db.uploads.size, 2, 'the uploads stay while the outcome is not known');
+  w.github.state.down = false;
+  const settled = await w.call({ action: 'settle', publishId: unanswered.publishId });
+  assert.equal(settled.body.publish.status, 'committed');
+  const commit = w.github.head();
+  assert.deepEqual(commit.paths, [list, videosFile, factsFile, profileFile, `public${w.mainFile(videosFile)[0].cover}`, `public/images/${avatarName(avatarBytes)}`], 'one commit, four data files, the cover and the avatar');
+  assert.equal(commit.message, `Publish from console: 4 changes\n\n- List100 #2: status todo → doing\n- Video Vid000000A1: edit\n- Fact #3: add\n- Profile: edit\n\nConsole-Publish: ${unanswered.publishId}`);
+  assert.equal(w.db.uploads.size, 0, 'and leave once the commit is recorded');
+  const undone = await w.call({ action: 'undo', publishId: unanswered.publishId });
+  assert.equal(undone.status, 200, undone.text);
+  assert.deepEqual([w.mainList(), w.mainFile(videosFile), w.mainFile(factsFile), w.mainFile(profileFile)], [goals, videos, facts, profile], 'everything back as it was, in one commit');
+  assert.deepEqual(w.db.drafts.map((item) => `${item.kind}:${item.item_key}`).sort(), ['fact:3', 'list100:2', 'profile:profile', 'video:Vid000000A1']);
+});
+
+test('the profile needs its file on main and the allowlist: a narrower one, or no profile.json, stops before any commit', async () => {
+  const narrow = world({ allowedPaths: [list, videosFile, factsFile] });
+  const answer = await narrow.publish([narrow.draftProfile({ ...profile, motto: 'Changed.' })]);
+  assert.deepEqual([answer.status, answer.body.error], [422, 'path_not_allowed']);
+  assert.deepEqual(narrow.github.state.requests, [], 'GitHub is not asked for anything');
+  // A commit only ever changes profile.json: without one on main there is nothing to change, and nothing is added.
+  const missing = world();
+  missing.github.addCommit('Remove the profile (#47)', { [profileFile]: null });
+  const refused = await missing.publish([missing.draftProfile({ ...profile, motto: 'Changed.' })]);
+  assert.deepEqual([refused.status, refused.body.error], [409, 'main_invalid']);
+  assert.equal(missing.consoleCommits().length, 0);
+  // With the Phase 3 database, this function still publishes List100, videos and facts.
+  const third = world({ phase: 3 });
+  const published = await third.publish([third.draftOf('fact', { ...facts[0], en: { ...facts[0].en, title: 'Renamed' } }, facts[0])]);
+  assert.equal(published.status, 200, published.text);
 });
 
 test('the function reads a cover\'s size as the build does, and checks covers by their bytes', async () => {

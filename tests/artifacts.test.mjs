@@ -217,13 +217,16 @@ test('home is an about page with the requested minimal navigation', () => {
     assert.deepEqual(periods, experience.map((job) => job.period), `${file}: work experience runs newest first`);
     const aside = html.match(/<aside class="about-profile"[\s\S]*?<\/aside>/)?.[0] ?? '';
     assert.doesNotMatch(aside, /github\.com/i);
-    const jobs = [...aside.matchAll(/<strong class="experience-job">([^<]+) \(([^<]+)\)<\/strong><span class="experience-role">\(([^<]+)\)<\/span>/g)].map((match) => match.slice(1).join(' | '));
-    assert.deepEqual(jobs, experience.map(({ company, status, role }) => escapeHtml(`${company} | ${status} | ${role}`)), `${file}: each job's company, status and role`);
-    // Retired content stays gone.
-    assert.doesNotMatch(html, /AI4SE-Agent|profile-role|AI4SE · Agent/);
-    assert.doesNotMatch(html, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
-    assert.doesNotMatch(html, /class="about-links"/);
-    assert.doesNotMatch(html, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
+    const jobs = [...aside.matchAll(/<strong class="experience-job">([^<]*)<\/strong><span class="experience-role">([^<]*)<\/span>/g)].map((match) => match.slice(1));
+    assert.deepEqual(jobs, experience.map(({ company, status, role }) => [escapeHtml(`${company} (${status})`), escapeHtml(`(${role})`)]), `${file}: each job's company, status and role`);
+    // Retired content stays gone. The owner's own words are the console's to change, so they are taken out first.
+    const own = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
+      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role])];
+    const template = own.sort((a, b) => b.length - a.length).reduce((text, words) => text.replaceAll(escapeHtml(words), '').replaceAll(words, ''), html);
+    assert.doesNotMatch(template, /AI4SE-Agent|profile-role|AI4SE · Agent/);
+    assert.doesNotMatch(template, /在技术与生活之间，保持好奇。|class="personal-line"|class="signature"|— Kosa/);
+    assert.doesNotMatch(template, /class="about-links"/);
+    assert.doesNotMatch(template, /\/projects\/|fku-raft-kv|fku-balancer|把想法写成代码/);
   }
   assert.ok(!existsSync(join(dist, 'projects/index.html')));
 });
@@ -415,15 +418,25 @@ test('primary listing pages open directly on their controls or content', () => {
 
 test('pages stay light: byte budgets, scripts only where needed, sized images', () => {
   const gzip = (path) => gzipSync(readFileSync(join(dist, path))).length;
-  const weight = (page) => {
+  const weight = (page, without = []) => {
     const html = read(page);
     const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
-    return gzip(page) + assets.reduce((sum, asset) => sum + gzip(asset), 0);
+    const own = [...without].sort((a, b) => b.length - a.length).reduce((text, words) => text.replaceAll(escapeHtml(words), '').replaceAll(words, ''), html);
+    return gzipSync(own).length + assets.reduce((sum, asset) => sum + gzip(asset), 0);
   };
   // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom.
-  const budgets = { 'index.html': 14_000, 'zh/index.html': 14_000, 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000 };
+  const budgets = { 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000 };
   for (const { file } of articlePages()) budgets[file] = 26_000;
   for (const [page, budget] of Object.entries(budgets)) assert.ok(weight(page) <= budget, `${page} weighs ${weight(page)} B gzip, over its ${budget} B budget`);
+  // The home pages: the words the owner edits from the console are bounded by the content rules (content-schema.ts),
+  // so the template is held to its budget without them, and the whole page to a ceiling the largest profile fits under.
+  // Otherwise a longer introduction would stop its own publish.
+  for (const [page, locale] of [['index.html', 'en'], ['zh/index.html', 'zh']]) {
+    const words = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
+      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role])];
+    assert.ok(weight(page, words) <= 13_500, `${page} weighs ${weight(page, words)} B gzip without the profile's words, over its 13500 B budget`);
+    assert.ok(weight(page) <= 16_500, `${page} weighs ${weight(page)} B gzip, over its 16500 B ceiling`);
+  }
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     const page = file.slice(dist.length);
@@ -487,6 +500,38 @@ test('structured data, sitemap and feeds describe the content', () => {
     assert.equal(count(xml, '<content:encoded>'), count(xml, '<item>'), `${feed} should carry the full text of every item`);
     // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
     assert.doesNotMatch(xml, /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
+  }
+});
+
+// The console edits the profile, so every place that uses it follows src/data/profile.json: each page's social card,
+// the structured data's picture, and the home pages' titles, descriptions and feeds, written as text, never as markup.
+test('the profile reaches the social cards, structured data, titles, descriptions and feeds, as text', () => {
+  const image = new URL(profile.avatar.jpg, site.url).href;
+  for (const file of pages) {
+    const html = readFileSync(file, 'utf8');
+    for (const tag of [`<meta property="og:image" content="${image}">`, '<meta property="og:image:type" content="image/jpeg">',
+      `<meta property="og:image:width" content="${profile.avatar.size}">`, `<meta property="og:image:height" content="${profile.avatar.size}">`]) {
+      assert.ok(html.includes(tag), `${file}: ${tag}`);
+    }
+  }
+  // An attribute's value as the browser reads it; `<` may stand as it is inside quotes.
+  const decode = (value) => value.replace(/&(amp|lt|gt|quot|#39|#34|#38);/g, (_, name) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#34': '"', '#38': '&' })[name]);
+  const meta = (html, key) => decode(html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]*)">`))?.[1] ?? '');
+  for (const [page, locale] of [['index.html', 'en'], ['en/index.html', 'en'], ['zh/index.html', 'zh']]) {
+    const html = read(page);
+    const title = `${site.name} · ${profile.tagline[locale]}`;
+    assert.ok(html.includes(`<title>${escapeHtml(title)}</title>`), `${page}: its title, escaped`);
+    assert.equal(meta(html, 'og:title'), title, page);
+    for (const key of ['description', 'og:description']) assert.equal(meta(html, key), profile.description[locale], `${page}: ${key}`);
+    const scripts = [...html.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)];
+    assert.equal(scripts.length, 1, `${page}: one structured-data block, closed only by its own tag`);
+    const person = JSON.parse(scripts[0][1])['@graph'].find((node) => node['@type'] === 'Person');
+    assert.equal(person.image, image, `${page}: the structured data's picture`);
+  }
+  // The feed library writes text as XML.
+  const xml = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+  for (const [feed, locale] of [['rss.xml', 'zh'], ['en/rss.xml', 'en']]) {
+    assert.ok(read(feed).includes(`<description>${xml(profile.description[locale])}</description>`), `${feed}: the site's description`);
   }
 });
 

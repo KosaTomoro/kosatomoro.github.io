@@ -10,7 +10,14 @@ const data = (name) => JSON.parse(readFileSync(new URL(`../src/data/${name}.json
 const video = (edit = (entry) => entry) => [edit({ youtube: 'abcdefghijk', date: '2026-05-27', duration: '2:35', cover: '/images/videos/abcdefghijk.webp', zh: { tag: '旅行', title: '标题' }, en: { tag: 'Travel', title: 'Title' } })];
 const fact = (edit = (entry) => entry) => [edit({ id: 1, date: '2026-12-09', zh: { topic: '海洋', title: '标题', body: '正文' }, en: { topic: 'Ocean', title: 'Title', body: 'Text.' } })];
 const goal = (edit = (entry) => entry) => [edit({ id: 1, status: 'todo', title: { zh: '目标', en: 'A goal' } })];
-const profile = (edit = (value) => value) => edit(structuredClone(data('profile')));
+// A stand-in profile, not the site's own: the owner edits that one from the console, and these cases must not depend on
+// how many jobs it lists or when they started. src/data's own is checked whole, below.
+const profile = (edit = (value) => value) => edit({
+  tagline: { zh: '标题', en: 'Title' }, description: { zh: '简介', en: 'A description' }, motto: 'A motto.',
+  personalLine: { zh: '短句', en: 'A line' }, welcome: { zh: '欢迎', en: 'Welcome' }, intro: { zh: ['一段'], en: ['A paragraph'] },
+  avatar: { jpg: '/images/avatar.jpg', webp: '/images/avatar.webp', avif: '/images/avatar.avif', size: 400 },
+  birth: '2001-02', experience: [{ start: '2025-06', end: '2026-12', company: 'Company', status: 'Full-time', role: 'Role' }],
+});
 const refuses = (run, message) => assert.throws(run, (error) => message.test(error.message), `expected ${message}`);
 
 test('the content in src/data meets every rule', () => {

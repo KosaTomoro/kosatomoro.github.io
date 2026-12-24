@@ -12,7 +12,7 @@ import {
   videoOrder, type Context, type Item, type Problem,
 } from './console-curiosity-items';
 import { about, sameGoal, type ChangeKind, type Curiosity, type Draft, type Kind, type Publishing, type Video } from './console-publish';
-import { dataAddress, decodeImage, encodeCover, forgetUploads, previewUpload, sweepUploads, uploadCover, youtubeId, youtubeThumbnail, youtubeTitle, type Crop } from './console-covers';
+import { dataAddress, decodeImage, encodeCover, previewUpload, retireUploads, startCropper, uploadCover, youtubeId, youtubeThumbnail, youtubeTitle, type Crop } from './console-covers';
 import { today } from './console-goals';
 import { el, formatter } from './console-dom';
 
@@ -118,7 +118,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
   function readPreview(name: string) {
     let read = previewReads.get(name);
     if (!read) {
-      read = previewUpload(publishing.client, name).then((address) => {
+      read = previewUpload(publishing.client, `covers/${name}`).then((address) => {
         if (address) previewAddresses.set(name, address);
         else previewReads.delete(name);
         return address;
@@ -625,84 +625,20 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
     const use = $<HTMLButtonElement>(sheet, 'data-cover-use');
     const cancel = $<HTMLButtonElement>(sheet, 'data-cover-cancel');
     const adjust = $<HTMLButtonElement>(sheet, 'data-cover-adjust');
-    const context = canvas.getContext('2d')!;
-    // The picture being cropped, and the one the current cover was made from, for 调整裁剪.
-    let picture: HTMLImageElement | null = null;
+    // The crop box (shared with the avatar's), and the picture the current cover was made from, for 调整裁剪.
+    const cropper = startCropper(canvas, zoom);
     let lastPicture: HTMLImageElement | null = null;
     let fetchedFor = '';
     let busy = false;
     let shown = '';
-    const view = { base: 1, scale: 1, x: 0, y: 0 };
 
     const setStatus = (text: string) => { status.textContent = text; };
     const idOf = () => api.session()?.working.youtube ?? '';
-
-    function draw() {
-      if (!picture) return;
-      const width = picture.naturalWidth * view.base * view.scale;
-      const height = picture.naturalHeight * view.base * view.scale;
-      view.x = Math.min(0, Math.max(canvas.width - width, view.x));
-      view.y = Math.min(0, Math.max(canvas.height - height, view.y));
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(picture, view.x, view.y, width, height);
-    }
     function startCrop(image: HTMLImageElement) {
-      picture = image;
-      view.base = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-      view.scale = 1;
-      view.x = (canvas.width - image.naturalWidth * view.base) / 2;
-      view.y = (canvas.height - image.naturalHeight * view.base) / 2;
-      zoom.value = '1';
       cropBox.hidden = false;
-      draw();
-      canvas.focus({ preventScroll: true });
+      cropper.start(image);
     }
-    function cropRect(state = view): Crop {
-      const ratio = state.base * state.scale;
-      return { x: -state.x / ratio, y: -state.y / ratio, width: canvas.width / ratio, height: canvas.height / ratio };
-    }
-    function centred(image: HTMLImageElement): Crop {
-      const base = Math.max(canvas.width / image.naturalWidth, canvas.height / image.naturalHeight);
-      return cropRect({ base, scale: 1, x: (canvas.width - image.naturalWidth * base) / 2, y: (canvas.height - image.naturalHeight * base) / 2 });
-    }
-    function zoomTo(scale: number) {
-      const centreX = (canvas.width / 2 - view.x) / view.scale;
-      const centreY = (canvas.height / 2 - view.y) / view.scale;
-      view.scale = Math.min(4, Math.max(1, scale));
-      view.x = canvas.width / 2 - centreX * view.scale;
-      view.y = canvas.height / 2 - centreY * view.scale;
-      zoom.value = String(view.scale);
-      draw();
-    }
-    let dragging: { x: number; y: number } | null = null;
-    canvas.addEventListener('pointerdown', (event) => {
-      dragging = { x: event.clientX, y: event.clientY };
-      canvas.setPointerCapture(event.pointerId);
-    });
-    canvas.addEventListener('pointermove', (event) => {
-      if (!dragging) return;
-      const factor = canvas.width / canvas.getBoundingClientRect().width;
-      view.x += (event.clientX - dragging.x) * factor;
-      view.y += (event.clientY - dragging.y) * factor;
-      dragging = { x: event.clientX, y: event.clientY };
-      draw();
-    });
-    const drop = () => { dragging = null; };
-    canvas.addEventListener('pointerup', drop);
-    canvas.addEventListener('pointercancel', drop);
-    canvas.addEventListener('keydown', (event) => {
-      const step = event.shiftKey ? 40 : 10;
-      const moves: Record<string, [number, number]> = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
-      if (moves[event.key]) {
-        view.x += moves[event.key][0];
-        view.y += moves[event.key][1];
-        draw();
-      } else if (event.key === '+' || event.key === '=') zoomTo(view.scale + 0.1);
-      else if (event.key === '-' || event.key === '_') zoomTo(view.scale - 0.1);
-      else return;
-      event.preventDefault();
-    });
-    zoom.addEventListener('input', () => zoomTo(Number(zoom.value)));
+    const centred = (image: HTMLImageElement): Crop => cropper.centred(image);
 
     async function keep(image: HTMLImageElement, crop: Crop) {
       const id = idOf();
@@ -735,34 +671,33 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       }
     }
 
-    /**
-     * The cover a new one replaced leaves the bucket only once the draft naming the new one is saved, and only when
-     * nothing needs it any more: no draft names it, recently deleted ones included, and it is not on main. A save that
-     * fails or is refused as a conflict leaves the draft in the database naming the old cover, so the old upload stays;
-     * the sweep takes whatever is left once no draft names it.
-     */
+    /** The cover a new one replaced leaves the bucket once the draft naming the new one is saved (retireUploads). */
     async function retire(s: Session<Video>, old: string, now: string) {
-      if (!old || old === now || covers().has(old)) return;
-      await api.flush();
-      for (let round = 0; round < 20 && (s.saving || s.again); round += 1) await (s.saving ?? new Promise((done) => setTimeout(done, 250))).catch(() => {});
-      const drafts = [...publishing.draftsOf<Video>('video'), ...publishing.deletedOf<Video>('video')];
-      const saved = drafts.some((draft) => !draft.deleted_at && draft.item_key === s.key && coverFile(draft.data?.cover ?? '') === now);
-      const named = drafts.some((draft) => coverFile(draft.data?.cover ?? '') === old) || coverFile(s.working.cover) === old;
-      if (saved && !named && !covers().has(old)) await forgetUploads(publishing.client, [old]);
+      if (!old || old === now) return;
+      await retireUploads(publishing.client, [`covers/${old}`], {
+        settled: async () => {
+          await api.flush();
+          for (let round = 0; round < 20 && (s.saving || s.again); round += 1) await (s.saving ?? new Promise((done) => setTimeout(done, 250))).catch(() => {});
+        },
+        saved: () => publishing.draftsOf<Video>('video').some((draft) => draft.item_key === s.key && coverFile(draft.data?.cover ?? '') === now),
+        named: () => [...publishing.draftsOf<Video>('video'), ...publishing.deletedOf<Video>('video')].some((draft) => coverFile(draft.data?.cover ?? '') === old)
+          || coverFile(s.working.cover) === old,
+        onMain: () => covers().has(old),
+      });
     }
 
     use.addEventListener('click', () => {
-      if (!picture) return;
-      const image = picture;
-      const crop = cropRect();
+      const image = cropper.picture;
+      if (!image) return;
+      const crop = cropper.rect();
       cropBox.hidden = true;
-      picture = null;
+      cropper.clear();
       void keep(image, crop);
       choose.focus({ preventScroll: true });
     });
     cancel.addEventListener('click', () => {
       cropBox.hidden = true;
-      picture = null;
+      cropper.clear();
       choose.focus({ preventScroll: true });
     });
     adjust.addEventListener('click', () => { if (lastPicture) startCrop(lastPicture); });
@@ -892,7 +827,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
 
     return {
       opened(s: Session<Video>) {
-        picture = null;
+        cropper.clear();
         lastPicture = null;
         shown = '';
         fetchedFor = s.working.youtube;
@@ -916,7 +851,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         }
       },
       closed() {
-        picture = null;
+        cropper.clear();
         cropBox.hidden = true;
         delete preview.dataset.for;
       },
@@ -1000,22 +935,11 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
     tagList.replaceChildren(...[...used].map(([zh, en]) => el('option', { value: zh }, en)));
   }
 
-  // Once per page, when the drafts are first read: the uploads no draft names any more leave the bucket.
-  let swept = false;
-  function sweep() {
-    if (swept || stopped || !ready()) return;
-    swept = true;
-    const drafts = [...publishing.draftsOf<Video>('video'), ...publishing.deletedOf<Video>('video')];
-    void sweepUploads(publishing.client, new Set(drafts.map((draft) => coverFile(draft.data?.cover ?? '')).filter(Boolean)));
-  }
-
   const unsubscribe = publishing.on(() => {
     render();
     renderTags();
-    sweep();
   });
   render();
-  sweep();
 
   return {
     pending: () => (ready() ? [...videos.pending(), ...facts.pending()] : []),
@@ -1039,7 +963,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
   };
 }
 
-export const pageOf: Record<Kind, string> = { list100: '/list-100/', video: '/curiosities/', fact: '/curiosities/' };
+export const pageOf: Record<Kind, string> = { list100: '/list-100/', video: '/curiosities/', fact: '/curiosities/', profile: '/zh/' };
 export const describeChange = (item: { kind: Kind; change: ChangeKind; before: unknown; after: unknown }) =>
   item.kind === 'video' ? describeVideo(item.change, item.before as Video | null, item.after as Video)
     : describeFact(item.change, item.before as Curiosity | null, item.after as Curiosity);

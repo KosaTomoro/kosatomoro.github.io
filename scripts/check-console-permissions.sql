@@ -1,6 +1,7 @@
 -- Run against a disposable database after applying every migration in supabase/migrations/, in filename order, as
--- with scripts/check-ideas-permissions.sql. It checks the console's drafts and publish records for the owner, a visitor
--- and a signed-in account that is not the owner, then rolls back.
+-- with scripts/check-ideas-permissions.sql. It checks the console's drafts (goals, videos, facts and the profile), its
+-- publish records and its private uploads (covers and avatars) for the owner, a visitor and a signed-in account that
+-- is not the owner, then rolls back.
 begin;
 
 insert into auth.users (id, email) values
@@ -335,6 +336,84 @@ begin
 end;
 $$;
 
+-- 关于 (20261226000000_console_about.sql): the profile's one draft, keyed "profile", the avatars a new profile names
+-- waiting in the same private bucket, and the database's version 4.
+do $$
+declare
+  profile_data constant jsonb := '{"tagline": {"zh": "记录", "en": "Notes"}, "description": {"zh": "简介", "en": "About"}, "motto": "Read.", "personalLine": {"zh": "短句", "en": "A line"}, "welcome": {"zh": "你好", "en": "Hello"}, "intro": {"zh": ["一段"], "en": ["One paragraph"]}, "avatar": {"jpg": "/images/avatar-0123456789ab.jpg", "webp": "/images/avatar-ba9876543210.webp", "size": 400}, "birth": "2002-12", "experience": []}';
+  saved jsonb;
+  capabilities jsonb;
+  changed integer;
+begin
+  saved := public.save_console_draft('60000000-0000-4000-8000-000000000001', 'profile', 'profile', profile_data, profile_data, null);
+  assert saved->>'kind' = 'profile' and saved->>'item_key' = 'profile', 'The profile draft was not saved';
+  saved := public.save_console_draft('60000000-0000-4000-8000-000000000001', 'profile', 'profile', jsonb_set(profile_data, '{motto}', '"Read more."'), null, 1);
+  assert (saved->>'revision')::integer = 2, 'The profile draft could not be saved again';
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'profile', 'about', profile_data, null, null);
+    raise exception 'A profile draft under another key was saved';
+  exception when check_violation then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'profile', 'profile', profile_data, null, null);
+    raise exception 'A second profile draft was created';
+  exception when serialization_failure then
+    null;
+  end;
+  capabilities := public.console_capabilities();
+  assert (capabilities->>'version')::integer = 4 and capabilities->'kinds' ? 'profile' and capabilities->'kinds' ? 'list100'
+    and capabilities->'kinds' ? 'video' and capabilities->'kinds' ? 'fact' and capabilities->>'uploads' = 'console-uploads',
+    'The capabilities do not say version 4 with the profile';
+
+  -- The owner adds avatars named as on the site, next to the covers, and nothing else under avatars/.
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-0123456789ab.jpg');
+  insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-ba9876543210.webp');
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'avatars/%') = 2, 'The owner cannot read the avatar uploads';
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar.jpg');
+    raise exception 'An avatar not named by its hash was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-0123456789ab.png');
+    raise exception 'An avatar of another type was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/more/avatar-0123456789ab.jpg');
+    raise exception 'An avatar in a folder below was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatar-0123456789ab.jpg');
+    raise exception 'An avatar outside avatars/ was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/aB3_dE5-gH7-0123456789ab.webp');
+    raise exception 'A cover name under avatars/ was accepted';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('elsewhere', 'avatars/avatar-0123456789ab.jpg');
+    raise exception 'The owner wrote an avatar to another bucket';
+  exception when insufficient_privilege then
+    null;
+  end;
+  update storage.objects set name = 'avatars/avatar-ffffffffffff.jpg' where bucket_id = 'console-uploads' and name like 'avatars/%';
+  get diagnostics changed = row_count;
+  assert changed = 0, 'An avatar upload was replaced';
+  delete from storage.objects where bucket_id = 'console-uploads' and name = 'avatars/avatar-ba9876543210.webp';
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name like 'avatars/%') = 1, 'The owner cannot delete an avatar upload';
+end;
+$$;
+
 -- A visitor reads nothing and calls nothing.
 set local role anon;
 do $$
@@ -391,6 +470,18 @@ begin
   begin
     insert into storage.objects (bucket_id, name) values ('console-uploads', 'covers/aB3_dE5-gH7-aaaaaaaaaaaa.webp');
     raise exception 'A visitor added an upload';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'profile', 'profile', '{}', null, null);
+    raise exception 'A visitor saved a profile draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-aaaaaaaaaaaa.jpg');
+    raise exception 'A visitor added an avatar upload';
   exception when insufficient_privilege then
     null;
   end;
@@ -461,6 +552,18 @@ begin
   exception when insufficient_privilege then
     null;
   end;
+  begin
+    perform public.save_console_draft(gen_random_uuid(), 'profile', 'profile', '{}', null, null);
+    raise exception 'Another account saved a profile draft';
+  exception when insufficient_privilege then
+    null;
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('console-uploads', 'avatars/avatar-bbbbbbbbbbbb.webp');
+    raise exception 'Another account added an avatar upload';
+  exception when insufficient_privilege then
+    null;
+  end;
   delete from storage.objects where bucket_id = 'console-uploads';
 end;
 $$;
@@ -471,6 +574,10 @@ do $$
 begin
   assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name = 'covers/aB3_dE5-gH7-0123456789ab.webp') = 1,
     'A visitor or another account deleted the owner''s upload';
+  assert (select count(*) from storage.objects where bucket_id = 'console-uploads' and name = 'avatars/avatar-0123456789ab.jpg') = 1,
+    'A visitor or another account deleted the owner''s avatar upload';
+  assert (select count(*) from public.console_drafts where kind = 'profile' and deleted_at is null) = 1,
+    'A visitor or another account changed the owner''s profile draft';
 end;
 $$;
 

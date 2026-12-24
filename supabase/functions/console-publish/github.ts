@@ -28,8 +28,10 @@ export type GitHubConfig = {
 export type Permissions = Partial<Record<'contents' | 'actions', 'read' | 'write'>>;
 export type MainState = {
   head: string; files: Record<string, string | null>; messages: { oid: string; message: string }[];
-  /** The files in the folder asked for, by name (with their size), when one was. */
+  /** The files in the first folder asked for, by name (with their size), when one was. */
   folder: Map<string, number> | null;
+  /** The files in each folder asked for, by name (with their size): empty for a folder main does not have. */
+  folders: Record<string, Map<string, number>>;
 };
 /** A file for a commit: text, or bytes given as base64. */
 export type CommitFile = { path: string; text: string } | { path: string; base64: string };
@@ -178,13 +180,14 @@ export function createGitHub(config: GitHubConfig) {
   }
 
   /**
-   * main's head, these files as they are there (null when missing), its latest commit messages, and, when asked for,
-   * the files in one folder by name.
+   * main's head, these files as they are there (null when missing), its latest commit messages, and the files in each
+   * folder asked for, by name.
    */
-  async function readMain(accessToken: string, paths: string[], folder?: string): Promise<MainState> {
+  async function readMain(accessToken: string, paths: string[], folders: string | readonly string[] = []): Promise<MainState> {
+    const listed = typeof folders === 'string' ? [folders] : [...folders];
     const fields = paths.map((_, index) => `f${index}: file(path: $f${index}) { object { ... on Blob { text isTruncated } } }`).join('\n');
-    const listing = folder ? 'folder: file(path: $folder) { object { ... on Tree { entries { name type object { ... on Blob { byteSize } } } } } }' : '';
-    const query = `query ConsoleRead($owner: String!, $name: String!, $ref: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}${folder ? ', $folder: String!' : ''}) {
+    const listings = listed.map((_, index) => `d${index}: file(path: $d${index}) { object { ... on Tree { entries { name type object { ... on Blob { byteSize } } } } } }`).join('\n');
+    const query = `query ConsoleRead($owner: String!, $name: String!, $ref: String!${paths.map((_, index) => `, $f${index}: String!`).join('')}${listed.map((_, index) => `, $d${index}: String!`).join('')}) {
       repository(owner: $owner, name: $name) {
         ref(qualifiedName: $ref) {
           target {
@@ -192,7 +195,7 @@ export function createGitHub(config: GitHubConfig) {
               oid
               history(first: 30) { nodes { oid message } }
               ${fields}
-              ${listing}
+              ${listings}
             }
           }
         }
@@ -203,7 +206,7 @@ export function createGitHub(config: GitHubConfig) {
     type Data = { repository: { ref: { target: Record<string, unknown> & { oid: string; history: { nodes: { oid: string; message: string }[] } } } | null } | null };
     const data = await graphql<Data>(accessToken, query, {
       owner, name, ref: `refs/heads/${config.branch}`, ...Object.fromEntries(paths.map((path, index) => [`f${index}`, path])),
-      ...(folder ? { folder } : {}),
+      ...Object.fromEntries(listed.map((folder, index) => [`d${index}`, folder])),
     });
     const target = data.repository?.ref?.target;
     if (!target?.oid) throw new GitHubError('refused');
@@ -212,14 +215,15 @@ export function createGitHub(config: GitHubConfig) {
       const file = target[`f${index}`] as File;
       files[path] = file?.object && !file.object.isTruncated ? file.object.text : null;
     });
-    let entries: Map<string, number> | null = null;
-    if (folder) {
-      entries = new Map();
-      for (const entry of (target.folder as Folder)?.object?.entries ?? []) {
-        if (entry.type === 'blob') entries.set(entry.name, entry.object?.byteSize ?? 0);
+    const entries: Record<string, Map<string, number>> = {};
+    listed.forEach((folder, index) => {
+      const found = new Map<string, number>();
+      for (const entry of (target[`d${index}`] as Folder)?.object?.entries ?? []) {
+        if (entry.type === 'blob') found.set(entry.name, entry.object?.byteSize ?? 0);
       }
-    }
-    return { head: target.oid, files, messages: target.history?.nodes ?? [], folder: entries };
+      entries[folder] = found;
+    });
+    return { head: target.oid, files, messages: target.history?.nodes ?? [], folder: listed.length ? entries[listed[0]] : null, folders: entries };
   }
 
   /** Files as they are in a given commit (null when missing). */

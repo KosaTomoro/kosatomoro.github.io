@@ -1,6 +1,10 @@
 ---
-// About, read-only until its phase: the home page's text, birth month and work history as they are live.
+// 关于: the home page's profile. Until publishing is set up (and while the publish function or the database is a step
+// behind) the read-only view below shows what is live, and the notice says which step is missing; then
+// src/lib/console-about.ts swaps in the editor, whose fields it fills from main and the owner's draft.
+import Icon from '../Icon.astro';
 import { consoleCopy as c } from '../../lib/console-copy';
+import { limits } from '../../lib/content-schema';
 import { birth, experience, profile } from '../../data/profile';
 const pairs = [
   ['首页标题短句', profile.tagline],
@@ -8,33 +12,176 @@ const pairs = [
   ['个人短句', profile.personalLine],
   ['欢迎语', profile.welcome],
 ] as const;
+// The editor's text fields that come in both languages, the Chinese one beside the English one.
+const fields = [
+  { key: 'tagline', name: '首页标题短句', hint: '浏览器标题里跟在姓名后面' },
+  { key: 'description', name: '站点简介', hint: '搜索结果、分享卡片和订阅里的描述' },
+  { key: 'personalLine', name: '个人短句', hint: '姓名下面的那一句' },
+  { key: 'welcome', name: '欢迎语', hint: '简介的第一行' },
+] as const;
+const sides = [
+  { language: 'zh', label: '中文', tag: 'zh-CN' },
+  { language: 'en', label: '英文', tag: 'en' },
+] as const;
+const max = (key: (typeof fields)[number]['key'], language: 'zh' | 'en') => limits.profile[key][language];
 ---
-<section class="console-section" id="about" data-section="about" aria-labelledby="console-title" hidden>
-  <p class="console-later">{c.readOnly}</p>
-  <div class="console-section-h">
-    <h2>首页的文字</h2>
-    <span class="console-links">
-      <a class="text-link chev" href="/zh/" target="_blank" rel="noopener noreferrer">中文首页<span class="sr-only">{c.newWindow}</span></a>
-      <a class="text-link chev" href="/en/" target="_blank" rel="noopener noreferrer">English<span class="sr-only">{c.newWindow}</span></a>
-    </span>
+<section class="console-section" id="about" data-section="about" data-about aria-labelledby="console-title" hidden>
+  <p class="console-later" data-about-notice role="status">{c.readOnly}</p>
+
+  <div data-about-static>
+    <div class="console-section-h">
+      <h2>首页的文字</h2>
+      <span class="console-links">
+        <a class="text-link chev" href="/zh/" target="_blank" rel="noopener noreferrer">中文首页<span class="sr-only">{c.newWindow}</span></a>
+        <a class="text-link chev" href="/en/" target="_blank" rel="noopener noreferrer">English<span class="sr-only">{c.newWindow}</span></a>
+      </span>
+    </div>
+    <dl class="group console-fields">
+      {pairs.map(([name, value]) => (
+        <div><dt>{name}</dt><dd><p>{value.zh}</p><p lang="en">{value.en}</p></dd></div>
+      ))}
+      <div><dt>座右铭</dt><dd><p lang="en">{profile.motto}</p><p class="console-fine">只有一种语言，两个首页都显示</p></dd></div>
+      <div><dt>简介</dt><dd>{profile.intro.zh.map((paragraph) => <p>{paragraph}</p>)}{profile.intro.en.map((paragraph) => <p lang="en">{paragraph}</p>)}</dd></div>
+      <div><dt>出生年月</dt><dd><p><time datetime={birth.datetime}>{birth.label}</time></p></dd></div>
+    </dl>
+    <div class="console-section-h"><h2>工作经历 · {experience.length} 段</h2><span class="console-fine">按开始时间从新到旧</span></div>
+    <ul class="group console-list">
+      {experience.map((job) => (
+        <li class="console-row">
+          <div class="console-row-main">
+            <h3>{job.company} <span class="console-muted">({job.status})</span></h3>
+            <p class="console-meta"><span>{job.role}</span><span>{job.period}</span></p>
+          </div>
+        </li>
+      ))}
+    </ul>
   </div>
-  <dl class="group console-fields">
-    {pairs.map(([name, value]) => (
-      <div><dt>{name}</dt><dd><p>{value.zh}</p><p lang="en">{value.en}</p></dd></div>
-    ))}
-    <div><dt>座右铭</dt><dd><p lang="en">{profile.motto}</p><p class="console-fine">只有一种语言，两个首页都显示</p></dd></div>
-    <div><dt>简介</dt><dd>{profile.intro.zh.map((paragraph) => <p>{paragraph}</p>)}{profile.intro.en.map((paragraph) => <p lang="en">{paragraph}</p>)}</dd></div>
-    <div><dt>出生年月</dt><dd><p><time datetime={birth.datetime}>{birth.label}</time></p></dd></div>
-  </dl>
-  <div class="console-section-h"><h2>工作经历 · {experience.length} 段</h2><span class="console-fine">按开始时间从新到旧</span></div>
-  <ul class="group console-list">
-    {experience.map((job) => (
-      <li class="console-row">
-        <div class="console-row-main">
-          <h3>{job.company} <span class="console-muted">({job.status})</span></h3>
-          <p class="console-meta"><span>{job.role}</span><span>{job.period}</span></p>
+
+  <div class="console-about" data-about-editor hidden>
+    <div class="console-about-bar">
+      <p class="console-fine" data-about-state role="status"></p>
+      <div class="console-head-actions">
+        <button class="btn-fill" type="button" data-about-preview aria-haspopup="dialog">预览</button>
+        <button class="btn-fill" type="button" data-about-discard hidden>放弃修改</button>
+        <button class="btn-prominent" type="button" data-about-publish>发布这一项…</button>
+      </div>
+    </div>
+    <div class="console-note" data-about-alert role="alert" hidden>
+      <p data-about-alert-text></p>
+      <div class="console-note-actions" data-about-alert-actions hidden>
+        <button class="btn-fill" type="button" data-about-load>载入最新</button>
+        <button class="btn-fill" type="button" data-about-copy>复制我的文字</button>
+      </div>
+    </div>
+    <p class="console-note" data-about-stale data-tone="warn" hidden>网站上的内容在这份草稿开始之后改过，发布会因为冲突停下。要按网站现在的版本改，请点「放弃修改」后重新改。</p>
+
+    <div class="console-card console-about-card">
+      <div class="console-card-h">
+        <h2>头像</h2>
+        <p class="console-fine">裁成正方形，输出 400×400：JPEG 用于分享卡片，WebP 用于页面</p>
+      </div>
+      <div class="console-avatar">
+        <div class="console-avatar-frame">
+          <img alt="现在选中的头像" width="400" height="400" data-avatar-preview hidden />
+          <span data-avatar-waiting hidden>头像上线中</span>
         </div>
-      </li>
-    ))}
-  </ul>
+        <div class="console-cover-side">
+          <p class="console-fine" data-avatar-note></p>
+          <div class="console-cover-buttons">
+            <button class="btn-fill" type="button" data-avatar-choose><Icon name="plus" size={15} />选择图片…</button>
+            <button class="btn-fill" type="button" data-avatar-adjust hidden>调整裁剪</button>
+            <button class="btn-fill" type="button" data-avatar-restore hidden>换回现在的头像</button>
+          </div>
+          <input type="file" accept="image/*" hidden tabindex="-1" aria-hidden="true" data-avatar-file />
+          <p class="console-fine" data-avatar-status role="status"></p>
+          <p class="console-field-foot"><span class="console-field-error" data-about-error="avatar"></span></p>
+        </div>
+      </div>
+      <div class="console-crop console-crop-square" data-avatar-crop hidden>
+        <canvas width="400" height="400" tabindex="0" role="application" aria-roledescription="裁剪区" aria-label="头像裁剪区：拖动或用方向键移动图片，用 + 和 − 键缩放" aria-describedby="avatar-crop-hint" data-avatar-canvas></canvas>
+        <p class="console-fine" id="avatar-crop-hint">拖动图片或用方向键调整位置，用滑块或 +、− 键缩放；框里的部分就是头像。</p>
+        <div class="console-crop-controls">
+          <label for="avatar-crop-zoom">缩放</label>
+          <input id="avatar-crop-zoom" type="range" min="1" max="4" step="0.01" value="1" data-avatar-zoom />
+          <div class="console-cover-buttons">
+            <button class="btn-fill" type="button" data-avatar-cancel>取消</button>
+            <button class="btn-prominent" type="button" data-avatar-use>使用这张头像</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="console-card console-about-card">
+      <div class="console-card-h"><h2>首页的文字</h2></div>
+      {fields.map((field) => (
+        <fieldset class="console-about-pair">
+          <legend>{field.name}<span class="console-muted">（{field.hint}）</span></legend>
+          <div class="console-fields-grid">
+            {sides.map((side) => (
+              <div class="console-field">
+                <label for={`about-${field.key}-${side.language}`}>{side.label}</label>
+                <input id={`about-${field.key}-${side.language}`} type="text" lang={side.tag} autocomplete="off" maxlength={max(field.key, side.language) * 4} data-about-input={`${field.key}.${side.language}`} aria-describedby={`about-${field.key}-${side.language}-count about-${field.key}-${side.language}-error`} />
+                <p class="console-field-foot">
+                  <span class="console-field-error" id={`about-${field.key}-${side.language}-error`} data-about-error={`${field.key}.${side.language}`}></span>
+                  <span class="console-field-count" id={`about-${field.key}-${side.language}-count`} data-about-count={`${field.key}.${side.language}`} data-max={max(field.key, side.language)}></span>
+                </p>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+      ))}
+      <div class="console-field">
+        <label for="about-motto">座右铭<span class="console-muted">（只有一种语言，两个首页都显示）</span></label>
+        <input id="about-motto" type="text" autocomplete="off" maxlength={limits.profile.motto * 4} data-about-input="motto" aria-describedby="about-motto-count about-motto-error" />
+        <p class="console-field-foot">
+          <span class="console-field-error" id="about-motto-error" data-about-error="motto"></span>
+          <span class="console-field-count" id="about-motto-count" data-about-count="motto" data-max={limits.profile.motto}></span>
+        </p>
+      </div>
+    </div>
+
+    <div class="console-card console-about-card">
+      <div class="console-card-h">
+        <h2>简介段落</h2>
+        <p class="console-fine">欢迎语下面的段落，每种语言 1 到 {limits.profile.paragraphs} 段；一个框是一段</p>
+      </div>
+      <div class="console-fields-grid">
+        {sides.map((side) => (
+          <div class="console-about-intro">
+            <h3>{side.label}</h3>
+            <ol data-intro-list={side.language}></ol>
+            <button class="btn-fill" type="button" data-intro-add={side.language}><Icon name="plus" size={15} />添加一段</button>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="console-card console-about-card">
+      <div class="console-card-h">
+        <h2>工作经历</h2>
+        <p class="console-fine">页面按开始时间从新到旧排列，最多 {limits.profile.jobs} 段</p>
+      </div>
+      <ol class="console-job-list" data-job-list></ol>
+      <p class="console-fine" data-job-empty hidden>没有工作经历时，页面上保留「工作经历」标题和一张空卡片。</p>
+      <button class="btn-fill" type="button" data-job-add><Icon name="plus" size={15} />添加一段经历</button>
+    </div>
+
+    <div class="console-card console-about-card">
+      <div class="console-card-h"><h2>资料</h2></div>
+      <div class="console-field console-about-birth">
+        <label for="about-birth">出生年月</label>
+        <input id="about-birth" type="month" placeholder="YYYY-MM" data-about-input="birth" aria-describedby="about-birth-error about-birth-label" />
+        <p class="console-field-foot">
+          <span class="console-field-error" id="about-birth-error" data-about-error="birth"></span>
+          <span class="console-fine" id="about-birth-label" data-birth-label></span>
+        </p>
+      </div>
+      <p class="console-fine">姓名、GitHub 链接、版式和各区块的顺序留在代码里，这里只改内容。</p>
+    </div>
+
+    <div data-about-deleted-wrap hidden>
+      <div class="console-section-h"><h2>最近删除的关于草稿</h2></div>
+      <ul class="group console-list" data-about-deleted></ul>
+    </div>
+  </div>
 </section>

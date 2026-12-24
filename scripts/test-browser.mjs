@@ -40,6 +40,7 @@ import assert from 'node:assert/strict';
 import { linkNodeModules } from './link-node-modules.mjs';
 import { createConsoleDatabase, createGitHubStandIn } from '../tests/console-stand-ins.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
+import { checkAvatar } from '../supabase/functions/console-publish/images.ts';
 
 const chrome = [
   process.env.CHROME_PATH,
@@ -153,6 +154,21 @@ const fixtureFacts = [2, 1].map((id) => ({
   id, date: `2026-02-0${id}`,
   zh: { topic: '夹具', title: `浏览器小知识 ${id}`, body: `第 ${id} 条的正文。` }, en: { topic: 'Fixture', title: `Browser fact ${id}`, body: `Body of fact ${id}.` },
 }));
+// The stand-in profile, never the site's own, with an avatar of its own in all three formats.
+const fixtureProfile = {
+  tagline: { zh: '浏览器夹具', en: 'Browser fixture' },
+  description: { zh: '夹具网站的简介。', en: 'A fixture site for the browser test.' },
+  motto: 'Fixture motto.',
+  personalLine: { zh: '夹具短句。', en: 'Fixture line.' },
+  welcome: { zh: '欢迎来到夹具。', en: 'Welcome to the fixture.' },
+  intro: { zh: ['第一段夹具简介。', '第二段。'], en: ['The first fixture paragraph.', 'The second.'] },
+  avatar: { jpg: '/images/avatar.jpg', webp: '/images/avatar.webp', avif: '/images/avatar.avif', size: 400 },
+  birth: '2001-02',
+  experience: [
+    { start: '2025-03', end: '2026-12', company: 'Fixture Co', status: 'Full-time', role: 'Engineer' },
+    { start: '2024-01', end: '2025-02', company: 'Fixture Lab', status: 'Intern', role: 'Researcher' },
+  ],
+};
 const appGitHub = createGitHubStandIn({
   repository: 'KosaTomoro/kosatomoro.github.io', appId: '424242', publicKey: appKey.publicKey, first: 'Start the fixture site (#1)',
   files: {
@@ -161,6 +177,10 @@ const appGitHub = createGitHubStandIn({
     'src/data/curiosities.json': goalsText(fixtureFacts),
     'public/images/videos/browserVid1.png': fixtureCover,
     'public/images/videos/browserVid2.png': fixtureCover,
+    'src/data/profile.json': goalsText(fixtureProfile),
+    'public/images/avatar.jpg': fixtureCover,
+    'public/images/avatar.webp': fixtureCover,
+    'public/images/avatar.avif': fixtureCover,
     'src/content/blog/browser-fixture.md': '---\ntitle: "Browser fixture"\ndraft: false\n---\n',
   },
 });
@@ -447,6 +467,8 @@ try {
     mkdirSync(join(work, 'src/content', folder), { recursive: true });
   }
   for (const video of fixtureVideos) writeFileSync(join(work, `public${video.cover}`), fixtureCover);
+  writeFileSync(join(work, 'src/data/profile.json'), goalsText(fixtureProfile));
+  for (const path of Object.values(fixtureProfile.avatar).filter((value) => typeof value === 'string')) writeFileSync(join(work, `public${path}`), fixtureCover);
   writeFileSync(join(work, 'src/data/videos.json'), goalsText(fixtureVideos));
   writeFileSync(join(work, 'src/content/blog/browser-fixture.md'), '---\ntitle: "Browser fixture"\ndescription: "Browser test fixture"\ndate: "2026-02-01"\ncategory: 技术\ntags: [fixture-tag]\ndraft: false\n---\n\n## Code\n\n```js\nconsole.log("copied");\n```\n');
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], {
@@ -1678,11 +1700,13 @@ try {
   }
   const { createHandler: createPhase2Handler } = await import(pathToFileURL(join(work, 'phase2/console-publish/handler.ts')).href);
   const currentFunction = consoleFunction;
-  consoleFunction = createPhase2Handler({
+  // An older publish function, run with the same settings as this one.
+  const oldFunction = (create) => create({
     env: (name) => ({ SUPABASE_URL: supabaseUrl, SUPABASE_PUBLISHABLE_KEYS: JSON.stringify({ default: 'sb_publishable_test' }), CONSOLE_GITHUB_APP_ID: '424242', CONSOLE_GITHUB_PRIVATE_KEY: appKey.privateKey })[name],
     origins: [site], githubApi: 'https://github.test', log: () => {},
     fetch: (input, init) => (new URL(typeof input === 'string' ? input : input.url).origin === 'https://github.test' ? appGitHub.fetch(input, init) : fetch(input, init)),
   });
+  consoleFunction = oldFunction(createPhase2Handler);
   await open('/ideas/admin/#curiosities');
   await until(shown('[data-curiosities-static]') + ' && ' + curiositiesNotice + " === '没用的小玩意还不能编辑：发布函数还是上一个版本，用原来的部署命令重新部署一次 console-publish 就可以了。下面是网站上现在的内容，只能查看；List100 照常可以编辑和发布。'", 'the Phase 2 function: what to update');
   assert.ok(!(await evaluate(shown('[data-video-add]'))), 'nothing to add with');
@@ -1940,11 +1964,303 @@ try {
   assert.ok(consoleDatabase.uploads.has(uploadOf('browserVid4')), 'the new cover stays');
   await click('[data-video-sheet] [data-item-close]');
 
+  // 44. 关于 waits for its updates and says which: the function, the Phase 2 function and the Phase 3 function against
+  //     each database, with List100 and 没用的小玩意 working as far as each mix allows.
+  const aboutNotice = text('[data-about-notice]');
+  const aboutTail = '下面是网站上现在的内容，只能查看；其他分区照常。';
+  const sql = (file) => `在 Supabase 的 SQL Editor 执行 ${file}`;
+  const redeploy = '用原来的部署命令重新部署一次发布函数 console-publish';
+  const aboutSql = sql('20261226000000_console_about.sql');
+  const curiositiesSql = sql('20261225000000_console_curiosities.sql');
+  const oneStep = (step) => `关于还不能编辑，还差一步：${step}。${aboutTail}`;
+  const twoSteps = (firstAvatar, secondAvatar) => `关于还不能编辑，还差两步：① ${firstAvatar}；② ${secondAvatar}。${aboutTail}`;
+  const threeSteps = (firstAvatar, secondAvatar, third) => `关于还不能编辑，还差三步：① ${firstAvatar}；② ${secondAvatar}；③ ${third}。${aboutTail}`;
+  consoleDatabase.drafts.length = 0;
+  consoleDatabase.setPhase(4);
+  setUp.function = false;
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-static]') + ' && ' + aboutNotice + "?.startsWith('发布还没有设置好：连不上发布函数')", 'no function: the read-only view');
+  setUp.function = true;
+  // The Phase 3 function, from the commit that brought the Phase 3 migration.
+  const phase3Commit = spawnSync('git', ['log', '--diff-filter=A', '--format=%H', '--', 'supabase/migrations/20261225000000_console_curiosities.sql'], { cwd: root, encoding: 'utf8' }).stdout.trim().split('\n').at(-1);
+  assert.match(phase3Commit, /^[0-9a-f]{40}$/, 'the commit that brought the Phase 3 function is in the history');
+  for (const file of ['console-publish/handler.ts', 'console-publish/content.ts', 'console-publish/github.ts', 'console-publish/config.ts', 'console-publish/images.ts', '_shared/content-schema.ts', '_shared/dates.ts']) {
+    const shown = spawnSync('git', ['show', `${phase3Commit}:supabase/functions/${file}`], { cwd: root, encoding: 'utf8' });
+    assert.equal(shown.status, 0, shown.stderr);
+    mkdirSync(join(work, 'phase3', file, '..'), { recursive: true });
+    writeFileSync(join(work, 'phase3', file), shown.stdout);
+  }
+  const { createHandler: createPhase3Handler } = await import(pathToFileURL(join(work, 'phase3/console-publish/handler.ts')).href);
+  const aboutVersions = [
+    ['this function, the Phase 3 database', currentFunction, 3, oneStep(aboutSql), true],
+    ['this function, the Phase 2 database', currentFunction, 2, twoSteps(curiositiesSql, aboutSql), false],
+    ['the Phase 3 function, the new database', oldFunction(createPhase3Handler), 4, oneStep(redeploy), true],
+    ['the Phase 3 function, the Phase 3 database', oldFunction(createPhase3Handler), 3, twoSteps(aboutSql, redeploy), true],
+    ['the Phase 2 function, the new database', oldFunction(createPhase2Handler), 4, oneStep(redeploy), false],
+    ['the Phase 2 function, the Phase 3 database', oldFunction(createPhase2Handler), 3, twoSteps(aboutSql, redeploy), false],
+    ['the Phase 2 function, the Phase 2 database', oldFunction(createPhase2Handler), 2, threeSteps(curiositiesSql, aboutSql, redeploy), false],
+  ];
+  for (const [label, handler, phase, says, curiositiesEditable] of aboutVersions) {
+    consoleFunction = handler;
+    consoleDatabase.setPhase(phase);
+    await open('/ideas/admin/#about');
+    await until(shown('[data-about-static]') + ' && ' + aboutNotice + ' === ' + JSON.stringify(says), '关于 with ' + label);
+    assert.ok(!(await evaluate(shown('[data-about-editor]'))), label + ': nothing to edit');
+    await open('/ideas/admin/#curiosities');
+    await until(curiositiesEditable ? shown('[data-curiosities-editor]') : shown('[data-curiosities-static]'), 'videos and facts with ' + label);
+    await open('/ideas/admin/#list100');
+    await until(shown('[data-list100-editor]'), 'List100 with ' + label);
+  }
+  consoleFunction = currentFunction;
+  consoleDatabase.setPhase(4);
+
+  // 45. Editing: the fields show main's profile; a change is saved two seconds after typing stops as a draft of the
+  //     whole profile, based on main's; both languages are needed; paragraphs and jobs can be added and removed, and a
+  //     job moves to its place by its start once it is left.
+  const errorsBefore = pageErrors.length;
+  const aboutState = text('[data-about-state]');
+  const aboutField = (key) => `[data-about-input="${key}"]`;
+  const profileDraft = () => consoleDatabase.drafts.find((draft) => draft.kind === 'profile' && !draft.deleted_at);
+  const aboutSaved = aboutState + "?.includes('已自动保存')";
+  const aboutPublishable = "!document.querySelector('[data-about-publish]').disabled";
+  const introAreas = (language) => `document.querySelectorAll('[data-intro-list="${language}"] textarea').length`;
+  const jobStarts = "[...document.querySelectorAll('[data-job-list] [data-job-input=\"start\"]')].map((input) => input.value).join()";
+  // Chrome sends no focus events to a page it holds unfocused, which it may after the other tabs this test opened and
+  // closed; the editor reorders jobs and shows what is missing when a field is left.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-editor]') + ' && ' + aboutNotice + " === '改动会自动存成私人草稿，只有你能看到。新头像先放在私有的存储里，发布时和内容一起提交。'", 'the 关于 editor');
+  assert.equal(await value(aboutField('welcome.en')), 'Welcome to the fixture.');
+  assert.equal(await value(aboutField('birth')), '2001-02');
+  assert.equal(await evaluate(introAreas('zh')), 2);
+  assert.equal(await evaluate(jobStarts), '2025-03,2024-01');
+  assert.match(await evaluate(aboutState), /^已上线 · 和网站上一致/);
+  assert.ok(await evaluate("document.querySelector('[data-about-publish]').disabled && document.querySelector('[data-about-discard]').hidden"), 'nothing to publish or discard yet');
+  await type(aboutField('welcome.en'), 'Hello from the console.');
+  await wait(1000);
+  assert.equal(profileDraft(), undefined, 'nothing is saved while typing');
+  await until(aboutSaved, 'the autosave', 6_000);
+  assert.deepEqual([profileDraft().kind, profileDraft().item_key, profileDraft().data.welcome.en, profileDraft().base.welcome.en], ['profile', 'profile', 'Hello from the console.', 'Welcome to the fixture.']);
+  await until(publishLabel + " === '发布 · 1'", 'one change waiting');
+  await type(aboutField('welcome.zh'), '');
+  await until(text('[data-about-error="welcome.zh"]') + " === '请填写中文欢迎语。' && document.querySelector('[data-about-publish]').disabled", 'a language left empty');
+  await type(aboutField('welcome.zh'), '欢迎来到夹具。');
+  await until(aboutPublishable, 'publishable again');
+  await click('[data-intro-add="zh"]');
+  assert.deepEqual(await evaluate(`[${introAreas('zh')}, document.querySelector('[data-intro-add="zh"]').disabled, document.activeElement.matches('[data-intro-input]')]`), [3, true, true], 'a third paragraph, the most, focused');
+  await type('[data-intro-list="zh"] li:nth-child(3) textarea', '第三段。');
+  await evaluate("document.querySelector('[data-intro-list=\"zh\"] li:nth-child(3) [data-intro-remove]').click()");
+  await until(introAreas('zh') + " === 2", 'the paragraph removed');
+  await click('[data-job-add]');
+  const jobInput = (nth, field) => `[data-job-list] li:nth-child(${nth}) [data-job-input="${field}"]`;
+  for (const [field, words] of [['start', '2026-01'], ['end', '2026-06'], ['company', 'Fixture Now'], ['status', 'Intern (remote)'], ['role', 'Writer (AI)']]) await type(jobInput(3, field), words);
+  await evaluate(`document.querySelector(${JSON.stringify(jobInput(3, 'role'))}).focus(), document.querySelector(${JSON.stringify(aboutField('motto'))}).focus(), true`);
+  await until(jobStarts + " === '2026-01,2025-03,2024-01'", 'the new job moved to its place by its start');
+  assert.equal(await evaluate("document.activeElement.matches('[data-about-input=\"motto\"]')"), true, 'the focus stays where it went');
+  await until(aboutSaved, 'the job saved', 8000);
+  await waitFor(() => profileDraft()?.data.experience.map((job) => job.start).join() === '2026-01,2025-03,2024-01', 'the draft lists the jobs newest first');
+  await evaluate("document.querySelector('[data-job-list] li:first-child [data-job-remove]').click()");
+  await until(jobStarts + " === '2025-03,2024-01'", 'the job removed');
+  await waitFor(() => profileDraft()?.data.experience.length === 2, 'the draft without it');
+  await evaluate("document.querySelector('[data-job-add]').click()");
+  assert.ok(await evaluate("[...document.querySelectorAll('[data-job-list] li:last-child [data-job-error]')].every((item) => !item.textContent)"), 'a fresh job says nothing until it is left');
+  await evaluate(`document.querySelector('[data-job-list] li:last-child [data-job-input="company"]').focus(), document.querySelector(${JSON.stringify(aboutField('motto'))}).focus(), true`);
+  await until("document.querySelector('[data-job-list] li:last-child [data-job-error=\"company\"]').textContent === '请填写公司。'", 'then what is missing');
+  await evaluate("document.querySelector('[data-job-list] li:last-child [data-job-remove]').click()");
+
+  // 46. Saved elsewhere: another device's revision refuses this tab's next save, offering the latest or a copy, and
+  //     overwrites nothing; another tab's save shows up in this one.
+  await until(aboutSaved, 'saved before the other device', 8000);
+  await waitFor(() => profileDraft()?.data.experience.length === 2, 'the draft settled');
+  Object.assign(profileDraft(), { revision: profileDraft().revision + 1, data: { ...profileDraft().data, motto: 'Saved on another device.' } });
+  await type(aboutField('motto'), 'Typed after another device saved.');
+  await until(text('[data-about-alert-text]') + " === '这份草稿在别处更新过（另一个标签页或设备）。' && " + shown('[data-about-load]') + ' && ' + shown('[data-about-copy]'), 'the stale revision refused', 8_000);
+  await wait(2_500);
+  assert.equal(profileDraft().data.motto, 'Saved on another device.', 'nothing overwritten');
+  assert.match(await evaluate(aboutState), /没有保存$/);
+  await click('[data-about-load]');
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === 'Saved on another device.' && !" + shown('[data-about-alert]'), 'the other device\'s version loaded');
+  const { targetId: aboutTarget } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId: aboutTab } = await send('Target.attachToTarget', { targetId: aboutTarget, flatten: true });
+  await send('Runtime.enable', {}, aboutTab);
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] }, aboutTab);
+  await send('Page.navigate', { url: site + '/ideas/admin/#about' }, aboutTab);
+  await until(shown('[data-about-editor]'), '关于 in a second tab', 15_000, aboutTab);
+  await evaluate("(() => { const field = document.querySelector('[data-about-input=\"motto\"]'); field.value = 'Saved in the second tab.'; field.dispatchEvent(new Event('input', { bubbles: true })); })()", aboutTab);
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === 'Saved in the second tab.' && " + text('[data-about-alert-text]') + " === '已载入另一个标签页保存的版本。'", 'the second tab\'s save shown here', 10_000);
+  await send('Target.closeTarget', { targetId: aboutTarget });
+
+  // 47. The preview: the home page's own component and styles in a frame that runs no script, filled with what is on
+  //     the screen, in either language and at each width, and closed with Escape, the focus back on 预览.
+  await type(aboutField('motto'), 'A motto </script><b>"x"</b>.');
+  await until(aboutSaved, 'saved', 8000);
+  const frameDoc = "document.querySelector('[data-preview-frame]')?.contentDocument";
+  const inFrame = (expression) => evaluate(`(() => { const doc = ${frameDoc}; return ${expression}; })()`);
+  const previewFramed = (expression) => `(() => { const doc = ${frameDoc}; return !!doc && !!doc.querySelector('.home-motto') && (${expression}); })()`;
+  await evaluate("document.querySelector('[data-about-preview]').focus(), true");
+  await click('[data-about-preview]');
+  await until(previewFramed("doc.querySelector('.home-motto').textContent.includes('motto')"), 'the preview filled');
+  assert.equal(await inFrame("doc.querySelector('.home-motto').textContent"), 'A motto </script><b>"x"</b>.', 'markup stays text');
+  assert.equal(await inFrame("doc.querySelectorAll('.home-motto b, .home-motto script').length"), 0);
+  assert.equal(await inFrame("doc.documentElement.lang"), 'zh-CN');
+  assert.equal(await inFrame("doc.querySelector('.about-welcome').textContent"), '欢迎来到夹具。');
+  assert.equal(await inFrame("[...doc.querySelectorAll('.about-body p:not(.about-welcome)')].map((p) => p.textContent).join('|')"), '第一段夹具简介。|第二段。');
+  assert.equal(await inFrame("[...doc.querySelectorAll('.experience-job')].map((job) => job.textContent).join('|')"), 'Fixture Co (Full-time)|Fixture Lab (Intern)');
+  assert.equal(await inFrame("doc.querySelector('.birth time').textContent"), '2001.2');
+  assert.equal(await inFrame("doc.querySelectorAll('.profile-portrait source').length"), 0);
+  assert.ok(await inFrame("getComputedStyle(doc.querySelector('.about-hero')).display === 'grid' && doc.querySelector('.profile-portrait img').naturalWidth > 0"), 'the home page\'s styles, and the avatar');
+  assert.equal(await evaluate("document.querySelector('[data-preview-frame]').getAttribute('sandbox')"), 'allow-same-origin', 'no script runs in the frame');
+  assert.equal(await evaluate(text('[data-preview-title]')), 'Kosa Tomoro · 浏览器夹具');
+  assert.equal(await evaluate(text('[data-preview-description]')), '夹具网站的简介。');
+  assert.equal(await inFrame("doc.documentElement.clientWidth"), 1440, 'a desktop screen at first');
+  await click('[data-preview-locale] [value="en"]');
+  await until(previewFramed("doc.documentElement.lang === 'en' && doc.querySelector('.about-welcome').textContent === 'Hello from the console.'"), 'the English page');
+  assert.equal(await evaluate(text('[data-preview-title]')), 'Kosa Tomoro · Browser fixture');
+  await evaluate("document.querySelector('[data-preview-width] [aria-checked=\"true\"]').focus(), true");
+  for (const key of ['ArrowLeft', 'ArrowLeft']) for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key, code: key, windowsVirtualKeyCode: 37 });
+  await until(previewFramed("doc.documentElement.clientWidth === 390"), 'the phone width, chosen with the arrow keys');
+  assert.ok(await evaluate("(() => { const stage = document.querySelector('[data-preview-stage]'); const frame = document.querySelector('[data-preview-frame]'); const box = frame.getBoundingClientRect(); return box.width <= stage.clientWidth + 1 && box.height <= stage.getBoundingClientRect().height + 1; })()"), 'the frame fits its stage');
+  for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until("!document.querySelector('[data-about-preview-sheet]').open && document.activeElement?.matches('[data-about-preview]')", 'closed by Escape, the focus back on 预览');
+
+  // 48. A new avatar: a picture cropped square with the keyboard, encoded as JPEG and WebP, each named by its hash,
+  //     kept in the private bucket and saved with the draft. A save refused because another device saved first keeps
+  //     the uploads the draft in the database still names; a replaced pair leaves the bucket once the draft naming the
+  //     newer one is saved.
+  const avatarStatus = text('[data-avatar-status]');
+  const avatarUploads = () => [...consoleDatabase.uploads.keys()].filter((name) => name.startsWith('avatars/')).sort();
+  const draftAvatarUploads = () => { const { jpg, webp } = profileDraft().data.avatar; return [jpg, webp].map((path) => `avatars/${path.slice('/images/'.length)}`).sort(); };
+  const chooseAvatar = async (label) => {
+    await evaluate(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(await picture(1200, 900, 'image/png', label))}), (char) => char.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], 'me.png', { type: 'image/png' }));
+      const input = document.querySelector('[data-avatar-file]');
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await until(shown('[data-avatar-crop]') + " && document.activeElement?.matches('[data-avatar-canvas]')", 'the avatar\'s crop box, focused');
+    for (const key of ['ArrowLeft', '+']) for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key, code: key === '+' ? 'Equal' : key, ...(key === '+' ? { text: '+' } : {}) });
+    const before = await evaluate(avatarStatus);
+    await click('[data-avatar-use]');
+    await until(avatarStatus + ' !== ' + JSON.stringify(before) + " && (" + avatarStatus + "?.startsWith('头像已保存') ?? false)", 'the avatar uploaded', 20_000);
+  };
+  await chooseAvatar('first');
+  await until(aboutSaved, 'the avatar saved with the draft', 8000);
+  await waitFor(() => /^\/images\/avatar-[0-9a-f]{12}\.jpg$/.test(profileDraft()?.data.avatar.jpg ?? ''), 'the draft naming the new JPEG');
+  const firstAvatar = profileDraft().data.avatar;
+  assert.match(firstAvatar.webp, /^\/images\/avatar-[0-9a-f]{12}\.webp$/);
+  assert.equal(firstAvatar.avif, undefined, 'a new avatar has no AVIF');
+  assert.equal(firstAvatar.size, 400);
+  const firstUploads = draftAvatarUploads();
+  assert.deepEqual(avatarUploads(), firstUploads, 'exactly its two files wait in the bucket');
+  for (const name of firstUploads) {
+    const bytes = consoleDatabase.uploads.get(name).bytes;
+    assert.equal(await checkAvatar(name.slice('avatars/'.length), new Uint8Array(bytes)), null, `${name}: what the publish function accepts`);
+  }
+  assert.equal(await evaluate("document.querySelector('[data-avatar-preview]').naturalWidth"), 400, 'the new avatar shown');
+  assert.equal(await evaluate(text('[data-avatar-note]')), '这张头像还没有发布，只有你能看到。');
+  // Another device saves meanwhile: this tab's save of the next avatar is refused.
+  Object.assign(profileDraft(), { revision: profileDraft().revision + 1, data: { ...profileDraft().data, motto: 'Saved on another device, again.' } });
+  await chooseAvatar('refused');
+  await until(shown('[data-about-alert]') + ' && ' + shown('[data-about-load]'), 'the save refused as a conflict', 10_000);
+  await wait(1_500);
+  assert.deepEqual(profileDraft().data.avatar, firstAvatar, 'the draft in the database still names the first avatar');
+  assert.ok(firstUploads.every((name) => consoleDatabase.uploads.has(name)), 'so its uploads stay in the bucket');
+  await click('[data-about-load]');
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === 'Saved on another device, again.' && !" + shown('[data-about-alert]'), 'the latest loaded');
+  assert.equal(await evaluate(avatarStatus), '', 'no upload message left over from before the reload');
+  await chooseAvatar('second');
+  await until(aboutSaved, 'the second avatar saved', 8000);
+  await waitFor(() => profileDraft().data.avatar.jpg !== firstAvatar.jpg, 'the draft naming the newer one');
+  await waitFor(() => firstUploads.every((name) => !consoleDatabase.uploads.has(name)), 'the replaced pair removed once the new one was saved');
+  const secondAvatar = profileDraft().data.avatar;
+  assert.ok(draftAvatarUploads().every((name) => consoleDatabase.uploads.has(name)));
+  // 换回现在的头像: the draft names main's again, and the pair it replaced leaves the bucket.
+  const secondUploads = draftAvatarUploads();
+  await click('[data-avatar-restore]');
+  await waitFor(() => profileDraft()?.data.avatar.jpg === '/images/avatar.jpg', 'main\'s avatar in the draft again');
+  assert.equal(profileDraft().data.avatar.avif, '/images/avatar.avif', 'with its AVIF');
+  await waitFor(() => secondUploads.every((name) => !consoleDatabase.uploads.has(name)), 'its uploads removed');
+
+  // 49. A publish with a new avatar: one commit of the profile and the two files, followed to live, the uploads gone,
+  //     发布记录 naming what changed; the home page's link is offered.
+  await chooseAvatar('published');
+  await until(aboutSaved, 'saved', 8000);
+  await waitFor(() => profileDraft().data.avatar.jpg !== secondAvatar.jpg && profileDraft().data.avatar.jpg !== '/images/avatar.jpg', 'the avatar to publish');
+  const publishedProfile = profileDraft().data;
+  const uploadedNames = draftAvatarUploads();
+  const uploadedBytes = uploadedNames.map((name) => Buffer.from(consoleDatabase.uploads.get(name).bytes));
+  await until(publishLabel + " === '发布 · 1'", 'one change waiting');
+  await click('[data-about-publish]');
+  await until(publishSheetOpen + ' && ' + checklist + '.length === 1', 'the checklist');
+  assert.match((await evaluate(checklist))[0], /^修改关于（头像、座右铭、欢迎语）$/);
+  assert.equal(await evaluate("document.querySelector('[data-publish-items] small').textContent"), '✓ 两种语言都已填写 · 新头像随这次发布一起提交');
+  assert.match(await evaluate(text('[data-publish-message]')), /^Publish from console: 1 change\n\n- Profile: edit\n\nConsole-Publish: <发布编号>$/);
+  runPlan.next = 'success';
+  await press('[data-publish-actions]', '发布 1 项');
+  await until(publishTitle + " === '已上线'", 'the profile publish live', 30_000);
+  const profileCommit = appGitHub.head();
+  assert.deepEqual(profileCommit.paths, ['src/data/profile.json', `public${publishedProfile.avatar.jpg}`, `public${publishedProfile.avatar.webp}`], 'one commit: the profile and the two avatar files');
+  for (const path of [publishedProfile.avatar.jpg, publishedProfile.avatar.webp]) {
+    const uploaded = uploadedBytes[uploadedNames.indexOf(`avatars/${path.slice('/images/'.length)}`)];
+    assert.ok(Buffer.from(profileCommit.tree.get(`public${path}`)).equals(uploaded), `${path} as uploaded`);
+  }
+  assert.deepEqual(JSON.parse(profileCommit.tree.get('src/data/profile.json')), publishedProfile, 'the profile as the draft had it');
+  assert.ok(profileCommit.tree.has('public/images/avatar.avif'), 'the old files stay');
+  assert.ok(uploadedNames.every((name) => !consoleDatabase.uploads.has(name)), 'the uploads left the bucket once on main');
+  assert.equal(profileDraft(), undefined, 'the draft is published');
+  assert.match(await evaluate("document.querySelector('[data-publish-actions] a.btn-prominent').getAttribute('href')"), /^\/zh\/\?v=[0-9a-f]{7}$/);
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-editor]') + ' && ' + aboutState + "?.startsWith('已上线 · 和网站上一致')", '关于 showing what is on main');
+  assert.equal(await value(aboutField('motto')), publishedProfile.motto);
+  await click('.console-sidebar a[data-nav="history"]');
+  await until(text('[data-history-list] li:first-child .console-publish-items') + " === '修改关于（头像、座右铭、欢迎语）'", '发布记录 naming the change');
+
+  // 50. Undo puts the old profile back, avatar and AVIF included, leaves the new files, and brings the change back as a
+  //     draft; 放弃修改 keeps it in 最近删除 for 恢复; a change made on main meanwhile is a conflict, saying so.
+  await undoNewest('undoing the profile');
+  await until(publishTitle + " === '已撤回，网站已更新'", 'the profile undone', 30_000);
+  assert.deepEqual(JSON.parse(appGitHub.head().tree.get('src/data/profile.json')), fixtureProfile, 'main as it was');
+  assert.ok(appGitHub.head().tree.has(`public${publishedProfile.avatar.jpg}`), 'the new files stay in the repository');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-editor]') + ' && ' + aboutState + "?.startsWith('有未发布的修改')", 'the change a draft again');
+  assert.equal(await value(aboutField('motto')), publishedProfile.motto);
+  await click('[data-about-discard]');
+  await answer('yes', 'discarding the draft');
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === 'Fixture motto.' && " + shown('[data-about-deleted-wrap]'), 'discarded, and kept in 最近删除');
+  await press('[data-about-deleted]', '恢复');
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === " + JSON.stringify(publishedProfile.motto), 'restored');
+  appGitHub.addCommit('Reword the profile (#60)', { 'src/data/profile.json': goalsText({ ...fixtureProfile, motto: 'Changed by a pull request.' }) });
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-stale]'), 'the draft\'s base is behind main');
+  await click('[data-about-publish]');
+  await until(publishSheetOpen + ' && ' + checklist + '.length === 1', 'the checklist again');
+  await press('[data-publish-actions]', '发布 1 项');
+  await until(text('[data-publish-alert]') + " === '有内容在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。'", 'the conflict', 20_000);
+  assert.ok(profileDraft(), 'the draft stays');
+  await click('[data-publish-close]');
+  await click('[data-about-discard]');
+  await answer('yes', 'discarding after the conflict');
+  await until("document.querySelector('[data-about-input=\"motto\"]').value === 'Changed by a pull request.' && !" + shown('[data-about-stale]'), 'main\'s version, to edit again');
+  assert.deepEqual(pageErrors.slice(errorsBefore), [], 'no script errors in 关于');
+
+  // 51. Uploads that no draft names, avatars as covers, leave the private bucket once they are an hour old.
+  const orphan = (name, age) => consoleDatabase.uploads.set(name, { bytes: Buffer.from(fixtureCover), type: 'image/jpeg', id: crypto.randomUUID(), created: hoursAgo(age) });
+  orphan('avatars/avatar-aaaaaaaaaaaa.jpg', 2);
+  orphan('avatars/avatar-bbbbbbbbbbbb.jpg', 0.1);
+  await open('/ideas/admin/#about');
+  await until(shown('[data-about-editor]'), '关于');
+  await waitFor(() => !consoleDatabase.uploads.has('avatars/avatar-aaaaaaaaaaaa.jpg'), 'the old orphan swept');
+  assert.ok(consoleDatabase.uploads.has('avatars/avatar-bbbbbbbbbbbb.jpg'), 'a recent one stays');
+
   // Nothing on this page loads YouTube: no request reached it, and no frame or script of its was ever there.
   assert.deepEqual(youtube.unexpected, [], 'no request to YouTube beyond the two the console may make, both answered here');
   assert.equal(await evaluate("document.querySelectorAll('iframe, script[src*=\"youtube\"]').length"), 0);
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, uploads no draft names swept from the private bucket once they are an hour old, 用 YouTube 缩略图 changing the cover only (a published title and an edited draft title kept, YouTube asked only for the thumbnail), and a replaced upload removed only once the draft naming the new cover is saved (kept after a refused save, and while a recently deleted draft names it).');
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, uploads no draft names swept from the private bucket once they are an hour old, 用 YouTube 缩略图 changing the cover only (a published title and an edited draft title kept, YouTube asked only for the thumbnail), and a replaced upload removed only once the draft naming the new cover is saved (kept after a refused save, and while a recently deleted draft names it); 关于: which update it waits for with each function and database, editing with autosave, a language left empty, paragraphs and jobs, another device and another tab, the preview in both languages and at each width, a new avatar cropped with the keyboard and encoded in both formats, a refused save keeping its uploads and a replaced pair removed, 换回现在的头像, a publish followed to live, its undo, 放弃修改 and 恢复, a conflict with main, and orphaned avatar uploads swept.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

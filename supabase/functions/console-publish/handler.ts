@@ -2,14 +2,14 @@
 // reads what is on main, publishes the owner's drafts as one commit by the console's GitHub App, takes a publish back,
 // and runs a failed check again once. It acts on the database and on Storage as the owner, with the owner's own
 // session and the project's publishable key, so row level security applies and no secret Supabase key is used. It
-// writes only the data files in config.ts's allowlist and new covers under its cover rule, checks content with the
-// site's own rules and every cover from its bytes, and refuses an item changed on main since its draft was started.
-// Answers and logs carry short codes only: no key, token, GitHub message or draft text.
-import { allowedPaths as defaultAllowedPaths, branch, covers, kindPaths, repository, siteOrigin, uploadBucket, version, type Kind } from './config.ts';
-import { applyDrafts, commitMessage, hasTrailer, isPublishedArticle, kinds, qualify, undoChanges, type Change, type Draft } from './content.ts';
+// writes only the data files in config.ts's allowlist and new covers and avatars under their rules, checks content
+// with the site's own rules and every image from its bytes, and refuses an item changed on main since its draft was
+// started. Answers and logs carry short codes only: no key, token, GitHub message or draft text.
+import { allowedPaths as defaultAllowedPaths, avatars, branch, covers, kindPaths, repository, siteOrigin, uploadBucket, version, type Kind } from './config.ts';
+import { applyDrafts, avatarChange, avatarFiles, commitMessage, hasTrailer, isPublishedArticle, kinds, qualify, stable, undoChanges, type Change, type Draft } from './content.ts';
 import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode } from './github.ts';
-import { checkCover } from './images.ts';
-import { checkCuriosities, checkLifeList, checkVideos, type Video } from '../_shared/content-schema.ts';
+import { checkAvatar, checkCover } from './images.ts';
+import { checkCuriosities, checkLifeList, checkProfile, checkVideos, type Profile, type Video } from '../_shared/content-schema.ts';
 
 export type HandlerOptions = {
   /** The function's environment: SUPABASE_URL and its publishable key, and the App's ID and private key. */
@@ -145,11 +145,11 @@ function database(url: string, key: string, token: string, fetcher: typeof fetch
   return {
     rpc: <T>(name: string, args: Record<string, unknown>) => request<T>('POST', `/rest/v1/rpc/${name}`, args),
     select: <T>(path: string) => request<T>('GET', `/rest/v1/${path}`),
-    /** A cover waiting in the uploads bucket, read as the owner may read it: its bytes, or null when it is not there. */
-    async upload(name: string): Promise<Uint8Array | null> {
+    /** An image waiting in the uploads bucket (covers/<name>, avatars/<name>), read as the owner may read it: its bytes, or null when it is not there. */
+    async upload(path: string): Promise<Uint8Array | null> {
       let response: Response;
       try {
-        response = await fetcher(`${url}/storage/v1/object/authenticated/${uploadBucket}/covers/${name}`, {
+        response = await fetcher(`${url}/storage/v1/object/authenticated/${uploadBucket}/${path}`, {
           headers: { apikey: key, authorization: `Bearer ${token}` },
         });
       } catch {
@@ -163,14 +163,14 @@ function database(url: string, key: string, token: string, fetcher: typeof fetch
         throw new Stop('supabase_unavailable');
       }
     },
-    /** Removes covers from the uploads bucket once they are on main; a failure leaves them there, unused. */
-    async removeUploads(names: string[]) {
-      if (!names.length) return;
+    /** Removes images from the uploads bucket once they are on main; a failure leaves them there, unused. */
+    async removeUploads(paths: string[]) {
+      if (!paths.length) return;
       try {
         await fetcher(`${url}/storage/v1/object/${uploadBucket}`, {
           method: 'DELETE',
           headers: { apikey: key, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ prefixes: names.map((name) => `covers/${name}`) }),
+          body: JSON.stringify({ prefixes: paths }),
         });
       } catch {}
     },
@@ -197,12 +197,20 @@ async function recordCommit(save: () => Promise<PublishRecord>, commit: string, 
   }
 }
 
-/** The new covers a publish's video changes put on main, by file name. */
-function addedCovers(changes: Change[]) {
-  return changes
+/** The uploads a publish's changes put on main, by their place in the bucket: new covers, and a new avatar's files. */
+function addedUploads(changes: Change[]) {
+  const covered = changes
     .filter((change) => change.kind === 'video' && (change.after as Video).cover !== (change.before as Video | null)?.cover)
     .map((change) => coverName((change.after as Video).cover))
-    .filter((name) => covers.name.test(name));
+    .filter((name) => covers.name.test(name))
+    .map((name) => `covers/${name}`);
+  const avatared = changes
+    .filter((change) => change.kind === 'profile' && change.before)
+    .flatMap((change) => {
+      const changed = avatarChange((change.before as Profile).avatar, (change.after as Profile).avatar);
+      return 'files' in changed ? changed.files.map((name) => `avatars/${name}`) : [];
+    });
+  return [...covered, ...avatared];
 }
 
 export function createHandler(options: HandlerOptions) {
@@ -234,7 +242,10 @@ export function createHandler(options: HandlerOptions) {
     ];
   }
 
-  /** 3 once the database has 20261225000000_console_curiosities.sql (videos, facts, uploads), else 2. */
+  /**
+   * 4 once the database has 20261226000000_console_about.sql (the profile and its avatars), 3 with
+   * 20261225000000_console_curiosities.sql (videos, facts, uploads), else 2.
+   */
   async function databaseVersion(db: Database) {
     try {
       const value = await db.rpc<{ version?: unknown }>('console_capabilities', {});
@@ -246,15 +257,16 @@ export function createHandler(options: HandlerOptions) {
   }
 
   /**
-   * main's head and every item on it, hidden ones included, as the site's rules read them; the covers in its folder;
-   * and this function's and the database's versions, so the console knows what it may edit.
+   * main's head and every item on it, hidden ones included, as the site's rules read them; the covers in their folder
+   * and the avatar files in theirs; and this function's and the database's versions, so the console knows what it may
+   * edit.
    */
   async function status(db: Database): Promise<Record<string, unknown>> {
     const gh = gitHub();
     if (!gh) return { ok: true, configured: false, ready: false, problem: 'not_configured', missing: missing(), version };
     try {
       const token = await gh.token({ contents: 'read' });
-      const main = await gh.readMain(token, [kindPaths.list100, kindPaths.video, kindPaths.fact], covers.folder);
+      const main = await gh.readMain(token, [kindPaths.list100, kindPaths.video, kindPaths.fact, kindPaths.profile], [covers.folder, avatars.folder]);
       let goals;
       try {
         goals = checkLifeList(JSON.parse(main.files[kindPaths.list100] ?? 'null'));
@@ -272,10 +284,18 @@ export function createHandler(options: HandlerOptions) {
       } catch {
         curiosities = { curiositiesProblem: 'main_invalid' };
       }
+      // A profile file the rules refuse keeps 关于 read-only; the rest goes on.
+      let about: Record<string, unknown>;
+      try {
+        about = { profile: checkProfile(JSON.parse(main.files[kindPaths.profile] ?? 'null')) };
+      } catch {
+        about = { aboutProblem: 'main_invalid' };
+      }
       return {
         ok: true, configured: true, ready: true, head: main.head, bypass: await gh.bypass(token), list100: goals,
-        version, database: databaseIs, kinds: databaseIs >= 3 ? kinds : ['list100'],
-        covers: [...(main.folder?.keys() ?? [])], ...curiosities,
+        version, database: databaseIs, kinds: databaseIs >= 4 ? kinds : databaseIs >= 3 ? ['list100', 'video', 'fact'] : ['list100'],
+        covers: [...(main.folders[covers.folder]?.keys() ?? [])], ...curiosities,
+        avatars: [...(main.folders[avatars.folder]?.keys() ?? [])].filter((name) => name.startsWith('avatar')).sort(), ...about,
       };
     } catch (error) {
       if (error instanceof GitHubError) return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code], version };
@@ -310,7 +330,7 @@ export function createHandler(options: HandlerOptions) {
     const saved = await recordCommit(() => (kind === 'publish'
       ? db.rpc<PublishRecord>('finish_console_publish', { p_id: record.id, p_commit_sha: oid })
       : db.rpc<PublishRecord>('revert_console_publish', { p_id: record.id, p_revert_sha: oid })), oid, markUnknown);
-    if (kind === 'publish') await db.removeUploads(addedCovers(Array.isArray(saved.items) ? saved.items as Change[] : []));
+    if (kind === 'publish') await db.removeUploads(addedUploads(Array.isArray(saved.items) ? saved.items as Change[] : []));
     return saved;
   }
 
@@ -386,11 +406,35 @@ export function createHandler(options: HandlerOptions) {
       const key = qualify('video', change.key);
       if (!covers.name.test(name) || !name.startsWith(`${change.key}-`)) throw new Stop('invalid_content', [key], 'cover_path');
       if (files.some((file) => file.path.endsWith(`/${name}`))) continue;
-      const bytes = await db.upload(name);
+      const bytes = await db.upload(`covers/${name}`);
       if (!bytes) throw new Stop('invalid_content', [key], 'cover_missing');
       const problem = await checkCover(name, bytes);
       if (problem) throw new Stop('invalid_content', [key], problem);
       files.push({ path: `${covers.folder}/${name}`, base64: toBase64(bytes) });
+    }
+    return files;
+  }
+
+  /**
+   * The avatar a profile change adds: when the avatar changes, a whole new set (avatarChange in content.ts), each of its
+   * files used as it is when main has it already (one an undo left there, say), else read from the uploads and checked
+   * from its bytes. A file already in the avatars' folder is never written again, so nothing there is ever replaced.
+   */
+  async function avatarFilesToAdd(db: Database, changes: Change[], folder: Map<string, number> | undefined) {
+    const files: CommitFile[] = [];
+    for (const change of changes) {
+      if (change.kind !== 'profile' || !change.before) continue;
+      const key = qualify('profile', change.key);
+      const changed = avatarChange((change.before as Profile).avatar, (change.after as Profile).avatar);
+      if ('problem' in changed) throw new Stop('invalid_content', [key], changed.problem);
+      for (const name of changed.files) {
+        if (folder?.has(name)) continue;
+        const bytes = await db.upload(`avatars/${name}`);
+        if (!bytes) throw new Stop('invalid_content', [key], 'avatar_missing');
+        const problem = await checkAvatar(name, bytes);
+        if (problem) throw new Stop('invalid_content', [key], problem);
+        files.push({ path: `${avatars.folder}/${name}`, base64: toBase64(bytes) });
+      }
     }
     return files;
   }
@@ -408,7 +452,10 @@ export function createHandler(options: HandlerOptions) {
     if (rows.some((row) => !(row.kind in kindPaths))) throw new Stop('invalid_content');
     const files = [...new Set(rows.map((row) => kindPaths[row.kind as Kind]))];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
-    const withVideos = rows.some((row) => row.kind === 'video');
+    const folders = [
+      ...(rows.some((row) => row.kind === 'video') ? [covers.folder] : []),
+      ...(rows.some((row) => row.kind === 'profile') ? [avatars.folder] : []),
+    ];
     const token = await gh.token({ contents: 'write' });
     // Started again (after a known failure or a stop): the last attempt's commit may be on main all the same.
     if (record.base_sha) {
@@ -417,12 +464,15 @@ export function createHandler(options: HandlerOptions) {
       if (found.state === 'unsure') throw new Unanswered(record.base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, files, withVideos ? covers.folder : undefined);
+      const main = await gh.readMain(token, files, folders);
       const applied = applyDrafts(main.files, rows);
       if (!applied.ok) throw new Stop(applied.error, applied.keys, applied.detail);
       if (!applied.changes.length) throw new Stop('no_changes', applied.unchanged.map((draft) => qualify(draft.kind, draft.item_key)));
       await checkArticles(gh, token, main.head, applied.posts);
-      const added = await coverFiles(db, applied.changes, main.folder);
+      const added = [
+        ...await coverFiles(db, applied.changes, main.folders[covers.folder] ?? null),
+        ...await avatarFilesToAdd(db, applied.changes, main.folders[avatars.folder]),
+      ];
       await db.rpc('stage_console_publish', { p_id: id, p_base_sha: main.head, p_items: applied.changes });
       try {
         const commit = await gh.commit(token, {
@@ -452,7 +502,10 @@ export function createHandler(options: HandlerOptions) {
     const id = record.id;
     const files = [...new Set(changes.map((change) => kindPaths[change.kind]))];
     if (files.some((path) => !paths.includes(path))) throw new Stop('path_not_allowed');
-    const withVideos = changes.some((change) => change.kind === 'video');
+    const folders = [
+      ...(changes.some((change) => change.kind === 'video') ? [covers.folder] : []),
+      ...(changes.some((change) => change.kind === 'profile') ? [avatars.folder] : []),
+    ];
     const token = await gh.token({ contents: 'write' });
     if (record.undo_base_sha) {
       const found = await findCommit(gh, token, 'undo', id, record.undo_base_sha);
@@ -460,13 +513,18 @@ export function createHandler(options: HandlerOptions) {
       if (found.state === 'unsure') throw new Unanswered(record.undo_base_sha);
     }
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const main = await gh.readMain(token, files, withVideos ? covers.folder : undefined);
+      const main = await gh.readMain(token, files, folders);
       const undone = undoChanges(main.files, changes);
       if (!undone.ok) throw new Stop(undone.error, undone.keys);
       // A video goes back to its cover before, which the console never removes; a person could have.
       const gone = changes.filter((change) => change.kind === 'video' && change.before
-        && !main.folder?.has(coverName((change.before as Video).cover)));
+        && !main.folders[covers.folder]?.has(coverName((change.before as Video).cover)));
       if (gone.length) throw new Stop('undo_conflict', gone.map((change) => qualify('video', change.key)), 'cover_missing');
+      // The same for the avatar the profile goes back to, every file of it, when the publish changed the avatar.
+      const lost = changes.filter((change) => change.kind === 'profile' && change.before
+        && stable((change.before as Profile).avatar) !== stable((change.after as Profile).avatar)
+        && avatarFiles((change.before as Profile).avatar).some((name) => !main.folders[avatars.folder]?.has(name)));
+      if (lost.length) throw new Stop('undo_conflict', lost.map((change) => qualify('profile', change.key)), 'avatar_missing');
       await checkArticles(gh, token, main.head, undone.posts);
       await db.rpc('stage_console_undo', { p_id: id, p_base_sha: main.head });
       try {

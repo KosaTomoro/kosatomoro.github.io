@@ -91,6 +91,36 @@ export const curiositiesCopy = {
   },
 } as const;
 
+/** What 关于 says, beside publishing's own words (publishCopy). */
+export const aboutCopy = {
+  // Why 关于 is read-only while other sections can be edited, named step by step.
+  steps: {
+    curiosities: '在 Supabase 的 SQL Editor 执行 20261225000000_console_curiosities.sql',
+    about: '在 Supabase 的 SQL Editor 执行 20261226000000_console_about.sql',
+    function: '用原来的部署命令重新部署一次发布函数 console-publish',
+  } as Record<string, string>,
+  off: (steps: string[]) => steps.length === 1 ? `关于还不能编辑，还差一步：${steps[0]}。`
+    : `关于还不能编辑，还差${steps.length === 2 ? '两' : '三'}步：${steps.map((step, index) => `${'①②③'[index]} ${step}`).join('；')}。`,
+  mainInvalid: '关于还不能编辑：main 上的 src/data/profile.json 没有通过网站的规则检查，请先在 GitHub 上修好它。',
+  offTail: '下面是网站上现在的内容，只能查看；其他分区照常。',
+  readyNote: '改动会自动存成私人草稿，只有你能看到。新头像先放在私有的存储里，发布时和内容一起提交。',
+  stale: '网站上的内容在这份草稿开始之后改过，发布会因为冲突停下。要按网站现在的版本改，请点「放弃修改」后重新改。',
+  discard: '放弃对「关于」的修改？网站上的版本不变，这份草稿会放进「最近删除」，30 天内可以恢复。',
+  avatar: {
+    current: '网站上正在用的头像。',
+    pending: '这张头像还没有发布，只有你能看到。',
+    encoding: '正在裁剪和压缩头像…',
+    uploading: '正在保存头像…',
+    uploaded: (kb: number, webp: boolean) => webp ? `头像已保存（JPEG 和 WebP，页面用的约 ${kb} KB）。` : `头像已保存（JPEG，约 ${kb} KB；这个浏览器不能生成 WebP，页面也用 JPEG）。`,
+    failed: '头像没有保存成功，请重试。',
+    tooLarge: '这张图压缩到 500 KB 以内也不行，请换一张。',
+    unreadable: '这个文件浏览器读不出来，请换成 JPEG、PNG 或 WebP。iPhone 的 HEIC 照片在 Safari 里可以直接用，Chrome 和 Firefox 读不了。',
+    svg: '不接受 SVG 图片：它可以夹带脚本。',
+    deploying: '头像上线中',
+  },
+  restored: '这份草稿又被改过（可能在另一个标签页里），不能恢复这一份。',
+} as const;
+
 /** What publishing says, in List100, the publish sheet and 发布记录. */
 export const publishCopy = {
   button: '发布',
@@ -166,6 +196,23 @@ export const publishCopy = {
     not_latest: 'main 上已经有更新的提交，重新运行会把网站退回旧版本。',
   } as Record<string, string>,
   failedFallback: '没有完成。',
+  // The same refusals where the items are not (only) List100 goals, and what an avatar or a cover file can be refused for.
+  failedOther: {
+    conflict: '有内容在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。',
+    invalid_content: '有内容没有通过检查，请先改好标出的那几项。',
+    undo_conflict: '这些内容在这次发布之后又改过，撤回会覆盖后来的改动，所以没有撤回。',
+    main_invalid: 'main 上的数据文件没有通过网站的规则检查，请先在 GitHub 上修好它。',
+  } as Record<string, string>,
+  failedDetail: {
+    'invalid_content:avatar_missing': '头像文件没有传到私有存储里：请重新选一次头像。',
+    'invalid_content:avatar_type': '头像文件没有通过检查：请重新选一次头像。',
+    'invalid_content:avatar_size': '头像文件没有通过检查：请重新选一次头像。',
+    'invalid_content:avatar_shape': '头像文件没有通过检查：请重新选一次头像。',
+    'invalid_content:avatar_hash': '头像文件没有通过检查：请重新选一次头像。',
+    'invalid_content:avatar_path': '头像文件没有通过检查：请重新选一次头像。',
+    'invalid_content:avatar_set': '头像没有准备好：请重新选一次头像。',
+    'undo_conflict:avatar_missing': '旧头像文件已经不在 main 上了，撤回会指向不存在的文件，所以没有撤回。',
+  } as Record<string, string>,
   steps: ['提交到仓库', '检查与构建', '部署', '已上线'],
   liveNote: '访客的浏览器最多会缓存 10 分钟，「查看页面」会绕过缓存。',
   closeAnytime: '关掉这个窗口也没关系，进度记在发布记录里。',
