@@ -2237,7 +2237,15 @@ try {
   await open('/ideas/admin/#about');
   await until(shown('[data-about-stale]'), 'the draft\'s base is behind main');
   await click('[data-about-publish]');
-  await until(publishSheetOpen + ' && ' + checklist + '.length === 1', 'the checklist again');
+  const relisted = publishSheetOpen + ' && ' + shown('[data-publish-items]') + ' && ' + checklist + '.length === 1';
+  // Just undone, the undo is followed again after the reload, and until it ends the button may open its progress.
+  await until(relisted + ' || (' + publishSheetOpen + ' && ' + shown('[data-publish-steps]') + ')', 'the publish sheet');
+  if (!(await evaluate(relisted))) {
+    await until(publishTitle + " === '已撤回，网站已更新'", 'the undo followed to its end', 60_000);
+    await click('[data-publish-close]');
+    await click('[data-about-publish]');
+  }
+  await until(relisted, 'the checklist again');
   await press('[data-publish-actions]', '发布 1 项');
   await until(text('[data-publish-alert]') + " === '有内容在别处改过（main 上的版本和你开始编辑时不一样）：载入最新的版本后再改。'", 'the conflict', 20_000);
   assert.ok(profileDraft(), 'the draft stays');
