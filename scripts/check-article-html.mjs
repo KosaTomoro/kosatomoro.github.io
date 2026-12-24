@@ -43,9 +43,9 @@ const elements = {
   h3: { id: any },
   h4: { id: any },
   ul: { class: (value) => value === 'contains-task-list' },
-  ol: { start: (value) => /^\d+$/.test(value) },
+  ol: { start: (value) => /^\d+$/.test(value), class: (value) => value === 'contains-task-list' },
   li: { class: (value) => value === 'task-list-item', id: (value, open) => /^user-content-fn-[\w-]+$/.test(value) && open.includes('section') },
-  input: { type: (value, _open, element) => value === 'checkbox' && element.parentClass === 'task-list-item', checked: empty, disabled: empty },
+  input: { type: (value, _open, element) => value === 'checkbox' && element.inTask, checked: empty, disabled: empty },
   th: { style: (value) => /^text-align:\s*(?:left|center|right);?$/.test(value) },
   td: { style: (value) => /^text-align:\s*(?:left|center|right);?$/.test(value) },
   a: {
@@ -91,7 +91,8 @@ function check(body, slug) {
       continue;
     }
     if (!rules) { problems.push(`<${name}>`); refused.add(name); continue; }
-    const element = { parentClass: classes.at(-1) };
+    // A task list's checkbox sits in its item, or in the item's first paragraph when the list has blank lines between items.
+    const element = { inTask: classes.at(-1) === 'task-list-item' || (open.at(-1) === 'p' && classes.at(-2) === 'task-list-item') };
     let elementClass = '';
     for (const [, key, double, single, bare] of attributes.matchAll(attribute)) {
       const attr = key.toLowerCase();
@@ -112,7 +113,7 @@ function check(body, slug) {
     // Markdown makes these only in one place each: a <span> in a code block, a checkbox in a task-list item and a
     // <section> around the footnotes.
     if (name === 'span' && !open.includes('pre')) problems.push('<span> outside a code block');
-    if (name === 'input' && !(/\stype\s*=\s*"checkbox"/.test(attributes) && element.parentClass === 'task-list-item')) problems.push('<input> outside a task list');
+    if (name === 'input' && !(/\stype\s*=\s*"checkbox"/.test(attributes) && element.inTask)) problems.push('<input> outside a task list');
     if (name === 'section' && elementClass !== 'footnotes') problems.push('<section> other than the footnotes');
     if (!voids.has(name) && !whole.endsWith('/>')) { open.push(name); classes.push(elementClass); }
   }
