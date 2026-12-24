@@ -71,6 +71,8 @@
 .console-links { display: flex; flex-wrap: wrap; gap: var(--s-4); }
 .console-fine { font-size: var(--fs-sm); line-height: 1.6; color: var(--muted); }
 .console-foot { margin-top: var(--s-3); }
+/* A line of text above a list's card keeps the gap a section heading keeps from its card. */
+.console-list-hint { margin-bottom: 10px; }
 .console-muted { font-weight: 400; color: var(--muted); }
 .console-card { padding: 20px; border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); }
 .console-card-h { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-3); }

@@ -73,6 +73,7 @@ export const curiositiesCopy = {
   readyNote: '改动会自动存成私人草稿，只有你能看到。新封面先放在私有的存储里，发布时和内容一起提交。',
   cover: {
     fetching: '正在从 YouTube 取标题和封面…',
+    fetchingThumbnail: '正在从 YouTube 取缩略图…',
     fetched: '已填入 YouTube 上的标题和缩略图，可以再改。',
     noTitle: 'YouTube 没有给出标题（可能是私享视频），请手动填写。',
     noThumbnail: 'YouTube 没有给出缩略图，请上传一张图片做封面。',

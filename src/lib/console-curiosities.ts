@@ -722,12 +722,10 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         shown = dataAddress(encoded);
         previewAddresses.set(coverFile(path), shown);
         s.working = { ...s.working, cover: path };
-        // The cover this one replaces, if it was waiting in the bucket and is used by nothing published.
-        const old = coverFile(previous);
-        if (old && old !== coverFile(path) && !covers().has(old)) void forgetUploads(client, [old]);
         api.edited();
         void api.flush();
         setStatus(q.cover.uploaded(Math.max(1, Math.round(encoded.bytes.length / 1024)), encoded.extension === 'webp' ? 'WebP' : 'JPEG'));
+        void retire(s, coverFile(previous), coverFile(path));
       } catch (error) {
         setStatus((error as Error)?.message === 'too_large' ? q.cover.tooLarge : q.cover.uploadFailed);
       } finally {
@@ -735,6 +733,22 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         renderButtons();
         renderPreview();
       }
+    }
+
+    /**
+     * The cover a new one replaced leaves the bucket only once the draft naming the new one is saved, and only when
+     * nothing needs it any more: no draft names it, recently deleted ones included, and it is not on main. A save that
+     * fails or is refused as a conflict leaves the draft in the database naming the old cover, so the old upload stays;
+     * the sweep takes whatever is left once no draft names it.
+     */
+    async function retire(s: Session<Video>, old: string, now: string) {
+      if (!old || old === now || covers().has(old)) return;
+      await api.flush();
+      for (let round = 0; round < 20 && (s.saving || s.again); round += 1) await (s.saving ?? new Promise((done) => setTimeout(done, 250))).catch(() => {});
+      const drafts = [...publishing.draftsOf<Video>('video'), ...publishing.deletedOf<Video>('video')];
+      const saved = drafts.some((draft) => !draft.deleted_at && draft.item_key === s.key && coverFile(draft.data?.cover ?? '') === now);
+      const named = drafts.some((draft) => coverFile(draft.data?.cover ?? '') === old) || coverFile(s.working.cover) === old;
+      if (saved && !named && !covers().has(old)) await forgetUploads(publishing.client, [old]);
     }
 
     use.addEventListener('click', () => {
@@ -765,8 +779,12 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       }
     });
 
-    /** The title and the thumbnail from YouTube: the title only into an empty field, the thumbnail as the cover. */
-    async function fromTube(force: boolean) {
+    /**
+     * The title and the thumbnail from YouTube. The title goes only into an empty field, or replaces the field's text
+     * when the owner asks for it with 重新获取标题和封面 on a video that was never published; the thumbnail becomes
+     * the cover.
+     */
+    async function fromTube(replaceTitle: boolean) {
       const id = idOf();
       if (!id || busy) return;
       fetchedFor = id;
@@ -774,7 +792,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       const [title, thumbnail] = await Promise.all([youtubeTitle(id), youtubeThumbnail(id)]);
       const s = api.session();
       if (!s || s.working.youtube !== id) return;
-      if (title && (force || !form.value('title.zh'))) {
+      if (title && (!form.value('title.zh') || (replaceTitle && !s.main))) {
         form.set('title.zh', title);
         api.edited();
       }
@@ -791,8 +809,27 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         setStatus(q.cover.noThumbnail);
       }
     }
+    /** 用 YouTube 缩略图: the thumbnail as the cover, and nothing else. YouTube is not asked for the title. */
+    async function thumbnailOnly() {
+      const id = idOf();
+      if (!id || busy) return;
+      setStatus(q.cover.fetchingThumbnail);
+      const thumbnail = await youtubeThumbnail(id);
+      const s = api.session();
+      if (!s || s.working.youtube !== id) return;
+      if (!thumbnail) {
+        setStatus(q.cover.noThumbnail);
+        return;
+      }
+      try {
+        const image = await decodeImage(thumbnail);
+        await keep(image, centred(image));
+      } catch {
+        setStatus(q.cover.noThumbnail);
+      }
+    }
     fetchButton.addEventListener('click', () => void fromTube(true));
-    fromYouTube.addEventListener('click', () => void fromTube(true));
+    fromYouTube.addEventListener('click', () => void thumbnailOnly());
 
     // The link: a new video's ID, from any of the forms YouTube's links take. Pasting one fetches what it can.
     link.addEventListener('input', () => {

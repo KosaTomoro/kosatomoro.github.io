@@ -1640,7 +1640,7 @@ try {
   const draftOfKind = (kind, key) => consoleDatabase.drafts.find((draft) => draft.kind === kind && draft.item_key === key && !draft.deleted_at);
   const onMainNow = (path) => JSON.parse(appGitHub.head().tree.get(path));
   /** A picture drawn in the page and encoded by Chrome, so it is a real image: its bytes as base64. */
-  const picture = (width, height, type) => evaluate(`(async () => {
+  const picture = (width, height, type, label = 'stand-in') => evaluate(`(async () => {
     const canvas = document.createElement('canvas');
     canvas.width = ${width};
     canvas.height = ${height};
@@ -1652,7 +1652,7 @@ try {
     context.fillRect(0, 0, ${width}, ${height});
     context.fillStyle = '#2b2620';
     context.font = '64px sans-serif';
-    context.fillText('stand-in', 48, 120);
+    context.fillText(${JSON.stringify(label)}, 48, 120);
     const blob = await new Promise((done) => canvas.toBlob(done, '${type}', 0.9));
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = '';
@@ -1836,11 +1836,115 @@ try {
   assert.ok(consoleDatabase.uploads.has('covers/browserVid2-bbbbbbbbbbbb.webp'), 'an upload less than an hour old stays');
   assert.ok(consoleDatabase.uploads.has('covers/browserVid2-cccccccccccc.webp'), 'an upload a draft names stays');
 
+  // 42. 用 YouTube 缩略图 changes the cover and nothing else, and asks YouTube for nothing but the thumbnail: a
+  //     published video keeps its own title, and so does a never-published draft whose title was edited. Only
+  //     重新获取标题和封面, on a video never published, replaces the title. (YouTube has titles for both videos here.)
+  Object.assign(youtubeTitles, { browserVid2: 'YouTube 上 browserVid2 的标题', browserVid4: 'YouTube 上 browserVid4 的标题' });
+  const coverStatus = text('[data-cover-status]');
+  const asked = () => youtube.answered.length;
+  const pressThumbnail = async (label) => {
+    const before = await evaluate(coverStatus);
+    await click('[data-cover-youtube]');
+    await until(coverStatus + " !== " + JSON.stringify(before) + " && (" + coverStatus + "?.includes('封面已保存') ?? false)", label, 20_000);
+  };
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-video-key="browserVid2"] .console-item-open');
+  await until(videoSheetOpen + " && document.querySelector('#video-link').readOnly", 'a published video');
+  const ownTitle = await value('#video-title-zh');
+  let answeredBefore = asked();
+  await pressThumbnail('the thumbnail as the cover of a published video');
+  assert.equal(await value('#video-title-zh'), ownTitle, 'a published video keeps its own title');
+  assert.deepEqual(youtube.answered.slice(answeredBefore), ['thumbnail browserVid2 maxresdefault'], 'only the thumbnail was asked for');
+  await waitFor(() => /^\/images\/videos\/browserVid2-[0-9a-f]{12}\.webp$/.test(draftOfKind('video', 'browserVid2')?.data.cover ?? '') && draftOfKind('video', 'browserVid2').data.cover !== '/images/videos/browserVid2-cccccccccccc.webp', 'the new cover saved');
+  assert.equal(draftOfKind('video', 'browserVid2').data.zh.title, ownTitle, 'and the saved draft keeps it too');
+  // Saved, and named by no other draft: the upload it replaced leaves the bucket.
+  await waitFor(() => !consoleDatabase.uploads.has('covers/browserVid2-cccccccccccc.webp'), 'the replaced upload removed once the new cover was saved');
+  await click('[data-video-sheet] [data-item-close]');
+  // A draft never published, its title edited by the owner.
+  await click('[data-video-add]');
+  await until(videoSheetOpen, 'a new video');
+  await type('#video-link', 'https://youtu.be/browserVid4');
+  await until("document.querySelector('#video-title-zh').value === 'YouTube 上 browserVid4 的标题'", 'the empty title filled from oEmbed');
+  await until(coverStatus + "?.includes('封面已保存')", 'its thumbnail saved', 20_000);
+  await type('#video-title-zh', '我自己写的标题');
+  await until(itemState('video') + "?.includes('已自动保存')", 'the edited title saved', 8000);
+  await waitFor(() => draftOfKind('video', 'browserVid4')?.data.zh.title === '我自己写的标题', 'the edited title in the draft');
+  answeredBefore = asked();
+  await evaluate("document.querySelector('[data-cover-status]').textContent = ''");
+  await pressThumbnail('the thumbnail again on the draft');
+  assert.equal(await value('#video-title-zh'), '我自己写的标题', 'an edited title stays');
+  assert.deepEqual(youtube.answered.slice(answeredBefore), ['thumbnail browserVid4 maxresdefault'], 'and YouTube was not asked for the title');
+  assert.equal(draftOfKind('video', 'browserVid4').data.zh.title, '我自己写的标题');
+  // The explicit 重新获取标题和封面 replaces it on a video never published, as asked.
+  await click('[data-video-fetch]');
+  await until("document.querySelector('#video-title-zh').value === 'YouTube 上 browserVid4 的标题'", 'the title fetched again on request');
+  await until(itemState('video') + "?.includes('已自动保存')", 'saved', 8000);
+  await click('[data-video-sheet] [data-item-close]');
+
+  // 43. A new cover's upload replaces the old one in the bucket only after the draft naming it is saved. A save
+  //     refused because another device saved first leaves the old upload, which the draft in the database still names;
+  //     one named by a recently deleted draft stays too; one that nothing names any more goes once the save is in.
+  const ownCover = async (label) => {
+    await evaluate(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(await picture(1200, 900, 'image/png', label))}), (char) => char.charCodeAt(0));
+      const data = new DataTransfer();
+      data.items.add(new File([bytes], 'photo.png', { type: 'image/png' }));
+      const input = document.querySelector('[data-cover-file]');
+      input.files = data.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await until(shown('[data-cover-crop]'), 'the crop box');
+    const before = await evaluate(coverStatus);
+    await click('[data-cover-use]');
+    await until(coverStatus + " !== " + JSON.stringify(before) + " && (" + coverStatus + "?.includes('封面已保存') ?? false)", 'the own cover uploaded', 20_000);
+  };
+  const uploadOf = (key) => `covers/${draftOfKind('video', key).data.cover.slice('/images/videos/'.length)}`;
+  const coverA = uploadOf('browserVid4');
+  assert.ok(consoleDatabase.uploads.has(coverA), 'the draft\'s cover waits in the bucket');
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-video-key="browserVid4"] .console-item-open');
+  await until(videoSheetOpen, 'the draft');
+  // Another device saves this draft meanwhile: this tab's next save is refused.
+  const elsewhere = draftOfKind('video', 'browserVid4');
+  Object.assign(elsewhere, { revision: elsewhere.revision + 1, data: { ...elsewhere.data, duration: '9:59' } });
+  await ownCover('refused');
+  await until(shown('[data-video-sheet] [data-item-alert]'), 'the save refused as a conflict', 10_000);
+  await wait(1_500);
+  assert.equal(draftOfKind('video', 'browserVid4').data.cover, `/images/videos/${coverA.slice('covers/'.length)}`, 'the draft in the database still names the old cover');
+  assert.ok(consoleDatabase.uploads.has(coverA), 'so the old upload stays in the bucket');
+  await click('[data-video-sheet] [data-item-load]');
+  await until("document.querySelector('[data-video-sheet] [data-item-alert]').hidden", 'the latest loaded');
+  await click('[data-video-sheet] [data-item-close]');
+  // A recently deleted draft names the old cover: replaced and saved, it stays all the same.
+  consoleDatabase.drafts.push({
+    id: crypto.randomUUID(), kind: 'video', item_key: 'browserVid4', data: { ...draftOfKind('video', 'browserVid4').data }, base: null, revision: 1,
+    created_at: hoursAgo(48), updated_at: hoursAgo(24), deleted_at: hoursAgo(24),
+  });
+  await open('/ideas/admin/#curiosities');
+  await until(shown('[data-curiosities-editor]'), 'the editor');
+  await click('[data-video-key="browserVid4"] .console-item-open');
+  await until(videoSheetOpen, 'the draft');
+  await ownCover('kept');
+  await until(itemState('video') + "?.includes('已自动保存')", 'the new cover saved', 8000);
+  const coverC = uploadOf('browserVid4');
+  assert.notEqual(coverC, coverA);
+  await wait(1_500);
+  assert.ok(consoleDatabase.uploads.has(coverA), 'an upload a recently deleted draft names stays');
+  // Nothing names the cover it replaces now: once the save is in, that upload leaves the bucket.
+  await ownCover('removed');
+  await until(itemState('video') + "?.includes('已自动保存')", 'saved again', 8000);
+  await waitFor(() => uploadOf('browserVid4') !== coverC, 'the draft naming the newest cover');
+  await waitFor(() => !consoleDatabase.uploads.has(coverC), 'the upload nothing names removed after the save');
+  assert.ok(consoleDatabase.uploads.has(uploadOf('browserVid4')), 'the new cover stays');
+  await click('[data-video-sheet] [data-item-close]');
+
   // Nothing on this page loads YouTube: no request reached it, and no frame or script of its was ever there.
   assert.deepEqual(youtube.unexpected, [], 'no request to YouTube beyond the two the console may make, both answered here');
   assert.equal(await evaluate("document.querySelectorAll('iframe, script[src*=\"youtube\"]').length"), 0);
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, and uploads no draft names swept from the private bucket once they are an hour old.');
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, uploads no draft names swept from the private bucket once they are an hour old, 用 YouTube 缩略图 changing the cover only (a published title and an edited draft title kept, YouTube asked only for the thumbnail), and a replaced upload removed only once the draft naming the new cover is saved (kept after a refused save, and while a recently deleted draft names it).');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip
