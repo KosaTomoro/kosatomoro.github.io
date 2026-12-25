@@ -2351,13 +2351,13 @@ try {
   await type('#article-slug', 'console-new');
   await click('[data-article-tabs] [value="zh"]');
   await type('#article-title-zh', '控制台新文章');
-  await type('#article-description-zh', '从控制台写的文章。');
+  await type('#article-description-zh', '从控制台写的文章，<i>不是</i>标签。');
   await type('#article-body-zh', '第一段，有 <b>HTML</b>。\n\n## 小标题\n\n正文。');
   await wait(800);
   assert.equal(articleDraft('console-new'), undefined, 'nothing is saved while typing');
   await until(articleSaved, 'the autosave', 8_000);
   assert.deepEqual([articleDraft('console-new').base, articleDraft('console-new').data.en], [null, null], 'a new article: no base, no English');
-  assert.match(articleDraft('console-new').data.zh, /^---\ntitle: "控制台新文章"\ndescription: "从控制台写的文章。"\ndate: "\d{4}-\d{2}-\d{2}"\ncategory: 技术\ntags: \[\]\ndraft: false\n---\n\n第一段，有 <b>HTML<\/b>。/, 'written as the site\'s template writes an article');
+  assert.match(articleDraft('console-new').data.zh, /^---\ntitle: "控制台新文章"\ndescription: "从控制台写的文章，<i>不是<\/i>标签。"\ndate: "\d{4}-\d{2}-\d{2}"\ncategory: 技术\ntags: \[\]\ndraft: false\n---\n\n第一段，有 <b>HTML<\/b>。/, 'written as the site\'s template writes an article');
   await until(problems('zh') + ".join('|') === '第 1 行：不能写 HTML 标签（<b>），请用 Markdown。|第 1 行：不能写 HTML 标签（</b>），请用 Markdown。' && document.querySelector('[data-article-publish]').disabled", 'raw HTML refused, with its line in the box');
   // A problem's line is a button that selects that line.
   await evaluate("document.querySelector('[data-article-problems=\"zh\"] button').click()");
@@ -2433,8 +2433,8 @@ try {
   const articleFrame = "document.querySelector('[data-article-preview-frame]')?.contentDocument";
   const inArticleFrame = (expression) => evaluate(`(() => { const doc = ${articleFrame}; return ${expression}; })()`);
   await until(`(() => { const doc = ${articleFrame}; return !!doc?.querySelector('.prose img')?.src?.startsWith('data:image/webp'); })()`, 'the preview with the new image', 15_000);
-  assert.deepEqual(await inArticleFrame("[doc.querySelector('h1').textContent, doc.querySelector('.article-toc a')?.textContent, doc.querySelector('.article-content').classList.contains('has-toc'), [...doc.querySelectorAll('.post-tags a')].map((tag) => tag.textContent).join(), doc.querySelectorAll('script').length, doc.documentElement.lang]"),
-    ['控制台新文章', '小标题', true, '#fixture-tag,#新标签', 0, 'zh-CN']);
+  assert.deepEqual(await inArticleFrame("[doc.querySelector('h1').textContent, doc.querySelector('.article-description').textContent, doc.querySelectorAll('.article-description *').length, doc.querySelector('.article-toc a')?.textContent, doc.querySelector('.article-content').classList.contains('has-toc'), [...doc.querySelectorAll('.post-tags a')].map((tag) => tag.textContent).join(), doc.querySelectorAll('script').length, doc.documentElement.lang]"),
+    ['控制台新文章', '从控制台写的文章，<i>不是</i>标签。', 0, '小标题', true, '#fixture-tag,#新标签', 0, 'zh-CN'], 'the owner\'s text shown as text');
   assert.equal(await evaluate("document.querySelector('[data-article-preview-frame]').getAttribute('sandbox')"), 'allow-same-origin', 'the frame runs no script');
   await click('[data-article-preview-locale] [value="en"]');
   await until(`(() => { const doc = ${articleFrame}; return doc?.querySelector('h1')?.textContent === 'A new article' && doc.documentElement.lang === 'en'; })()`, 'the English preview');
