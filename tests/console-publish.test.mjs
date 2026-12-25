@@ -13,7 +13,8 @@ import { avatars as avatarRule, covers as coverRule, repository as functionRepos
 import { checkAvatar, checkCover, imageSize as coverSize, imageType } from '../supabase/functions/console-publish/images.ts';
 import { imageSize as buildSize } from '../scripts/image-size.mjs';
 import { repository, site } from '../src/config.ts';
-import { avatarName, coverName, createConsoleDatabase, createGitHubStandIn, jpeg, webp } from './console-stand-ins.mjs';
+import { avatarName, coverName, createConsoleDatabase, createGitHubStandIn, gif, jpeg, postImageName, webp } from './console-stand-ins.mjs';
+import { newEnFile, newZhFile, readFile, setZhFields, zhFields } from '../src/lib/article-files.ts';
 import { copiesOf, copyText, ruleFiles } from '../scripts/sync-function-rules.mjs';
 
 
@@ -61,13 +62,13 @@ const profile = {
 };
 const oldAvatar = { jpg: jpeg(400, 400, 900), webp: webp(400, 400, { length: 700 }), avif: Buffer.from('stand-in avif bytes') };
 
-function world({ env = {}, allowedPaths, phase = 4 } = {}) {
+function world({ env = {}, allowedPaths, phase = 5 } = {}) {
   // One clock for the database, the function and GitHub, so a test can let minutes pass.
   const clock = { offset: 0 };
   const now = () => Date.now() + clock.offset;
   const db = createConsoleDatabase({ now, phase });
   // failing: database functions that fail once each time they are listed, as if Supabase did not answer.
-  const supabase = { migration: true, down: false, requests: [], failing: [] };
+  const supabase = { migration: true, down: false, requests: [], failing: [], storageFails: false };
   const github = createGitHubStandIn({
     repository, appId, publicKey, now,
     files: {
@@ -83,10 +84,19 @@ function world({ env = {}, allowedPaths, phase = 4 } = {}) {
       'public/images/posts/first-post/figure.png': Buffer.from('a post image'),
       'src/content/blog/first-post.md': '---\ntitle: "First"\ndescription: "First"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: false\n---\n\nText\n',
       'src/content/blog/unpublished-post.md': '---\ntitle: "Later"\ndescription: "Later"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: true\n---\n\nText\n',
+      'src/data/tags.json': '{\n  "职业思考": {\n    "name": "Career",\n    "slug": "career"\n  }\n}\n',
       'README.md': 'Readme\n',
     },
   });
   const people = { 'owner-token': 'owner', 'stranger-token': 'stranger' };
+  /** A session token of the owner's, as Supabase signs them, whose sign-in (its amr) was this many hours ago; without amr, one that does not say. */
+  function ownerToken(hours = 0, { amr = true } = {}) {
+    const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const at = Math.floor((now() - hours * 3_600_000) / 1000);
+    const token = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'owner', role: 'authenticated', ...(amr ? { amr: [{ method: 'oauth', timestamp: at }] } : {}) })}.signature-${hours}-${amr}`;
+    people[token] = 'owner';
+    return token;
+  }
   async function supabaseFetch(url, init = {}) {
     const headers = new Headers(init.headers);
     supabase.requests.push(`${init.method ?? 'GET'} ${url.pathname}`);
@@ -95,7 +105,10 @@ function world({ env = {}, allowedPaths, phase = 4 } = {}) {
     const who = people[headers.get('authorization')?.replace(/^Bearer /, '')];
     if (url.pathname === '/auth/v1/user') return who ? json(200, { id: who }) : json(403, { code: 403, error_code: 'bad_jwt', msg: 'invalid JWT: token is expired' });
     if (url.pathname.startsWith('/storage/v1/')) {
-      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: who === 'owner', body: init.body ? JSON.parse(init.body) : undefined });
+      // An upload is the picture's bytes with their type; a listing or a removal is JSON.
+      const uploading = init.method === 'POST' && !url.pathname.includes('/object/list/');
+      if (uploading && supabase.storageFails) return json(500, { statusCode: '500', error: 'Internal', message: 'stand-in: Storage is unavailable' });
+      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: who === 'owner', type: headers.get('content-type'), body: uploading ? init.body : init.body ? JSON.parse(init.body) : undefined });
       return answer.bytes ? new Response(answer.bytes, { status: 200, headers: { 'content-type': answer.type } }) : json(answer.status, answer.body);
     }
     if (!who) return json(401, { code: 'PGRST301', message: 'JWT expired' });
@@ -164,13 +177,24 @@ function world({ env = {}, allowedPaths, phase = 4 } = {}) {
   function draftProfile(data, base = profile) {
     return db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'profile', p_key: 'profile', p_data: data, p_base: base, p_revision: null }).body;
   }
-  const publish = (drafts, publishId = crypto.randomUUID()) =>
-    call({ action: 'publish', publishId, drafts: drafts.map((item) => ({ id: item.id, revision: item.revision })) }).then((answer) => ({ ...answer, publishId }));
+  const publish = (drafts, publishId = crypto.randomUUID(), token = 'owner-token') =>
+    call({ action: 'publish', publishId, drafts: drafts.map((item) => ({ id: item.id, revision: item.revision })) }, { token }).then((answer) => ({ ...answer, publishId }));
+  /** An article's draft, keyed by its slug, begun from base (what main had, or null for a new one). */
+  function draftArticle(data, base = null) {
+    return db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: data.slug, p_data: data, p_base: base, p_revision: null }).body;
+  }
+  /** An article image the console uploaded, named by its bytes unless a name is given; returns the path its body names. */
+  function uploadPost(slug, bytes, extension = 'webp', name = postImageName(bytes, extension)) {
+    db.uploads.set(`posts/${slug}/${name}`, { bytes: Buffer.from(bytes), type: { webp: 'image/webp', jpg: 'image/jpeg', gif: 'image/gif' }[extension] ?? 'image/webp' });
+    return `/images/posts/${slug}/${name}`;
+  }
+  /** What main has of an article now, as the console reads it. */
+  const mainArticle = (slug) => ({ slug, zh: github.head().tree.get(`src/content/blog/${slug}.md`) ?? null, en: github.head().tree.get(`src/content/en/${slug}.md`) ?? null });
   const mainList = () => JSON.parse(github.head().tree.get(list));
   const mainFile = (path) => JSON.parse(github.head().tree.get(path));
   const consoleCommits = () => github.commits.filter((commit) => commit.author === 'console-app[bot]');
   const pass = (ms) => { clock.offset += ms; };
-  return { db, github, supabase, call, logs, draft, draftOf, draftProfile, upload, uploadAvatar, publish, mainList, mainFile, consoleCommits, handler, pass };
+  return { db, github, supabase, call, logs, draft, draftOf, draftProfile, upload, uploadAvatar, publish, mainList, mainFile, consoleCommits, handler, pass, ownerToken, draftArticle, uploadPost, mainArticle };
 }
 
 test('only the site may call the function, and only with a live session of the owner', async () => {
@@ -202,7 +226,7 @@ test('only the site may call the function, and only with a live session of the o
 
 test('before the owner\'s setup, status says what is missing and nothing is published', async () => {
   let w = world({ env: { CONSOLE_GITHUB_APP_ID: undefined, CONSOLE_GITHUB_PRIVATE_KEY: undefined } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: false, ready: false, problem: 'not_configured', missing: ['app_id', 'private_key'], version: 5 });
   const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
   const refused = await w.publish([goal]);
   assert.deepEqual([refused.status, refused.body], [503, { ok: false, error: 'not_configured' }]);
@@ -210,19 +234,19 @@ test('before the owner\'s setup, status says what is missing and nothing is publ
 
   w = world();
   w.supabase.migration = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 4 }, 'the migration has not run');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_set_up', version: 5 }, 'the migration has not run');
   assert.equal((await w.call({ action: 'status' }, { token: 'stranger-token' })).body.error, 'not_owner', 'that is the owner\'s to know');
 
   w = world();
   w.github.state.installed = false;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'not_installed', version: 5 });
   w = world({ env: { CONSOLE_GITHUB_PRIVATE_KEY: 'not a private key' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'key_invalid', version: 5 });
   w = world({ env: { CONSOLE_GITHUB_APP_ID: '999999' } });
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 4 }, 'a JWT for another App');
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'app_refused', version: 5 }, 'a JWT for another App');
   w = world();
   w.github.state.down = true;
-  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 4 });
+  assert.deepEqual((await w.call({ action: 'status' })).body, { ok: true, configured: true, ready: false, problem: 'github_unavailable', version: 5 });
 });
 
 test('status reads every item on main, hidden ones included, the covers there, both versions, and whether the App may bypass', async () => {
@@ -231,9 +255,15 @@ test('status reads every item on main, hidden ones included, the covers there, b
     const answer = await w.call({ action: 'status' });
     assert.deepEqual(answer.body, {
       ok: true, configured: true, ready: true, head: w.github.head().oid, bypass: 'always', list100: goals,
-      version: 4, database: 4, kinds: ['list100', 'video', 'fact', 'profile'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
+      version: 5, database: 5, kinds: ['list100', 'video', 'fact', 'profile', 'article'], covers: ['Vid000000A1.webp', 'Vid000000B2.webp'], videos, facts,
       avatars: ['avatar.avif', 'avatar.jpg', 'avatar.webp'], profile,
+      // Every article's state and fields, never its text, and the English tag names.
+      articles: answer.body.articles, tags: { 职业思考: { name: 'Career', slug: 'career' } }, articleImages: { 'first-post': ['figure.png'] },
     }, 'a key pasted with or without its line breaks');
+    assert.deepEqual(answer.body.articles.map((article) => [article.slug, article.zh?.title, article.zh?.draft, article.en]), [
+      ['first-post', 'First', false, null], ['unpublished-post', 'Later', true, null],
+    ]);
+    assert.ok(answer.body.articles.every((article) => /^[0-9a-f]{40}$/.test(article.zh.oid) && !('text' in article.zh)), 'an article is named by its blob, never sent whole');
     assert.deepEqual(w.github.state.tokensIssued, [{ contents: 'read' }], 'status asks for read access only');
   }
   const w = world();
@@ -249,7 +279,15 @@ test('status reads every item on main, hidden ones included, the covers there, b
   broken.github.addCommit('Break the videos (#5)', { [videosFile]: '[{"youtube": "short"}]\n' });
   const told = (await broken.call({ action: 'status' })).body;
   assert.deepEqual([told.ready, told.curiositiesProblem, told.videos, told.list100], [true, 'main_invalid', undefined, goals]);
-  assert.equal(version, 4);
+  // The Phase 4 database (no 20261227000000_console_articles.sql): everything but articles.
+  const fourth = (await world({ phase: 4 }).call({ action: 'status' })).body;
+  assert.deepEqual([fourth.database, fourth.kinds], [4, ['list100', 'video', 'fact', 'profile']]);
+  // A tags file the rules refuse keeps 文章 read-only and the rest going.
+  const tagless = world();
+  tagless.github.addCommit('Break the tags (#6)', { 'src/data/tags.json': '{"中文": {"name": "", "slug": "x"}}\n' });
+  const noted = (await tagless.call({ action: 'status' })).body;
+  assert.deepEqual([noted.ready, noted.articlesProblem, noted.articles, noted.list100], [true, 'main_invalid', undefined, goals]);
+  assert.equal(version, 5);
 });
 
 test('a publish makes one commit to the allowed file, records it and drops the drafts', async () => {
@@ -975,7 +1013,9 @@ test('the function reads a cover\'s size as the build does, and checks covers by
   }
   assert.equal(imageType(new Uint8Array(webp(16, 9))), 'webp');
   assert.equal(imageType(new Uint8Array(jpeg(16, 9))), 'jpg');
-  assert.equal(imageType(new Uint8Array(Buffer.from('GIF89a'.padEnd(64, '\0')))), null, 'only WebP and JPEG');
+  assert.equal(imageType(new Uint8Array(Buffer.from('GIF89a'.padEnd(64, '\0')))), null, 'a GIF cut short (no trailer) is not one');
+  assert.equal(imageType(new Uint8Array(gif(16, 9))), 'gif', 'a whole GIF, which only an article may use');
+  assert.equal(await checkCover(coverName('Vid000000A1', gif(1280, 720), 'webp'), new Uint8Array(gif(1280, 720))), 'cover_type', 'a cover is never a GIF');
   const bytes = webp(1280, 720);
   assert.equal(await checkCover(coverName('Vid000000A1', bytes), new Uint8Array(bytes)), null);
   assert.equal(coverRule.maxBytes, 512000, 'the build\'s limit: 500 × 1024 bytes');
@@ -995,4 +1035,338 @@ test('the function publishes to this site\'s repository and answers only its ori
   const folder = 'supabase/functions';
   const sources = readdirSync(folder, { recursive: true }).filter((file) => file.endsWith('.ts')).map((file) => readFileSync(join(folder, file), 'utf8')).join('\n');
   assert.doesNotMatch(sources, /SUPABASE_SECRET_KEYS|SERVICE_ROLE|service_role|sb_secret_/, 'the function never reads a secret Supabase key');
+});
+
+// --- Articles --------------------------------------------------------------------------------------------------------
+const zhArticle = (fields = {}, body = '\n第一段。\n\n## 小标题\n\n正文。\n') => newZhFile({
+  title: '新文章', description: '一篇新文章。', date: '2026-12-20', updated: null, category: '技术', tags: [], draft: false, ...fields,
+}, body);
+const enArticle = (fields = {}, body = '\nThe first paragraph.\n\n## A heading\n\nText.\n') => newEnFile({ title: 'A new post', description: 'A new post.', draft: false, ...fields }, body);
+const articleDetail = (answer) => [answer.status, answer.body.error, answer.body.keys, answer.body.detail];
+
+test('the article action gives main\'s files whole, its images and the English tag names; status names articles only', async () => {
+  const w = world();
+  const answer = await w.call({ action: 'article', slug: 'first-post' });
+  assert.equal(answer.status, 200, answer.text);
+  assert.deepEqual([answer.body.article, answer.body.images, answer.body.tags, answer.body.head], [w.mainArticle('first-post'), ['figure.png'], { 职业思考: { name: 'Career', slug: 'career' } }, w.github.head().oid]);
+  assert.deepEqual((await w.call({ action: 'article', slug: 'not-there' })).body.article, { slug: 'not-there', zh: null, en: null });
+  assert.equal((await w.call({ action: 'article', slug: 'Bad/Slug' })).body.error, 'bad_request');
+  assert.equal((await w.call({ action: 'article', slug: 'first-post' }, { token: 'stranger-token' })).body.error, 'not_owner');
+});
+
+test('a new article publishes its files, its new images and the English names of its new tags in one commit', async () => {
+  const w = world();
+  const picture = w.uploadPost('fresh-post', webp(800, 600, { length: 300 }));
+  const moving = w.uploadPost('fresh-post', gif(40, 30, 200), 'gif');
+  const body = `\n第一段，有一张图：\n\n![一张图](${picture})\n\n## 小标题\n\n![会动的图](${moving})\n`;
+  const article = { slug: 'fresh-post', zh: zhArticle({ tags: ['AI', '新标签', '职业思考'] }, body), en: enArticle({}, `\nFirst.\n\n![A picture](${picture})\n\n## A heading\n\n![A moving picture](${moving})\n`), tags: { 新标签: { name: 'New tag', slug: 'new-tag' } } };
+  const answer = await w.publish([w.draftArticle(article)]);
+  assert.equal(answer.status, 200, answer.text);
+  const commit = w.consoleCommits().at(-1);
+  assert.deepEqual(commit.paths.toSorted(), ['public/images/posts/fresh-post/' + picture.split('/').pop(), 'public/images/posts/fresh-post/' + moving.split('/').pop(), 'src/content/blog/fresh-post.md', 'src/content/en/fresh-post.md', 'src/data/tags.json'].toSorted());
+  assert.match(commit.message, /^Publish from console: 1 change\n\n- Article fresh-post: add\n\nConsole-Publish: /);
+  assert.equal(commit.tree.get('src/content/blog/fresh-post.md'), article.zh, 'the file as the draft holds it, byte for byte');
+  assert.deepEqual(w.mainFile('src/data/tags.json'), { 职业思考: { name: 'Career', slug: 'career' }, 新标签: { name: 'New tag', slug: 'new-tag' } });
+  assert.equal(commit.tree.get('src/data/tags.json'), `${JSON.stringify(w.mainFile('src/data/tags.json'), null, 2)}\n`);
+  assert.equal(w.db.uploads.size, 0, 'the uploads leave the bucket once committed');
+  assert.deepEqual(w.db.publishes.at(-1).items.map((item) => [item.kind, item.key, item.change, item.before]), [['article', 'fresh-post', 'add', null]]);
+});
+
+test('an edit writes only the file that changed, and a draft that is what main has publishes nothing', async () => {
+  const w = world();
+  const main = w.mainArticle('first-post');
+  const parsed = readFile(main.zh);
+  const edited = setZhFields(parsed.file, { ...zhFields(parsed.file).fields, title: '改过的标题' }, parsed.file.body);
+  const changedLines = edited.split('\n').filter((line, index) => line !== main.zh.split('\n')[index]);
+  assert.deepEqual(changedLines, ['title: "改过的标题"'], 'one field, one line');
+  const answer = await w.publish([w.draftArticle({ ...main, zh: edited }, main)]);
+  assert.equal(answer.status, 200, answer.text);
+  assert.deepEqual(w.consoleCommits().at(-1).paths, ['src/content/blog/first-post.md']);
+  assert.match(w.consoleCommits().at(-1).message, /- Article first-post: edit/);
+  const same = await w.publish([w.draftArticle(w.mainArticle('first-post'), w.mainArticle('first-post'))]);
+  assert.deepEqual(articleDetail(same), [409, 'no_changes', ['article:first-post'], undefined]);
+});
+
+test('an article changed on main since its draft began is a conflict', async () => {
+  const w = world();
+  const main = w.mainArticle('first-post');
+  const draft = w.draftArticle({ ...main, zh: main.zh.replace('Text', 'Mine') }, main);
+  w.github.addCommit('Edit first post (#7)', { 'src/content/blog/first-post.md': main.zh.replace('Text', 'Theirs') });
+  assert.deepEqual(articleDetail(await w.publish([draft])), [409, 'conflict', ['article:first-post'], undefined]);
+  assert.equal(w.consoleCommits().length, 0);
+});
+
+test('the Markdown the build refuses is refused before any commit, case by case', async () => {
+  const cases = [
+    ['<b>raw</b> HTML', 'html'], ['<!-- a comment -->', 'comment'], ['[a link](javascript:alert(1))', 'link'], ['[a page](page.html)', 'link'],
+    ['[another host](//example.com/x)', 'link'], ['[a character it cannot read](https://example.com/?a&bogus;)', 'link'],
+    ['![far](https://example.com/a.png)', 'image'], ['![other](/images/posts/first-post/figure.png)', 'image'], ['![](/images/posts/odd-post/x.png)', 'alt'], ['![named](/images/posts/odd-post/photo.png)', 'image_missing'],
+    ['# A second h1', 'heading'], ['##### Too deep', 'heading'], ['A note[^注]\n\n[^注]: 中文名的脚注', 'footnote'], ['```math\nx^2\n```', 'code'],
+    ['[nowhere](#no-such-heading)', 'anchor'], ['[a missing page](/blog/no-such-post/)', 'site_link'], ['![missing](/images/posts/odd-post/ffffffffffff.webp)', 'image_missing'],
+  ];
+  for (const [markdown, detail] of cases) {
+    const w = world();
+    const answer = await w.publish([w.draftArticle({ slug: 'odd-post', zh: zhArticle({}, `\n${markdown}\n`), en: null })]);
+    assert.deepEqual(articleDetail(answer), [422, 'invalid_content', ['article:odd-post'], detail], markdown);
+    assert.equal(w.consoleCommits().length, 0, markdown);
+  }
+  // What the build accepts goes through: every allowed construct.
+  const w = world();
+  const fine = '\n**bold** *em* ~~struck~~ `code` [web](https://example.com) [mail](mailto:a@b.co) [site](/blog/first-post/) [here](#a-heading)\n\n## A heading\n\n- [ ] task\n- [x] done\n\n1. one\n2. two\n\n> quoted\n\n| a | b |\n|:-|-:|\n| 1 | 2 |\n\nA note[^1].\n\n[^1]: The note.\n\n---\n\n```js\nconst x = 1;\n```\n';
+  const answer = await w.publish([w.draftArticle({ slug: 'odd-post', zh: zhArticle({}, fine), en: null })]);
+  assert.equal(answer.status, 200, answer.text);
+});
+
+test('fields, the language switch and English names are checked as the build checks them', async () => {
+  const cases = [
+    [{ zh: zhArticle({ title: '题'.repeat(61) }) }, 'too_long'],
+    [{ zh: zhArticle({ date: '2026-02-30' }) }, 'date'],
+    [{ zh: zhArticle({ category: '随笔' }) }, 'category'],
+    [{ zh: zhArticle({ tags: ['a/b'] }) }, 'tag_character'],
+    [{ zh: zhArticle({}, '\n   \n') }, 'missing'],
+    [{ zh: '---\ntitle: [unclosed\n---\n\nText\n' }, 'frontmatter'],
+    [{ zh: zhArticle(), en: enArticle({}, '\nNo headings here.\n') }, 'headings'],
+    [{ zh: zhArticle({ tags: ['新标签'] }), en: enArticle() }, 'tag_name'],
+    [{ zh: zhArticle({ tags: ['新标签', '职业思考'] }), en: enArticle(), tags: { 新标签: { name: 'Clash', slug: 'career' } } }, 'tag_slug'],
+    [{ zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: { name: '', slug: 'x' } } }, 'tag_name_invalid'],
+    [{ zh: zhArticle(), en: enArticle({ title: '' }) }, 'missing'],
+    [{ zh: zhArticle(), en: enArticle({}, '\n   \n') }, 'missing'],
+    [{ zh: null, en: enArticle() }, 'missing_zh'],
+  ];
+  for (const [files, detail] of cases) {
+    const w = world();
+    const answer = await w.publish([w.draftArticle({ slug: 'checked-post', zh: null, en: null, ...files })]);
+    assert.deepEqual(articleDetail(answer), [422, 'invalid_content', ['article:checked-post'], detail], `${detail}: ${answer.text}`);
+  }
+  // An English version may wait offline unfinished; only a published one must be whole.
+  const w = world();
+  const waiting = await w.publish([w.draftArticle({ slug: 'checked-post', zh: zhArticle(), en: enArticle({ draft: true, title: 'Half done' }, '\n') })]);
+  assert.equal(waiting.status, 200, waiting.text);
+});
+
+test('taking an article offline that a List100 goal links to is refused, unless the same publish removes the link', async () => {
+  const w = world();
+  w.github.addCommit('Link a goal (#8)', { [list]: listText([...goals, { id: 4, status: 'todo', title: { zh: '读文章', en: 'Read it' }, post: 'first-post' }]) });
+  const main = w.mainArticle('first-post');
+  const offline = main.zh.replace('draft: false', 'draft: true');
+  const refused = await w.publish([w.draftArticle({ ...main, zh: offline }, main)]);
+  assert.deepEqual(articleDetail(refused), [422, 'invalid_content', ['article:first-post'], 'linked_goal']);
+  const goal = w.mainList().find((item) => item.id === 4);
+  const unlinked = { ...goal };
+  delete unlinked.post;
+  const both = await w.publish([w.db.drafts.find((item) => item.kind === 'article'), w.draft(unlinked, goal)]);
+  assert.equal(both.status, 200, both.text);
+  assert.match(w.consoleCommits().at(-1).message, /- List100 #4: edit\n- Article first-post: take offline/);
+});
+
+test('taking an article offline that another article links to is refused', async () => {
+  const w = world();
+  w.github.addCommit('Link it (#9)', { 'src/content/blog/second-post.md': zhArticle({ title: '第二篇' }, '\n见[第一篇](/blog/first-post/)。\n') });
+  const main = w.mainArticle('first-post');
+  const answer = await w.publish([w.draftArticle({ ...main, zh: main.zh.replace('draft: false', 'draft: true') }, main)]);
+  assert.deepEqual(articleDetail(answer), [422, 'invalid_content', ['article:first-post'], 'linked_article']);
+});
+
+test('deleting needs the article offline on main and a sign-in within 12 hours, and takes its image folder as a whole', async () => {
+  const w = world();
+  const live = w.mainArticle('first-post');
+  const notOffline = await w.publish([w.draftArticle({ slug: 'first-post', zh: null, en: null }, live)], undefined, w.ownerToken(1));
+  assert.deepEqual(articleDetail(notOffline), [422, 'invalid_content', ['article:first-post'], 'not_offline']);
+  w.db.drafts.length = 0;
+  const offline = live.zh.replace('draft: false', 'draft: true');
+  assert.equal((await w.publish([w.draftArticle({ ...live, zh: offline }, live)])).status, 200);
+  const before = w.mainArticle('first-post');
+  const deletion = w.draftArticle({ slug: 'first-post', zh: null, en: null }, before);
+  const stale = await w.publish([deletion], undefined, w.ownerToken(13));
+  assert.deepEqual(articleDetail(stale), [403, 'reauth_required', ['article:first-post'], undefined]);
+  assert.deepEqual(articleDetail(await w.publish([deletion], undefined, 'owner-token')), [403, 'reauth_required', ['article:first-post'], undefined], 'a token that cannot be read');
+  assert.deepEqual(articleDetail(await w.publish([deletion], undefined, w.ownerToken(0, { amr: false }))), [403, 'reauth_required', ['article:first-post'], undefined], 'a token that does not say when');
+  const done = await w.publish([deletion], undefined, w.ownerToken(11));
+  assert.equal(done.status, 200, done.text);
+  const commit = w.consoleCommits().at(-1);
+  assert.deepEqual(commit.paths.toSorted(), ['public/images/posts/first-post/figure.png', 'src/content/blog/first-post.md']);
+  assert.ok(![...commit.tree.keys()].some((path) => path.includes('first-post')), 'the article and its whole folder are gone');
+  assert.match(commit.message, /- Article first-post: delete/);
+  assert.equal(w.db.publishes.at(-1).items[0].after, null);
+});
+
+test('images are checked from their bytes: type, size, name and hash, an upload that is missing, a path outside the folder', async () => {
+  const cases = [
+    [(w) => w.uploadPost('img-post', Buffer.from('not an image at all, only text'), 'webp'), 'image_type'],
+    [(w) => w.uploadPost('img-post', jpeg(100, 100, 300), 'webp'), 'image_type'],
+    [(w) => w.uploadPost('img-post', gif(10, 10, 100).subarray(0, 99), 'gif'), 'image_type'],
+    [(w) => w.uploadPost('img-post', webp(4000, 3000, { length: 512001 })), 'image_size'],
+    [(w) => w.uploadPost('img-post', webp(100, 100), 'webp', 'aaaaaaaaaaaa.webp'), 'image_hash'],
+    [() => '/images/posts/img-post/bbbbbbbbbbbb.webp', 'image_missing'],
+    [() => '/images/posts/img-post/photo.webp', 'image_missing'],
+  ];
+  for (const [make, detail] of cases) {
+    const w = world();
+    const path = make(w);
+    const answer = await w.publish([w.draftArticle({ slug: 'img-post', zh: zhArticle({}, `\n![一张图](${path})\n`), en: null })]);
+    assert.deepEqual(articleDetail(answer), [422, 'invalid_content', ['article:img-post'], detail], detail);
+    assert.equal(w.consoleCommits().length, 0, detail);
+  }
+});
+
+test('one publish may mix goals, videos, facts, the profile and articles, and its undo takes all of it back', async () => {
+  const w = world();
+  const goal = w.draft({ ...goals[1], status: 'doing' }, goals[1]);
+  const fact = w.draftOf('fact', { ...facts[0], zh: { ...facts[0].zh, title: '改过' } }, facts[0]);
+  const profileDraft = w.draftProfile({ ...profile, motto: 'A new motto.' });
+  const main = w.mainArticle('first-post');
+  const edited = w.draftArticle({ ...main, zh: main.zh.replace('Text', 'New text') }, main);
+  const added = w.draftArticle({ slug: 'mixed-post', zh: zhArticle(), en: null });
+  const answer = await w.publish([goal, fact, profileDraft, edited, added]);
+  assert.equal(answer.status, 200, answer.text);
+  assert.match(w.consoleCommits().at(-1).message, /- List100 #2: status todo → doing\n- Fact #2: edit\n- Profile: edit\n- Article first-post: edit\n- Article mixed-post: add\n/);
+  const undo = await w.call({ action: 'undo', publishId: answer.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.equal(w.github.head().tree.get('src/content/blog/first-post.md'), main.zh);
+  assert.ok(!w.github.head().tree.has('src/content/blog/mixed-post.md'), 'the added article leaves');
+  assert.match(w.consoleCommits().at(-1).message, /^Undo console publish: 5 changes/);
+  // The changes come back as drafts, the article ones with their files.
+  assert.deepEqual(w.db.drafts.filter((item) => item.kind === 'article' && !item.deleted_at).map((item) => item.item_key).toSorted(), ['first-post', 'mixed-post']);
+});
+
+test('undo of a delete brings the article back with its images, byte for byte; undo of an edit needs main unchanged', async () => {
+  const w = world();
+  const live = w.mainArticle('first-post');
+  const imageBefore = w.github.head().tree.get('public/images/posts/first-post/figure.png');
+  await w.publish([w.draftArticle({ ...live, zh: live.zh.replace('draft: false', 'draft: true') }, live)]);
+  const offline = w.mainArticle('first-post');
+  const deleted = await w.publish([w.draftArticle({ slug: 'first-post', zh: null, en: null }, offline)], undefined, w.ownerToken(1));
+  assert.equal(deleted.status, 200, deleted.text);
+  const undo = await w.call({ action: 'undo', publishId: deleted.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.deepEqual(w.mainArticle('first-post'), offline, 'the article as it was');
+  assert.deepEqual(Buffer.from(w.github.head().tree.get('public/images/posts/first-post/figure.png')), Buffer.from(imageBefore), 'its image, the same bytes');
+  assert.equal(w.db.drafts.filter((item) => item.kind === 'article' && !item.deleted_at).length, 0, 'a deletion does not come back as a draft');
+  // An edit taken back after main changed the article again is refused.
+  const now = w.mainArticle('first-post');
+  const edit = await w.publish([w.draftArticle({ ...now, zh: now.zh.replace('Text', 'Edited') }, now)]);
+  w.github.addCommit('Edit again (#10)', { 'src/content/blog/first-post.md': w.mainArticle('first-post').zh.replace('Edited', 'Again') });
+  const refused = await w.call({ action: 'undo', publishId: edit.publishId });
+  assert.deepEqual(articleDetail(refused), [409, 'undo_conflict', ['article:first-post'], undefined]);
+});
+
+test('undo of an add takes the article, its English version and its image folder; an undo never shows an image that has gone', async () => {
+  const w = world();
+  const image = w.uploadPost('gone-post', webp(300, 200, { length: 200 }));
+  const added = await w.publish([w.draftArticle({ slug: 'gone-post', zh: zhArticle({}, `\n![一张图](${image})\n`), en: enArticle({}, `\n![A picture](${image})\n`) })]);
+  assert.equal(added.status, 200, added.text);
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.deepEqual(w.consoleCommits().at(-1).paths.toSorted(), [`public/images/posts/gone-post/${image.split('/').pop()}`, 'src/content/blog/gone-post.md', 'src/content/en/gone-post.md'].toSorted());
+  assert.ok(![...w.github.head().tree.keys()].some((path) => path.includes('gone-post')), 'nothing of the article is left');
+  // An edit that stopped showing an image, then the image removed by hand: taking the edit back would show it again.
+  const v = world();
+  const picture = v.uploadPost('pic-post', webp(300, 200, { length: 200 }));
+  assert.equal((await v.publish([v.draftArticle({ slug: 'pic-post', zh: zhArticle({}, `\n![一张图](${picture})\n`), en: null })])).status, 200);
+  const main = v.mainArticle('pic-post');
+  const edit = await v.publish([v.draftArticle({ ...main, zh: zhArticle({}, '\n没有图了。\n') }, main)]);
+  assert.equal(edit.status, 200, edit.text);
+  v.github.addCommit('Remove an image by hand (#11)', { [`public/images/posts/pic-post/${picture.split('/').pop()}`]: null });
+  assert.deepEqual(articleDetail(await v.call({ action: 'undo', publishId: edit.publishId })), [409, 'undo_conflict', ['article:pic-post'], 'image_missing']);
+  assert.equal(v.consoleCommits().length, 2, 'no undo commit');
+});
+
+test('the draft an undone new article comes back as publishes again, its pictures with it', async () => {
+  const w = world();
+  const picture = webp(300, 200, { length: 200 });
+  const moving = gif(40, 30, 200);
+  const paths = [w.uploadPost('again-post', picture), w.uploadPost('again-post', moving, 'gif')];
+  const added = await w.publish([w.draftArticle({ slug: 'again-post', zh: zhArticle({}, `\n![一张图](${paths[0]})\n\n![会动的图](${paths[1]})\n`), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  assert.equal(w.db.uploads.size, 0, 'published, the uploads leave the bucket');
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.ok(![...w.github.head().tree.keys()].some((path) => path.includes('again-post')), 'the article and its folder leave main');
+  assert.deepEqual([...w.db.uploads.keys()].toSorted(), paths.map((path) => path.replace('/images/', '')).toSorted(), 'its pictures are back in the private bucket');
+  const draft = w.db.drafts.find((item) => item.kind === 'article' && item.item_key === 'again-post' && !item.deleted_at);
+  const again = await w.publish([draft]);
+  assert.equal(again.status, 200, again.text);
+  assert.ok(Buffer.from(w.github.head().tree.get(`public${paths[0]}`)).equals(picture), 'the same bytes');
+  assert.ok(Buffer.from(w.github.head().tree.get(`public${paths[1]}`)).equals(moving));
+});
+
+test('an undo of a new article whose answer was lost keeps its pictures for the draft that comes back', async () => {
+  const w = world();
+  const path = w.uploadPost('lost-post', webp(300, 200, { length: 200 }));
+  const added = await w.publish([w.draftArticle({ slug: 'lost-post', zh: zhArticle({}, `\n![一张图](${path})\n`), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  w.github.state.downAfterCommit = true;
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.deepEqual([undo.status, undo.body.error], [502, 'outcome_unknown'], undo.text);
+  assert.ok(w.db.uploads.has(path.replace('/images/', '')), 'the picture was safe before the commit went out');
+  w.github.state.down = false;
+  const settled = await w.call({ action: 'settle', publishId: added.publishId });
+  assert.equal(settled.body.publish?.status, 'reverted', settled.text);
+  const again = await w.publish([w.db.drafts.find((item) => item.item_key === 'lost-post' && !item.deleted_at)]);
+  assert.equal(again.status, 200, again.text);
+});
+
+test('an undo of a new article that could lose a picture is not made: one added by hand, or Storage failing', async () => {
+  // A picture someone added to the folder by hand, which the new article shows: no upload can stand for it.
+  const w = world();
+  w.github.addCommit('Add a figure by hand (#12)', { 'public/images/posts/hand-post/figure.png': Buffer.from('a hand-made image') });
+  const added = await w.publish([w.draftArticle({ slug: 'hand-post', zh: zhArticle({}, '\n![图](/images/posts/hand-post/figure.png)\n'), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  const refused = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.deepEqual(articleDetail(refused), [409, 'undo_conflict', ['article:hand-post'], 'image_kept']);
+  assert.equal(w.consoleCommits().length, 1, 'no undo commit');
+  // Storage not taking the copy: the undo stops before its commit, and the publish stays.
+  const v = world();
+  const path = v.uploadPost('down-post', webp(300, 200, { length: 200 }));
+  const publish = await v.publish([v.draftArticle({ slug: 'down-post', zh: zhArticle({}, `\n![一张图](${path})\n`), en: null })]);
+  v.supabase.storageFails = true;
+  const stopped = await v.call({ action: 'undo', publishId: publish.publishId });
+  assert.deepEqual([stopped.status, stopped.body.error], [502, 'supabase_unavailable'], stopped.text);
+  assert.equal(v.consoleCommits().length, 1, 'no undo commit');
+  assert.ok(v.github.head().tree.has(`public${path}`), 'the picture stays on main');
+  assert.equal(v.db.publishes.at(-1).status, 'committed');
+  v.supabase.storageFails = false;
+  assert.equal((await v.call({ action: 'undo', publishId: publish.publishId })).status, 200, 'and the undo can be asked again');
+});
+
+test('two articles in one publish give a new tag one English name', async () => {
+  const w = world();
+  const drafts = (second) => [
+    w.draftArticle({ slug: 'one-post', zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: { name: 'New tag', slug: 'new-tag' } } }),
+    w.draftArticle({ slug: 'two-post', zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: second } }),
+  ];
+  assert.deepEqual(articleDetail(await w.publish(drafts({ name: 'Fresh tag', slug: 'fresh-tag' }))), [422, 'invalid_content', ['article:two-post'], 'tag_name']);
+  assert.equal(w.consoleCommits().length, 0);
+  w.db.drafts.length = 0;
+  const same = await w.publish(drafts({ name: 'New tag', slug: 'new-tag' }));
+  assert.equal(same.status, 200, same.text);
+  assert.deepEqual(w.mainFile('src/data/tags.json').新标签, { name: 'New tag', slug: 'new-tag' });
+});
+
+test('an article publish whose answer was lost is found on main by its trailer, and taking English offline alone works', async () => {
+  const w = world();
+  const added = await w.publish([w.draftArticle({ slug: 'bilingual-post', zh: zhArticle(), en: enArticle() })]);
+  assert.equal(added.status, 200, added.text);
+  const main = w.mainArticle('bilingual-post');
+  w.github.state.loseAnswer = true;
+  const offlineEnglish = main.en.replace('draft: false', 'draft: true');
+  const answer = await w.publish([w.draftArticle({ ...main, en: offlineEnglish }, main)]);
+  assert.equal(answer.status, 200, answer.text);
+  assert.equal(answer.body.publish.status, 'committed', 'found on main by its trailer');
+  assert.deepEqual(w.consoleCommits().at(-1).paths, ['src/content/en/bilingual-post.md']);
+  // Removing the English file in an edit is refused: it can be taken offline, or go with the article.
+  const now = w.mainArticle('bilingual-post');
+  const removal = await w.publish([w.draftArticle({ ...now, en: null }, now)]);
+  assert.deepEqual(articleDetail(removal), [422, 'invalid_content', ['article:bilingual-post'], 'english_removed']);
+});
+
+test('an article needs the Phase 5 database and an address: an invalid slug never reaches GitHub', async () => {
+  const w = world({ phase: 4 });
+  const saved = w.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: 'new-post', p_data: { slug: 'new-post', zh: 'x', en: null }, p_base: null, p_revision: null });
+  assert.equal(saved.body.code, '23514', 'the Phase 4 database has no article drafts');
+  const big = world();
+  const huge = big.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: 'big-post', p_data: { slug: 'big-post', zh: '字'.repeat(170_000), en: 'x'.repeat(120_000) }, p_base: null, p_revision: null });
+  assert.equal(huge.status, 200, 'an article as long as the rules allow fits in its draft');
+  assert.equal(big.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'video', p_key: 'Vid000000Z9', p_data: { pad: 'x'.repeat(20_000) }, p_base: null, p_revision: null }).body.code, '23514', 'other drafts stay small');
+  assert.equal(big.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: 'page', p_data: { slug: 'page', zh: null, en: null }, p_base: null, p_revision: null }).body.code, '23514', 'a reserved address');
 });

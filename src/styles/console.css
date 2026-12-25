@@ -333,6 +333,61 @@ button.text-link.console-about-remove { padding: 0; font-size: var(--fs-sm); }
 .console-share-title { font: 600 var(--fs-md)/1.5 var(--sans); color: var(--text); overflow-wrap: anywhere; }
 .console-share-card .console-fine { overflow-wrap: anywhere; }
 
+/* 文章: the list's marks follow List100's circles (empty a draft, half a change, gold live, dashed offline); the sheet is
+   wider, its body a monospace Markdown box under a row of tools, with the problems below it by line. */
+.console-article-row { --sep: 52px; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.console-article-row[data-article-status='changed'] .console-check { border-color: var(--gold); background: linear-gradient(90deg, var(--gold) 50%, transparent 0); }
+.console-article-row[data-article-status='live'] .console-check { border-color: var(--gold); background: var(--gold); }
+.console-article-row[data-article-status='offline'] .console-check, .console-article-row[data-article-status='deleting'] .console-check { border-style: dashed; }
+.console-article-row[data-article-status='deleting'] h3 { text-decoration: line-through; text-decoration-thickness: 1px; }
+.console-slug { font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.console-article-sheet { width: min(900px, 100% - 32px); }
+.console-article-tabs { justify-self: start; }
+.console-article-tabs button { height: 32px; padding: 0 16px; }
+.console-article-panel, .console-article-fields { display: grid; gap: var(--s-4); }
+.console-article-panel[hidden], .console-article-fields[hidden] { display: none; }
+.console-article-english { display: grid; gap: var(--s-2); padding: var(--s-3); border-radius: var(--r-md); background: var(--fill); }
+.console-toolbar { display: flex; flex-wrap: wrap; gap: 4px; }
+.console-tool { --lg-press: 1; min-width: 36px; height: 32px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--fill); color: var(--text); font: 600 var(--fs-sm)/1 var(--sans); }
+.console-tool[data-md='bold'] { font-weight: 800; }
+.console-tool[data-md='italic'] { font-style: italic; font-family: var(--serif); }
+.console-tool[data-md='h2'], .console-tool[data-md='h3'] { font-family: var(--mono); }
+@media (hover: hover) {
+  .console-tool:hover:not(:disabled) { background: var(--fill-press); }
+}
+.console-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.console-tool:disabled { opacity: .5; }
+.console-field textarea.console-markdown { min-height: 360px; font: var(--fs-md)/1.7 var(--mono); tab-size: 4; }
+.console-problems { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.console-problems:empty { display: none; }
+.console-problem { padding: 0; border: 0; background: none; color: var(--danger); font: var(--fs-sm)/1.6 var(--sans); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.console-problem:hover { text-decoration: underline; }
+.console-problem:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.console-field select { appearance: auto; }
+.console-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.console-tag-chips:empty { display: none; }
+.console-tag-chip { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 4px 0 10px; border-radius: 999px; background: var(--fill); font: 500 var(--fs-sm)/1 var(--sans); color: var(--text); }
+.console-tag-name .console-tag-chip { padding-right: 10px; }
+.console-chip-remove { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--secondary); font: 500 16px/1 var(--sans); }
+.console-chip-remove:hover { background: var(--fill-press); color: var(--text); }
+.console-chip-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.console-tag-names { display: grid; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
+.console-tag-name { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: end; }
+.console-tag-name .console-tag-chip { align-self: center; margin-top: 22px; }
+.console-tag-name .console-field-error { grid-column: 1 / -1; font-size: var(--fs-xs); }
+.console-tag-name .console-field-error:empty { display: none; }
+.console-check-sub { display: flex; gap: 8px; align-items: center; grid-column: 2; font-size: var(--fs-sm); color: var(--secondary); }
+.console-check-sub input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.console-history-sheet { width: min(860px, 100% - 32px); }
+.console-history-row { --sep: 16px; }
+.console-history-row code { font: var(--fs-xs)/1.6 var(--mono); }
+.console-version { display: grid; gap: var(--s-3); }
+.console-version[hidden] { display: none; }
+.console-version h3 { font: 600 var(--fs-base)/1.5 var(--sans); overflow-wrap: anywhere; }
+.console-version-files { display: grid; gap: var(--s-3); }
+.console-version-file h4 { margin-bottom: 6px; font: 600 var(--fs-sm)/1.6 var(--sans); color: var(--secondary); }
+.console-version-text { max-height: 360px; margin: 0; padding: var(--s-3); overflow: auto; border-radius: var(--r-md); background: var(--code); font: var(--fs-sm)/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.console-version-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* The phone's tab bar is off until the sidebar gives way to it. */
 .console-tabbar { display: none; }
 @supports not (backdrop-filter: none) {
@@ -398,7 +453,12 @@ button.text-link.console-about-remove { padding: 0; font-size: var(--fs-sm); }
   .console-video:has(> .console-chip) { grid-template-columns: 96px minmax(0, 1fr); }
   .console-row > .console-chip { justify-self: start; }
   .console-fields > div { grid-template-columns: minmax(0, 1fr); gap: var(--s-1); }
+  .console-article-row { --sep: 52px; }
+  .console-field textarea.console-markdown { min-height: 300px; font-size: var(--fs-sm); }
+  .console-tag-name { grid-template-columns: minmax(0, 1fr); }
+  .console-tag-name .console-tag-chip { margin-top: 0; justify-self: start; }
+  .console-article-tabs { justify-self: stretch; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (forced-colors: active) {
-  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved, .console-steps li, .console-sheet, .console-preview-stage, .console-share-card { outline: 1px solid; outline-offset: -1px; }
+  .console-tile, .console-chip, .console-later, .console-note, .console-jobs li, .console-unsaved, .console-steps li, .console-sheet, .console-preview-stage, .console-share-card, .console-tag-chip, .console-tool { outline: 1px solid; outline-offset: -1px; }
 }

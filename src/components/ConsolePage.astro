@@ -1,10 +1,9 @@
 ---
 // The owner's console at /ideas/admin/: one page, its sections switched by the address's hash (#overview, #ideas…),
 // so it keeps the one address Supabase sends the author back to after signing in. Before sign-in, or for an account
-// that is not the owner, it shows only the sign-in state. Ideas writes to Supabase directly; List100 and 没用的小玩意
-// publish through the publish function once the owner has set it up (src/lib/console-publish.ts), and 发布记录 lists
-// what it did; the other sections list what is live, read-only, until their phases. The interface is in Chinese, as the
-// editor always was.
+// that is not the owner, it shows only the sign-in state. Ideas writes to Supabase directly; 文章, List100, 没用的小玩意
+// and 关于 publish through the publish function once the owner has set it up (src/lib/console-publish.ts), and 发布记录
+// lists what it did. The interface is in Chinese, as the editor always was.
 import Base from '../layouts/Base.astro';
 import Icon from './Icon.astro';
 import OverviewSection from './console/OverviewSection.astro';
@@ -83,6 +82,7 @@ const tabs = [
             {item.id === 'ideas' ? <span class="console-count" data-ideas-nav-count></span>
               : item.id === 'list100' ? <span class="console-count" data-list100-nav-count>{item.count}</span>
                 : item.id === 'curiosities' ? <span class="console-count" data-curiosities-nav-count>{item.count}</span>
+                : item.id === 'articles' ? <span class="console-count" data-articles-nav-count>{item.count}</span>
                 : 'count' in item && <span class="console-count">{item.count}</span>}
           </a></li>
         ))}

@@ -1,27 +1,35 @@
 // Publishing from the console: the owner's private drafts and the publish records in Supabase (row level security,
 // owner-checked functions; supabase/migrations/20261224000000_console_publishing.sql, for videos, facts and covers
-// 20261225000000_console_curiosities.sql, and for 关于 and its avatar 20261226000000_console_about.sql), and the
+// 20261225000000_console_curiosities.sql, for 关于 and its avatar 20261226000000_console_about.sql, and for articles
+// 20261227000000_console_articles.sql), and the
 // publish function (supabase/functions/console-publish), which reads main and commits to it as the console's GitHub
 // App. Until the owner has run the first migration, deployed the function and set up the App, the setup is "off" with
 // the reason, and nothing here can write: List100 stays read-only and nothing looks published. A function or database
-// a step or two behind keeps what it can do working, and the setup says which update 没用的小玩意 or 关于 waits for.
+// a step or two behind keeps what it can do working, and the setup says which update 没用的小玩意, 关于 or 文章 waits for.
 //
 // Tabs of the same browser hear each other's saves and publishes on a BroadcastChannel; another device's save shows
 // up as a stale revision (40001) when this one saves.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { IdeasClient } from './ideas-client';
-import type { Curiosity, LifeItem, Profile, Video } from './content-schema';
+import type { Curiosity, LifeItem, Profile, TagName, Video } from './content-schema';
 
 export type Goal = LifeItem;
-export type Kind = 'list100' | 'video' | 'fact' | 'profile';
+export type Kind = 'list100' | 'video' | 'fact' | 'profile' | 'article';
 export type { Curiosity, Profile, Video };
 /** A draft of any kind; each editor reads its own kind's data. */
 export type Draft<T = Goal> = {
   id: string; kind: Kind; item_key: string; data: T; base: T | null; revision: number;
   created_at: string; updated_at: string; deleted_at: string | null;
 };
-export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show';
-export type Change = { kind: Kind; key: string; change: ChangeKind; before: Goal | Video | Curiosity | Profile | null; after: Goal | Video | Curiosity | Profile };
+export type ChangeKind = 'add' | 'edit' | 'status' | 'hide' | 'show' | 'delete';
+/** An article as a draft and a publish record hold it: both files whole (null: no such file) and new tags' English names. */
+export type ArticleData = { slug: string; zh: string | null; en: string | null; tags?: Record<string, TagName> };
+export type Change = {
+  kind: Kind; key: string; change: ChangeKind;
+  before: Goal | Video | Curiosity | Profile | ArticleData | null;
+  /** null only for an article's deletion. */
+  after: Goal | Video | Curiosity | Profile | ArticleData;
+};
 /**
  * 没用的小玩意's part of the setup: ready with main's videos, facts and cover files, or off because the publish
  * function (Phase 2 has no version) or the database (no 20261225000000 migration) is a step behind, or because main's
@@ -39,6 +47,18 @@ export type About =
   | { state: 'ready'; profile: Profile; avatars: string[] }
   | { state: 'off'; reason: 'update'; steps: AboutStep[] }
   | { state: 'off'; reason: 'main_invalid' };
+/** What status says of an article on main: its state and fields (never its text) and the ids of its files' contents. */
+export type ArticleSummary = {
+  slug: string; readable: boolean;
+  zh: { oid: string | null; title?: string; description?: string; date?: string; updated?: string | null; category?: string; tags?: string[]; draft?: boolean } | null;
+  en: { oid: string | null; title?: string; description?: string; draft?: boolean } | null;
+};
+/** 文章's part of the setup: ready with main's articles, their image folders and the tag names, or off naming the steps. */
+export type ArticleStep = 'articles' | 'function';
+export type Articles =
+  | { state: 'ready'; list: ArticleSummary[]; tags: Record<string, TagName>; images: Record<string, string[]> }
+  | { state: 'off'; reason: 'update'; steps: ArticleStep[] }
+  | { state: 'off'; reason: 'main_invalid' };
 export type Publish = {
   /** unknown and undo_unknown: the function could not tell whether its commit landed; settle finds out from main. */
   id: string; status: 'publishing' | 'unknown' | 'committed' | 'failed' | 'reverting' | 'undo_unknown' | 'reverted'; items: Change[];
@@ -49,7 +69,7 @@ export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type Setup =
   | { state: 'checking' }
   | { state: 'off'; reason: string; missing?: string[] }
-  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[]; curiosities: Curiosities; about: About };
+  | { state: 'ready'; head: string; bypass: Bypass; goals: Goal[]; curiosities: Curiosities; about: About; articles: Articles };
 export type Answer = { ok: true; [key: string]: unknown } | { ok: false; error: string; keys?: string[]; detail?: string; commit?: string };
 export type SaveResult<T = Goal> = { ok: true; draft: Draft<T> } | { ok: false; conflict: boolean };
 /** Messages between tabs. kind is missing from a tab of the Phase 2 console, which edits List100 only. */
@@ -112,6 +132,18 @@ function aboutOf(answer: Record<string, unknown>, database: number | null): Abou
   if (steps.length) return { state: 'off', reason: 'update', steps };
   if (!answer.profile || !Array.isArray(answer.avatars)) return { state: 'off', reason: 'main_invalid' };
   return { state: 'ready', profile: answer.profile as Profile, avatars: answer.avatars.filter((name): name is string => typeof name === 'string') };
+}
+
+/** 文章's part of a status answer: which updates it waits for (version 5 of the function and the database), or main's articles. */
+function articlesOf(answer: Record<string, unknown>, database: number | null): Articles {
+  const current = typeof answer.version === 'number' && answer.version >= 5;
+  // A function from Phase 3 on says the database's version itself; for an older one the console asked.
+  const has = typeof answer.database === 'number' ? answer.database : database;
+  const steps: ArticleStep[] = [...(has !== null && has < 5 ? ['articles' as const] : []), ...(current ? [] : ['function' as const])];
+  if (steps.length) return { state: 'off', reason: 'update', steps };
+  if (!Array.isArray(answer.articles) || !answer.tags || typeof answer.tags !== 'object') return { state: 'off', reason: 'main_invalid' };
+  const images = answer.articleImages && typeof answer.articleImages === 'object' ? answer.articleImages as Record<string, string[]> : {};
+  return { state: 'ready', list: answer.articles as ArticleSummary[], tags: answer.tags as Record<string, TagName>, images };
 }
 
 export type Publishing = ReturnType<typeof startPublishing>;
@@ -209,6 +241,7 @@ export function startPublishing(ideasClient: IdeasClient) {
       const database = typeof answer.version === 'number' && answer.version >= 4 ? null : await readDatabase();
       return {
         state: 'ready', head: answer.head, goals: answer.list100 as Goal[], curiosities: curiositiesOf(answer), about: aboutOf(answer, database),
+        articles: articlesOf(answer, database),
         bypass: bypass === 'always' || bypass === 'never' || bypass === 'pull_requests_only' ? bypass : 'unknown',
       };
     }
@@ -350,6 +383,8 @@ export function startPublishing(ideasClient: IdeasClient) {
       return new Set(publishes.flatMap((record) => [record.commit_sha, record.revert_sha]).filter((sha): sha is string => !!sha));
     },
     reload,
+    /** One article as main has it, for editing: both files whole, its image folder's files and the tag names. */
+    article: (slug: string) => call({ action: 'article', slug }),
     save,
     remove,
     restore,

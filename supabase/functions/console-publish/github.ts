@@ -35,6 +35,8 @@ export type MainState = {
 };
 /** A file for a commit: text, or bytes given as base64. */
 export type CommitFile = { path: string; text: string } | { path: string; base64: string };
+/** A file in a folder, as git has it: its name, the id of its contents and its size. */
+export type TreeFile = { name: string; oid: string; size: number };
 export type Bypass = 'always' | 'pull_requests_only' | 'never' | 'unknown';
 export type RunState = { headSha: string; status: string; conclusion: string | null };
 
@@ -243,8 +245,11 @@ export function createGitHub(config: GitHubConfig) {
     }));
   }
 
-  /** One commit on main, only if main is still at expectedHead; its new oid. It adds or changes files, never removes one. */
-  async function commit(accessToken: string, change: { expectedHead: string; headline: string; body: string; files: CommitFile[] }) {
+  /**
+   * One commit on main, only if main is still at expectedHead; its new oid. It adds or changes files, and removes the
+   * ones in `deletions` (an article and its image folder, as a whole).
+   */
+  async function commit(accessToken: string, change: { expectedHead: string; headline: string; body: string; files: CommitFile[]; deletions?: string[] }) {
     const query = `mutation ConsoleCommit($input: CreateCommitOnBranchInput!) {
       createCommitOnBranch(input: $input) { commit { oid } }
     }`;
@@ -254,7 +259,10 @@ export function createGitHub(config: GitHubConfig) {
         branch: { repositoryNameWithOwner: config.repository, branchName: config.branch },
         message: { headline: change.headline, body: change.body },
         expectedHeadOid: change.expectedHead,
-        fileChanges: { additions: change.files.map((file) => ({ path: file.path, contents: 'text' in file ? base64Text(file.text) : file.base64 })) },
+        fileChanges: {
+          additions: change.files.map((file) => ({ path: file.path, contents: 'text' in file ? base64Text(file.text) : file.base64 })),
+          ...(change.deletions?.length ? { deletions: change.deletions.map((path) => ({ path })) } : {}),
+        },
       },
     });
     const oid = data.createCommitOnBranch?.commit?.oid;
@@ -262,6 +270,79 @@ export function createGitHub(config: GitHubConfig) {
     if (!oid || !/^[0-9a-f]{40}$/.test(oid)) throw new GitHubError('unavailable');
     return oid;
   }
+
+  /** The files directly in each folder at a commit (empty for a folder it does not have), with their ids and sizes. */
+  async function folders(accessToken: string, commitOid: string, paths: string[]): Promise<Record<string, TreeFile[]>> {
+    if (!paths.length) return {};
+    const fields = paths.map((_, index) => `d${index}: object(expression: $d${index}) { ... on Tree { entries { name type oid object { ... on Blob { byteSize } } } } }`).join('\n');
+    const query = `query ConsoleFolders($owner: String!, $name: String!${paths.map((_, index) => `, $d${index}: String!`).join('')}) {
+      repository(owner: $owner, name: $name) { ${fields} }
+    }`;
+    type Data = { repository: Record<string, { entries?: { name: string; type: string; oid: string; object: { byteSize?: number } | null }[] } | null> | null };
+    const data = await graphql<Data>(accessToken, query, {
+      owner, name, ...Object.fromEntries(paths.map((path, index) => [`d${index}`, `${commitOid}:${path}`])),
+    });
+    if (!data.repository) throw new GitHubError('refused');
+    return Object.fromEntries(paths.map((path, index) => [path, (data.repository![`d${index}`]?.entries ?? [])
+      .filter((entry) => entry.type === 'blob').map((entry) => ({ name: entry.name, oid: entry.oid, size: entry.object?.byteSize ?? 0 }))]));
+  }
+
+  /** The files one level below each folder directly in `path` at a commit, by folder name (article images by article). */
+  async function subfolders(accessToken: string, commitOid: string, path: string): Promise<Record<string, string[]>> {
+    const query = `query ConsoleSubfolders($owner: String!, $name: String!, $path: String!) {
+      repository(owner: $owner, name: $name) { object(expression: $path) { ... on Tree { entries { name type object { ... on Tree { entries { name type } } } } } } }
+    }`;
+    type Data = { repository: { object: { entries?: { name: string; type: string; object: { entries?: { name: string; type: string }[] } | null }[] } | null } | null };
+    const data = await graphql<Data>(accessToken, query, { owner, name, path: `${commitOid}:${path}` });
+    if (!data.repository) throw new GitHubError('refused');
+    return Object.fromEntries((data.repository.object?.entries ?? []).filter((entry) => entry.type === 'tree')
+      .map((entry) => [entry.name, (entry.object?.entries ?? []).filter((file) => file.type === 'blob').map((file) => file.name).sort()]));
+  }
+
+  /** A file's bytes by the id of its contents, whatever its size (the REST blobs API answers base64). */
+  async function blob(accessToken: string, oid: string): Promise<Uint8Array> {
+    const response = await call('GET', `/repos/${config.repository}/git/blobs/${oid}`, accessToken);
+    if (response.status === 403) throw new GitHubError('not_permitted');
+    if (!response.ok) throw new GitHubError('refused');
+    const value = await json<{ content?: string; encoding?: string }>(response);
+    if (value.encoding !== 'base64' || typeof value.content !== 'string') throw new GitHubError('refused');
+    try {
+      return Uint8Array.from(atob(value.content.replace(/\s+/g, '')), (char) => char.charCodeAt(0));
+    } catch {
+      throw new GitHubError('unavailable');
+    }
+  }
+
+  /**
+   * Text files by the ids of their contents, a few dozen at a time; one GraphQL would cut short is read whole from the
+   * REST blobs API. Ids are content, so what was read once is kept for the life of the function.
+   */
+  async function texts(accessToken: string, oids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const wanted = [...new Set(oids)].filter((oid) => {
+      const cached = textCache.get(oid);
+      if (cached !== undefined) out.set(oid, cached);
+      return cached === undefined;
+    });
+    for (let start = 0; start < wanted.length; start += 40) {
+      const batch = wanted.slice(start, start + 40);
+      const fields = batch.map((oid, index) => `b${index}: object(oid: "${oid}") { ... on Blob { text isTruncated isBinary } }`).join('\n');
+      if (batch.some((oid) => !/^[0-9a-f]{40}$/.test(oid))) throw new GitHubError('refused');
+      type Data = { repository: Record<string, { text: string | null; isTruncated: boolean; isBinary: boolean | null } | null> | null };
+      const data = await graphql<Data>(accessToken, `query ConsoleTexts($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`, { owner, name });
+      for (const [index, oid] of batch.entries()) {
+        const blobData = data.repository?.[`b${index}`];
+        let text = blobData && !blobData.isTruncated && typeof blobData.text === 'string' ? blobData.text : null;
+        if (text === null && blobData && !blobData.isBinary) text = new TextDecoder().decode(await blob(accessToken, oid));
+        if (text === null) continue;
+        if (textCache.size > 2000) textCache.clear();
+        textCache.set(oid, text);
+        out.set(oid, text);
+      }
+    }
+    return out;
+  }
+  const textCache = new Map<string, string>();
 
   /** main's commits, newest first, a hundred at a time from the given cursor; next is null after the last page. */
   async function history(accessToken: string, after: string | null) {
@@ -319,6 +400,6 @@ export function createGitHub(config: GitHubConfig) {
     if (!response.ok) throw new GitHubError('refused');
   }
 
-  return { token, readMain, readFiles, commit, history, bypass, run, rerunFailedJobs };
+  return { token, readMain, readFiles, commit, folders, subfolders, blob, texts, history, bypass, run, rerunFailedJobs };
 }
 export type GitHub = ReturnType<typeof createGitHub>;

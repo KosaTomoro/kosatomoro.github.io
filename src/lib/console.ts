@@ -1,18 +1,20 @@
 // The console's shell (src/components/ConsolePage.astro). It refuses to run inside another page's frame, switches
 // sections by the address's hash, follows the site's theme and glass controls as the site header does elsewhere (the
 // console has no site header), and runs the Ideas editor, which also signs the owner in and out, the overview, and
-// publishing: List100's, 没用的小玩意's and 关于's editors, the publish sheet and 发布记录, which wait for the owner's setup
-// before they write.
+// publishing: 文章's, List100's, 没用的小玩意's and 关于's editors, the publish sheet and 发布记录, which wait for the owner's
+// setup before they write.
 import { initializeIdeasEditor, type IdeasEditor } from './ideas-editor';
 import { startOverview, type Overview } from './console-overview';
 import { startPublishing, type Publishing } from './console-publish';
 import { startList100, type List100 } from './console-list100';
 import { startCuriosities, type CuriositiesEditor } from './console-curiosities';
 import { startAbout, type AboutEditor } from './console-about';
+import { startArticles, type ArticlesEditor } from './console-articles';
+import { signInToIdeas } from './ideas-client';
 import { sweepUploads } from './console-covers';
 import { coverFile } from './console-curiosity-items';
 import { avatarFile } from './console-profile';
-import type { Profile, Video } from './console-publish';
+import type { ArticleData, Profile, Video } from './console-publish';
 import { startPublishSheet, type PublishSheet } from './console-sheet';
 import { startHistory } from './console-history';
 import { consoleCopy as c, isSection, sectionCopy, type Section } from './console-copy';
@@ -50,6 +52,7 @@ export function startConsole(root: HTMLElement) {
   let list100: List100 | undefined;
   let curiosities: CuriositiesEditor | undefined;
   let aboutEditor: AboutEditor | undefined;
+  let articles: ArticlesEditor | undefined;
   let sheet: PublishSheet | undefined;
   let records: ReturnType<typeof startHistory> | undefined;
 
@@ -94,7 +97,7 @@ export function startConsole(root: HTMLElement) {
   let warning = false;
   function syncUnsaved() {
     const ideas = open && !!editor?.unsaved();
-    const dirty = ideas || (open && (!!list100?.unsaved() || !!curiosities?.unsaved() || !!aboutEditor?.unsaved()));
+    const dirty = ideas || (open && (!!list100?.unsaved() || !!curiosities?.unsaved() || !!aboutEditor?.unsaved() || !!articles?.unsaved()));
     for (const mark of root.querySelectorAll<HTMLElement>('[data-unsaved-mark]')) mark.hidden = !ideas;
     if (dirty !== warning) {
       warning = dirty;
@@ -155,10 +158,20 @@ export function startConsole(root: HTMLElement) {
       publish: (keys) => sheet?.open(keys),
       mark: () => sheet?.mark('profile', 'profile') ?? null,
     });
+    articles = startArticles(root, live, {
+      confirm, timeZone, repo, changed: syncUnsaved,
+      publish: (keys) => sheet?.open(keys),
+      mark: (slug) => sheet?.mark('article', slug) ?? null,
+    });
     sheet = startPublishSheet(root, live, {
-      list100, curiosities, about: aboutEditor, confirm, repo, timeZone, live: root.dataset.live,
-      changed: () => { records?.render(); list100?.render(); curiosities?.render(); aboutEditor?.render(); },
+      list100, curiosities, about: aboutEditor, articles, confirm, repo, timeZone, live: root.dataset.live,
+      changed: () => { records?.render(); list100?.render(); curiosities?.render(); aboutEditor?.render(); articles?.render(); },
       ended: () => overview?.publishEnded(),
+      // Deleting needs a sign-in within twelve hours: GitHub sends the owner back to 文章.
+      reauth: () => {
+        try { sessionStorage.setItem(returnKey, 'articles'); } catch {}
+        void signInToIdeas(client, location.origin + location.pathname);
+      },
     });
     records = startHistory(root, live, sheet, { repo, timeZone });
     live.on(() => overview?.publishesChanged());
@@ -178,7 +191,13 @@ export function startConsole(root: HTMLElement) {
         .map((draft) => coverFile(draft.data?.cover ?? '')).filter(Boolean).map((name) => `covers/${name}`);
       const avatars = [...live.draftsOf<Profile>('profile'), ...live.deletedOf<Profile>('profile')]
         .flatMap((draft) => [draft.data?.avatar?.jpg, draft.data?.avatar?.webp]).map(avatarFile).filter(Boolean).map((name) => `avatars/${name}`);
-      void sweepUploads(live.client, new Set([...covers, ...avatars]));
+      // An article's pictures stay while it has a draft (one deleted in the last 30 days included): a line cut out can
+      // be pasted back. An undo of a new article puts them back before the draft that comes back exists.
+      const undone = live.publishes.filter((record) => record.status === 'reverting' || record.status === 'undo_unknown'
+        || (record.status === 'reverted' && Date.now() - Date.parse(record.updated_at) < 60 * 60_000))
+        .flatMap((record) => record.items.filter((item) => item.kind === 'article').map((item) => item.key));
+      const articles = [...live.draftsOf<ArticleData>('article'), ...live.deletedOf<ArticleData>('article')].map((draft) => draft.item_key);
+      void sweepUploads(live.client, new Set([...covers, ...avatars]), new Set([...articles, ...undone].map((slug) => `posts/${slug}`)));
     });
   }
 
@@ -188,8 +207,9 @@ export function startConsole(root: HTMLElement) {
     list100?.stop();
     curiosities?.stop();
     aboutEditor?.stop();
+    articles?.stop();
     publishing?.stop();
-    records = sheet = list100 = curiosities = aboutEditor = publishing = undefined;
+    records = sheet = list100 = curiosities = aboutEditor = articles = publishing = undefined;
   }
 
   function closed() {

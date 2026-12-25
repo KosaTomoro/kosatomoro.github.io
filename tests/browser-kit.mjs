@@ -125,9 +125,10 @@ const consoleRpcs = new Set(['save_console_draft', 'delete_console_draft', 'rest
  * Supabase as the console sees it once the owner has set publishing up: GitHub sign-in (sent straight back, with the PKCE
  * check), the owner, an empty ideas table, the console's tables, functions and private uploads from `database`
  * (tests/console-stand-ins.mjs), and the publish function (`publish()` returns its handler, set once the site's address
- * is known). requests lists what reached it.
+ * is known). signedInHoursAgo says how long ago the owner signed in (a session's amr), which a deletion needs.
+ * requests lists what reached it.
  */
-export async function startSupabase({ database, publish }) {
+export async function startSupabase({ database, publish, signedInHoursAgo = () => 0 }) {
   const requests = [];
   const user = {
     id: '00000000-0000-4000-8000-000000000001', aud: 'authenticated', role: 'authenticated', email: 'author@example.com',
@@ -136,7 +137,7 @@ export async function startSupabase({ database, publish }) {
   const base64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const session = () => {
     const now = Math.floor(Date.now() / 1000);
-    const claims = { sub: user.id, role: 'authenticated', aud: 'authenticated', iat: now, exp: now + 3600, session_id: 'test' };
+    const claims = { sub: user.id, role: 'authenticated', aud: 'authenticated', iat: now, exp: now + 3600, session_id: 'test', amr: [{ method: 'oauth', timestamp: now - signedInHoursAgo() * 3600 }] };
     return { access_token: `${base64({ alg: 'HS256', typ: 'JWT' })}.${base64(claims)}.signature`, token_type: 'bearer', expires_in: 3600, expires_at: now + 3600, refresh_token: 'test-refresh-token', user };
   };
   let challenge = '';
@@ -282,6 +283,9 @@ export async function startChrome(profile) {
         browser.kill();
         await Promise.race([exited, wait(5_000)]);
       }
+      // Chrome's helpers (its crash handler, on macOS Google's updater too) inherit its stderr and can outlive it by minutes:
+      // the pipe is dropped, or this process would wait for them before it ends.
+      browser.stderr.destroy();
     },
   };
 }

@@ -1,0 +1,9 @@
+/* The console's preview of an article (src/lib/console-articles.ts): the public article page's own styles, loaded inside
+   the preview's frame. Imported by URL, so no public page loads anything for it. */
+@import './global.css';
+@import './liquid-glass.css';
+@import './article.css';
+/* The frame is as tall as the part it shows and scrolls nowhere: the console sizes and scales it. */
+html, body { overflow: hidden; }
+body { min-height: 0; }
+.article-sidebar { position: static; max-height: none; }

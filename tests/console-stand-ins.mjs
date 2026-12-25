@@ -1,11 +1,12 @@
 // Stand-ins for the services behind the console's publishing, shared by tests/console-publish.test.mjs (the publish
 // function in Node) and scripts/test-browser.mjs (the console in Chrome). Neither contacts a real service.
 //
-// The database mirrors supabase/migrations/20261224000000_console_publishing.sql, 20261225000000_console_curiosities.sql
-// and 20261226000000_console_about.sql, as far as its phase says (phase: 2 has only the first, 3 the first two, 4 all
-// three): the drafts with their revisions and the publish records, with the same answers and error codes, and the
-// private uploads bucket as Storage serves it (the owner only; WebP and JPEG of 500 KB at most, named as the policies
-// say: covers/ from phase 3, avatars/ from phase 4). The SQL itself is checked on Postgres by
+// The database mirrors supabase/migrations/20261224000000_console_publishing.sql, 20261225000000_console_curiosities.sql,
+// 20261226000000_console_about.sql and 20261227000000_console_articles.sql, as far as its phase says (phase: 2 has only
+// the first, 3 the first two, 4 three, 5 all four): the drafts with their revisions and the publish records, with the
+// same answers and error codes, and the private uploads bucket as Storage serves it (the owner only; WebP and JPEG of
+// 500 KB at most, GIF too from phase 5, named as the policies say: covers/ from phase 3, avatars/ from phase 4,
+// posts/<slug>/ from phase 5). The SQL itself is checked on Postgres by
 // scripts/check-console-permissions.sql; this copy only lets the function and the console be driven without one.
 //
 // GitHub plays the parts the function uses: the App's installation and its tokens (checking the JWT against the App's
@@ -25,18 +26,20 @@ export function stable(value) {
 const clone = (value) => structuredClone(value);
 const minutes = (count) => count * 60_000;
 
-const draftKeys = { list100: /^(100|[1-9][0-9]?)$/, video: /^[A-Za-z0-9_-]{11}$/, fact: /^[1-9][0-9]{0,8}$/, profile: /^profile$/ };
+const draftKeys = { list100: /^(100|[1-9][0-9]?)$/, video: /^[A-Za-z0-9_-]{11}$/, fact: /^[1-9][0-9]{0,8}$/, profile: /^profile$/, article: /^(?!(?:category|page)$)[a-z][a-z0-9-]{0,59}$/ };
 const uploadName = /^covers\/[A-Za-z0-9_-]{11}-[0-9a-f]{12}\.(webp|jpg)$/;
 const avatarUploadName = /^avatars\/avatar-[0-9a-f]{12}\.(webp|jpg)$/;
+const postUploadName = /^posts\/(?!(?:category|page)\/)[a-z][a-z0-9-]{0,59}\/[0-9a-f]{12}\.(webp|jpg|gif)$/;
 
-export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}) {
+export function createConsoleDatabase({ now = () => Date.now(), phase = 5 } = {}) {
   const drafts = [];
   const publishes = [];
   /** The uploads bucket: object name → { bytes, type }. */
   const uploads = new Map();
   // The phase can change during a test, as the owner runs the second migration.
   const settings = { phase };
-  const kindsNow = () => (settings.phase >= 4 ? ['list100', 'video', 'fact', 'profile'] : settings.phase >= 3 ? ['list100', 'video', 'fact'] : ['list100']);
+  const kindsNow = () => (settings.phase >= 5 ? ['list100', 'video', 'fact', 'profile', 'article'] : settings.phase >= 4 ? ['list100', 'video', 'fact', 'profile']
+    : settings.phase >= 3 ? ['list100', 'video', 'fact'] : ['list100']);
   const iso = () => new Date(now()).toISOString();
   const age = (time) => now() - Date.parse(time);
   const ok = (body) => ({ status: 200, body: clone(body) });
@@ -48,6 +51,8 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}
   const calls = {
     save_console_draft({ p_id, p_kind, p_key, p_data, p_base, p_revision }) {
       if (!kindsNow().includes(p_kind) || !draftKeys[p_kind].test(p_key)) return fail('23514', 'new row violates check constraint');
+      // An article's draft may hold its two files whole; anything else stays small.
+      if (Buffer.byteLength(JSON.stringify(p_data ?? null)) > (p_kind === 'article' ? 1_048_576 : 16_384)) return fail('23514', 'new row violates check constraint');
       let saved;
       if (p_revision === null || p_revision === undefined) {
         if (!drafts.some((draft) => draft.id === p_id) && !drafts.some((draft) => active(draft) && draft.kind === p_kind && draft.item_key === p_key)) {
@@ -172,7 +177,7 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}
     },
   };
 
-  calls.console_capabilities = () => ok({ version: settings.phase >= 4 ? 4 : 3, kinds: kindsNow(), uploads: 'console-uploads' });
+  calls.console_capabilities = () => ok({ version: settings.phase >= 5 ? 5 : settings.phase >= 4 ? 4 : 3, kinds: kindsNow(), uploads: 'console-uploads' });
 
   /** PostgREST's answer to a call of one of the console's functions, or null for another name. */
   function rpc(name, args) {
@@ -193,12 +198,17 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}
       const options = body instanceof Uint8Array ? JSON.parse(Buffer.from(body).toString('utf8') || '{}') : body;
       const folder = `${String(options?.prefix ?? '').replace(/\/$/, '')}/`;
       const files = owner ? [...uploads].filter(([name]) => name.startsWith(folder) && !name.slice(folder.length).includes('/')) : [];
+      // A folder below shows as an entry of its own without an id, as Storage lists it.
+      const below = owner ? [...new Set([...uploads.keys()].filter((name) => name.startsWith(folder) && name.slice(folder.length).includes('/')).map((name) => name.slice(folder.length).split('/')[0]))] : [];
       return {
         status: 200,
-        body: files.map(([name, file]) => ({
-          name: name.slice(folder.length), id: file.id, created_at: file.created, updated_at: file.created,
-          metadata: { size: file.bytes.length, mimetype: file.type },
-        })),
+        body: [
+          ...below.map((name) => ({ name, id: null, created_at: null, updated_at: null, metadata: null })),
+          ...files.map(([name, file]) => ({
+            name: name.slice(folder.length), id: file.id, created_at: file.created, updated_at: file.created,
+            metadata: { size: file.bytes.length, mimetype: file.type },
+          })),
+        ],
       };
     }
     const match = path.match(/^\/storage\/v1\/object\/(?:authenticated\/)?console-uploads(?:\/(.*))?$/);
@@ -215,8 +225,10 @@ export function createConsoleDatabase({ now = () => Date.now(), phase = 4 } = {}
       return found ? { status: 200, bytes: Buffer.from(found.bytes), type: found.type } : error(400, 'not_found', 'Object not found');
     }
     if (method === 'POST') {
-      if (!owner || !(uploadName.test(name) || (settings.phase >= 4 && avatarUploadName.test(name)))) return error(403, 'Unauthorized', 'new row violates row-level security policy');
-      if (!['image/webp', 'image/jpeg'].includes(type)) return error(415, 'invalid_mime_type', `mime type ${type} is not supported`);
+      if (!owner || !(uploadName.test(name) || (settings.phase >= 4 && avatarUploadName.test(name)) || (settings.phase >= 5 && postUploadName.test(name)))) {
+        return error(403, 'Unauthorized', 'new row violates row-level security policy');
+      }
+      if (!['image/webp', 'image/jpeg', ...(settings.phase >= 5 ? ['image/gif'] : [])].includes(type)) return error(415, 'invalid_mime_type', `mime type ${type} is not supported`);
       if (body.length > 512000) return error(413, 'Payload too large', 'The object exceeded the maximum allowed size');
       // Storage answers a name taken already with a 400 whose body says 409.
       if (uploads.has(name)) return { status: 400, body: { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' } };
@@ -289,6 +301,14 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
   };
   let late = null;
   const binary = (path) => /\.(?:webp|jpe?g|png|gif|avif)$/i.test(path);
+  // Every file's contents by its git blob id, as GitHub addresses them.
+  const blobs = new Map();
+  const blobId = (value) => {
+    const bytes = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+    const id = createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])).digest('hex');
+    blobs.set(id, value);
+    return id;
+  };
   const textOf = (value) => (typeof value === 'string' ? value : null);
   const oid = (seed) => createHash('sha1').update(`${seed}:${commits.length}:${now()}:${Math.random()}`).digest('hex');
   // author is the GitHub account of the commit's author; committer is web-flow for what GitHub's website and API make
@@ -300,6 +320,7 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       if (text === null) tree.delete(path);
       else tree.set(path, text);
     }
+    for (const value of tree.values()) blobId(value);
     const commit = { oid: oid(message), parent: parent?.oid ?? null, message, tree, author, committer, date: new Date(now()).toISOString(), paths: Object.keys(changes) };
     commits.push(commit);
     return commit;
@@ -347,6 +368,47 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
         target[key] = names.size ? { object: { entries: [...names.values()] } } : null;
       }
       return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
+    }
+    if (/query ConsoleFolders/.test(query)) {
+      // Each folder at a commit, one level down, with each file's blob id; null for a folder the commit lacks.
+      const out = {};
+      for (const [key, expression] of Object.entries(variables)) {
+        if (!/^d\d+$/.test(key)) continue;
+        const [at, folder] = expression.split(/:(.*)/s);
+        const commit = commits.find((item) => item.oid === at);
+        const prefix = `${folder}/`;
+        const entries = new Map();
+        for (const [path, value] of commit?.tree ?? []) {
+          if (!path.startsWith(prefix)) continue;
+          const rest = path.slice(prefix.length);
+          if (rest.includes('/')) entries.set(rest.split('/')[0], { name: rest.split('/')[0], type: 'tree', oid: blobId(rest), object: {} });
+          else entries.set(rest, { name: rest, type: 'blob', oid: blobId(value), object: { byteSize: Buffer.byteLength(value) } });
+        }
+        out[key] = entries.size ? { entries: [...entries.values()] } : null;
+      }
+      return json(200, repo(out));
+    }
+    if (/query ConsoleSubfolders/.test(query)) {
+      const [at, folder] = variables.path.split(/:(.*)/s);
+      const commit = commits.find((item) => item.oid === at);
+      const below = new Map();
+      for (const path of commit?.tree.keys() ?? []) {
+        if (!path.startsWith(`${folder}/`)) continue;
+        const [sub, file, ...deeper] = path.slice(folder.length + 1).split('/');
+        if (file === undefined) continue;
+        if (!below.has(sub)) below.set(sub, new Map());
+        below.get(sub).set(file, { name: file, type: deeper.length ? 'tree' : 'blob' });
+      }
+      const entries = [...below].map(([name, files]) => ({ name, type: 'tree', object: { entries: [...files.values()] } }));
+      return json(200, repo({ object: entries.length ? { entries } : null }));
+    }
+    if (/query ConsoleTexts/.test(query)) {
+      const out = {};
+      for (const [, key, id] of query.matchAll(/(b\d+): object\(oid: "([0-9a-f]{40})"\)/g)) {
+        const value = blobs.get(id);
+        out[key] = value === undefined ? null : Buffer.isBuffer(value) ? { text: null, isTruncated: false, isBinary: true } : { text: value, isTruncated: false, isBinary: false };
+      }
+      return json(200, repo(out));
     }
     if (/query ConsoleHistory/.test(query)) {
       // Newest first, a page at a time; the cursor is where the next page starts.
@@ -440,6 +502,13 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
       throw new TypeError('fetch failed');
     }
     if (path === '/graphql' && method === 'POST') return graphql(body, permissions);
+    const blobPath = path.match(new RegExp(`^/repos/${repository}/git/blobs/([0-9a-f]{40})$`));
+    if (blobPath && method === 'GET') {
+      const value = blobs.get(blobPath[1]);
+      if (value === undefined) return json(404, { message: 'Not Found' });
+      const bytes = Buffer.isBuffer(value) ? value : Buffer.from(value);
+      return json(200, { sha: blobPath[1], size: bytes.length, encoding: 'base64', content: bytes.toString('base64').replace(/(.{60})/g, '$1\n') });
+    }
     if (path === `/repos/${repository}/rules/branches/main`) return json(200, [{ type: 'deletion', ruleset_id: 9 }, { type: 'pull_request', ruleset_id: 9 }]);
     if (path === `/repos/${repository}/rulesets/9`) return json(200, { id: 9, name: 'protect-main', current_user_can_bypass: state.bypass });
     const run = path.match(new RegExp(`^/repos/${repository}/actions/runs/(\\d+)(/rerun-failed-jobs)?$`));
@@ -498,4 +567,15 @@ export function jpeg(width, height, length = 64) {
 /** The name a console cover gets: its video, the start of its SHA-256, its type. */
 export const coverName = (youtube, bytes, extension = 'webp') => `${youtube}-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
 /** The name a console avatar file gets: the start of its SHA-256, its type. */
+/** A GIF of a given size, padded to `length` bytes and ending with its trailer, as a browser would keep it. */
+export function gif(width, height, length = 64) {
+  const bytes = Buffer.alloc(Math.max(length, 20));
+  bytes.write('GIF89a', 0, 'ascii');
+  bytes.writeUInt16LE(width, 6);
+  bytes.writeUInt16LE(height, 8);
+  bytes[bytes.length - 1] = 0x3b;
+  return bytes;
+}
+/** An article image's name: the start of its SHA-256 and its type. */
+export const postImageName = (bytes, extension = 'webp') => `${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;
 export const avatarName = (bytes, extension = 'jpg') => `avatar-${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${extension}`;

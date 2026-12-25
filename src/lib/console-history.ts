@@ -5,6 +5,7 @@ import { publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
 import { describeChange } from './console-curiosities';
 import { describeProfile } from './console-profile';
+import { describeArticle } from './console-article-items';
 import type { Goal, Profile, Publish, Publishing } from './console-publish';
 import { failureText, type PublishSheet } from './console-sheet';
 import { cachedSnapshot, deployed } from './console-github';
@@ -74,8 +75,9 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
   function row(record: Publish) {
     const { tone, text, note } = state(record);
     const changes = record.items.map((item) => el('li', {}, (item.kind ?? 'list100') === 'list100'
-      ? describe(item.change, item.before as Goal | null, item.after as Goal)
-      : item.kind === 'profile' ? describeProfile(item.before as Profile | null, item.after as Profile) : describeChange(item)));
+      ? describe(item.change as Parameters<typeof describe>[0], item.before as Goal | null, item.after as Goal)
+      : item.kind === 'profile' ? describeProfile(item.before as Profile | null, item.after as Profile)
+        : item.kind === 'article' ? describeArticle(item) : describeChange(item)));
     const commits = el('p', { class: 'console-meta' },
       el('span', {}, at(record.created_at)),
       record.commit_sha ? el('span', {}, '提交 ', commitLink(options.repo, record.commit_sha)) : null,
@@ -128,3 +130,4 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
     },
   };
 }
+

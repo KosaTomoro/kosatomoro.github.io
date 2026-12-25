@@ -1,0 +1,69 @@
+---
+// An article page's own part: the header, the contents (h2 and h3, as a sidebar on wide screens), the reading column
+// with the body, and the way back with the tags. ArticlePage.astro renders it with the article and its rendered body
+// in the slot; the owner's console renders it again, with markers and placeholders, as the template of its article
+// preview (src/lib/console-articles.ts), so the preview is this very markup with the draft put in. The markers
+// (data-preview) and the absence of the inline script only happen then.
+import Icon from './Icon.astro';
+import { site } from '../config';
+import { copy, localPath, type Locale } from '../i18n';
+interface Props {
+  locale: Locale;
+  title: string;
+  description: string;
+  category: string;
+  date: string;
+  dateLabel: string;
+  updated?: { datetime: string; label: string };
+  readingTime: string;
+  toc: { slug: string; text: string; depth: number }[];
+  tags: { href: string; name: string }[];
+  /** The console's template: marks the parts its script fills or repeats. */
+  preview?: boolean;
+}
+const { locale, title, description, category, date, dateLabel, updated, readingTime, toc, tags, preview = false } = Astro.props;
+const t = copy(locale);
+const mark = (part: string) => (preview ? part : undefined);
+---
+<div class="article-shell">
+  <article data-pagefind-body>
+    <div class:list={['article-content', { 'has-toc': toc.length > 0 }]}>
+      <header class="article-header">
+        <a class="article-back btn" href={localPath('/blog/', locale)} data-pagefind-ignore><Icon name="chevron-left" size={14} />{t.allPosts}</a>
+        <p class="eyebrow" data-pagefind-ignore>{category}</p>
+        <h1 data-pagefind-meta="title">{title}</h1>
+        <p class="article-description" data-pagefind-meta="description">{description}</p>
+        <dl class="article-meta" data-pagefind-ignore>
+          <div><dt>{t.articleAuthor}</dt><dd>{site.name}</dd></div>
+          <div><dt>{t.articleCategory}</dt><dd data-pagefind-filter="category">{category}</dd></div>
+          <div><dt>{t.articlePublished}</dt><dd><time datetime={date}>{dateLabel}</time></dd></div>
+          <div><dt>{t.articleReadingTime}</dt><dd>{readingTime}</dd></div>
+          {updated && <div data-preview={mark('updated')}><dt>{t.updated}</dt><dd><time datetime={updated.datetime}>{updated.label}</time></dd></div>}
+        </dl>
+      </header>
+      {toc.length > 0 && <aside class="article-sidebar" data-pagefind-ignore>
+        <details class="article-toc" open>
+          <summary>{t.contents}</summary>
+          <nav aria-label={t.articleNav}><ol>{toc.map(({ slug, text, depth }) => <li class:list={{ 'toc-nested': depth === 3 }} data-preview={mark('toc')}><a href={`#${slug}`}>{text}</a></li>)}</ol></nav>
+        </details>
+        {/* Phones start with the contents closed. Closing it here, before first paint, keeps the text from
+            jumping up once the module script runs; without JavaScript the list stays open. */}
+        {!preview && <script is:inline>if (matchMedia('(max-width: 620px)').matches) document.currentScript.previousElementSibling.open = false;</script>}
+        <div class="article-progress" hidden>
+          <span id="article-progress-label">{t.articleProgress}</span>
+          <span class="article-progress-value" aria-hidden="true">00%</span>
+          <progress value="0" max="100" aria-labelledby="article-progress-label"></progress>
+        </div>
+        <div class="article-share" hidden><button class="share-copy" type="button" data-label={t.copyLink} data-done={locale === 'zh' ? '已复制' : 'Copied'} data-status={t.linkCopied}><span class="share-copy-icon" aria-hidden="true"><span class="share-icon-link"><Icon name="link" size={15} /></span><svg class="share-icon-check" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.75l4.25 4.25L19 7.25" pathLength="1" vector-effect="non-scaling-stroke" /></svg></span><span class="share-copy-label">{t.copyLink}</span></button><span class="sr-only" role="status"></span></div>
+      </aside>}
+      <div class="article-reading">
+        <div class="prose" data-copy={t.copy} data-copy-label={t.copyLabel} data-code-scroll={t.codeScroll} data-copied={t.copied} data-copied-status={t.copiedStatus} data-manual-copy={t.manualCopy} data-manual-copy-status={t.manualCopyStatus}><slot /></div>
+        <div class="article-bottom" data-pagefind-ignore>
+          <span class="article-ornament" aria-hidden="true"><Icon name="sunrise" size={22} /></span>
+          <a class="btn" href={localPath('/blog/',locale)}><Icon name="chevron-left" size={14} />{t.returnBlog}</a>
+          {tags.length > 0 && <div class="post-tags">{tags.map((tag) => <a href={tag.href} data-preview={mark('tag')}><span class="tag-hash">#</span>{tag.name}</a>)}</div>}
+        </div>
+      </div>
+    </div>
+  </article>
+</div>

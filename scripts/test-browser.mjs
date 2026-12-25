@@ -1999,7 +1999,8 @@ try {
   const aboutTail = '下面是网站上现在的内容，只能查看；其他分区照常。';
   const sql = (file) => `在 Supabase 的 SQL Editor 执行 ${file}`;
   const redeploy = '用原来的部署命令重新部署一次发布函数 console-publish';
-  const aboutSql = sql('20261226000000_console_about.sql');
+  // Phase 5's migration brings Phase 4's changes too, so the step names it (and says so).
+  const aboutSql = `${sql('20261227000000_console_articles.sql')}（它也包括 20261226000000_console_about.sql 的内容）`;
   const curiositiesSql = sql('20261225000000_console_curiosities.sql');
   const oneStep = (step) => `关于还不能编辑，还差一步：${step}。${aboutTail}`;
   const twoSteps = (firstAvatar, secondAvatar) => `关于还不能编辑，还差两步：① ${firstAvatar}；② ${secondAvatar}。${aboutTail}`;
@@ -2311,6 +2312,9 @@ try {
     browser.kill();
     await Promise.race([exited, wait(5_000)]);
   }
+  // Chrome's helpers (its crash handler, on macOS Google's updater too) inherit its stderr and can outlive it by minutes:
+  // the pipe is dropped, or this process would wait for them before it ends.
+  browser?.stderr.destroy();
   pages.close();
   supabase.close();
   // Chrome may still be flushing its profile for a moment after it exits.
