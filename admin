@@ -1,0 +1,12 @@
+#!/bin/zsh -f
+# Orca, Codex and Antigravity may run without an interactive shell or nvm.
+set -eu
+root=${0:A:h}
+unset NODE_OPTIONS NODE_DEBUG NODE_DEBUG_NATIVE
+for runtime in "${commands[node]:-}" "${NVM_DIR:-$HOME/.nvm}"/versions/node/v24.*/bin/node(NOn); do
+  if [[ -x "$runtime" && "$("$runtime" -v)" == v24.* ]]; then
+    exec "$runtime" "$root/scripts/admin/cli.mjs" "$@"
+  fi
+done
+print -r -- '{"ok":false,"error":"node_24_required"}'
+exit 2

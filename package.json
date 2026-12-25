@@ -7,6 +7,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "admin": "./admin",
     "dev": "astro dev --host 127.0.0.1",
     "check": "astro check",
     "build": "astro build && node scripts/check-article-html.mjs dist && node scripts/size-images.mjs dist && node scripts/build-search.mjs dist && node scripts/prune-pagefind.mjs dist",
@@ -30,6 +31,7 @@
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@types/node": "24.19.5",
+    "sharp": "0.35.5",
     "typescript": "6.0.3"
   }
 }
