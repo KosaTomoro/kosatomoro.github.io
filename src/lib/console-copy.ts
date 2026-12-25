@@ -157,6 +157,8 @@ export const publishCopy = {
   editing: '正在编辑…',
   same: '和网站上一致，没有改动',
   saveFailed: '保存没有完成，会自动再试。',
+  // In the publish list, beside a change whose newest text is not in its draft.
+  unsavedPublish: '这一项有改动还没存上（保存失败或在别处更新过），先回去处理好再发布。',
   conflict: '这份草稿在别处更新过（另一个标签页或设备）。',
   otherTab: '这一项也在另一个标签页里打开着，两边都改会互相冲突。',
   reloaded: '已载入另一个标签页保存的版本。',

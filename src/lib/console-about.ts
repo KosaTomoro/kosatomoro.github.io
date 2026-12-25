@@ -315,13 +315,13 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
     s.working = tidyProfile(read(s), main);
     s.dirty = true;
     clearTimeout(s.timer);
-    s.timer = setTimeout(() => void flush(), 2000);
+    s.timer = setTimeout(() => void save(), 2000);
     renderState();
     options.changed();
   }
 
   /** Saves what the screen holds now; a save already under way is followed by one more. */
-  async function flush(): Promise<void> {
+  async function save(): Promise<void> {
     const s = session;
     const main = lastMain;
     if (!s || !main) return;
@@ -369,12 +369,23 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
       options.changed();
       if (s.again) {
         s.again = false;
-        if (s.dirty && session === s) void flush();
+        if (s.dirty && session === s) void save();
       } else if (s.failed && session === s) {
-        s.timer = setTimeout(() => void flush(), 5000);
+        s.timer = setTimeout(() => void save(), 5000);
       }
     });
     return s.saving;
+  }
+
+  /** Saves until nothing on the screen is unsaved, or a save fails or is refused. */
+  async function flush(): Promise<void> {
+    const s = session;
+    if (!s) return;
+    clearTimeout(s.timer);
+    while (session === s && lastMain && (s.saving || (s.dirty && !s.conflict))) {
+      await (s.saving ?? save());
+      if (s.failed || s.conflict) return;
+    }
   }
 
   async function loadLatest() {
@@ -441,7 +452,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
       numberIntro(which);
       (areas(which)[Math.min(index, areas(which).length - 1)] ?? introAdd[which]).focus();
       edited();
-      void flush();
+      void save();
     } else if (button === jobAdd) {
       if (jobItems().length >= limits.profile.jobs) return;
       const item = jobItem({ start: '', end: '', company: '', status: '', role: '' });
@@ -457,7 +468,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
       const next = jobItems()[Math.min(index, jobItems().length - 1)];
       (next ? jobControl(next, 'start') : jobAdd).focus();
       edited();
-      void flush();
+      void save();
     }
   });
 
@@ -565,7 +576,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
     clearTimeout(s.timer);
     renderState();
     options.changed();
-    void flush();
+    void save();
     void retire(s, previous, avatar);
   }
 
@@ -826,7 +837,9 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
       if (!live || !draft) return [];
       const value = tidyProfile(draft.data, live.profile);
       if (sameGoal(value, live.profile)) return [];
-      const problems = checkProfileFields(value, live.profile, draft.base ?? live.profile);
+      // Text a save could not keep (as in console-list100.ts) is not in the draft: publishing it would send an older version.
+      const behind = !!session && (session.failed || session.conflict);
+      const problems = [...(behind ? [{ field: '', message: p.unsavedPublish }] : []), ...checkProfileFields(value, live.profile, draft.base ?? live.profile)];
       const newAvatar = !sameGoal(value.avatar, live.profile.avatar) && !live.avatars.includes(avatarFile(value.avatar.jpg));
       return [{
         kind: 'profile', key: 'profile', draft: draft as unknown as Draft<unknown>, change: 'edit', problems,

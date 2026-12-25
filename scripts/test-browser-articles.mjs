@@ -1,7 +1,8 @@
-// Browser test group: 文章, the owner's console writing, editing, publishing, taking offline and deleting articles. It
-// runs in a process of its own, beside the other groups (scripts/browser-tests.mjs runs every one at once), with its own
-// stand-ins, built site and Chrome (tests/browser-kit.mjs). main is the App's GitHub stand-in, with a live article that
-// has two commits and an offline one with an image; a commit is live on the site at once.
+// Browser test group: 文章, the owner's console writing, editing, publishing, taking offline and deleting articles, and
+// last, publishing right after typing in List100, 没用的小玩意 and 关于 (tests/editor-flush-checks.mjs), which needs
+// the same stand-ins. It runs in a process of its own, beside the other groups (scripts/browser-tests.mjs runs every one
+// at once), with its own stand-ins, built site and Chrome (tests/browser-kit.mjs). main is the App's GitHub stand-in,
+// with a live article that has two commits and an offline one with an image; a commit is live on the site at once.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +16,7 @@ import {
 } from '../tests/browser-kit.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
 import { freshPage, lossChecks } from '../tests/article-loss-checks.mjs';
+import { flushChecks } from '../tests/editor-flush-checks.mjs';
 
 if (!chromePath) {
   if (process.env.CI) throw new Error('The browser test needs Chrome or Chromium in CI; set CHROME_PATH.');
@@ -493,7 +495,13 @@ try {
     await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
   }
 
-  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing.');
+  // 11. Publishing right after typing in List100, 没用的小玩意 and 关于 (tests/editor-flush-checks.mjs), each on a
+  //     fresh page.
+  for (const [label, check] of flushChecks) {
+    await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
+  }
+
+  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing; and in List100, 没用的小玩意 and 关于 as well, the newest text published right after typing during a slow save, and a save that failed never published as an older version.');
 } finally {
   await chrome?.close();
   supabase.close();

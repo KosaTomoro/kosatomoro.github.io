@@ -326,7 +326,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     s.dirty = true;
     s.touched = true;
     clearTimeout(s.timer);
-    s.timer = setTimeout(() => void flush(), 2000);
+    s.timer = setTimeout(() => void save(), 2000);
     renderSheet();
     options.changed();
   }
@@ -346,12 +346,12 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     if (status === 'done' && !completed.value) completed.value = today(options.timeZone);
     if (status !== 'done') completed.value = '';
     edited();
-    void flush();
+    void save();
   }
   for (const button of statusButtons) button.addEventListener('click', () => applyStatus(button.value as Goal['status']));
 
   /** Saves what the sheet holds now; a save already under way is followed by one more. */
-  async function flush(target: Session | null = session): Promise<void> {
+  async function save(target: Session | null = session): Promise<void> {
     const s = target;
     if (!s) return;
     clearTimeout(s.timer);
@@ -409,12 +409,22 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       options.changed();
       if (s.again) {
         s.again = false;
-        if (s.dirty) void flush(s);
+        if (s.dirty) void save(s);
       } else if (s.failed) {
-        s.timer = setTimeout(() => void flush(s), 5000);
+        s.timer = setTimeout(() => void save(s), 5000);
       }
     });
     return s.saving;
+  }
+
+  /** Saves until nothing in the session is unsaved, or a save fails or is refused. */
+  async function flush(s: Session | null = session): Promise<void> {
+    if (!s) return;
+    clearTimeout(s.timer);
+    while (s.saving || (s.dirty && !s.conflict)) {
+      await (s.saving ?? save(s));
+      if (s.failed || s.conflict) return;
+    }
   }
 
   async function loadLatest() {
@@ -457,7 +467,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     s.dirty = true;
     s.touched = true;
     renderSheet();
-    void flush();
+    void save();
   });
 
   deleteButton.addEventListener('click', async () => {
@@ -535,8 +545,12 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   });
   render();
 
+  // Text typed for a goal that a save could not keep (it failed, or another tab or device saved first) is not in its
+  // draft: publishing the draft would send an older version.
+  const behind = (key: string) => [session, leftover].some((s) => !!s && s.key === key && (s.failed || s.conflict));
+
   return {
-    items: () => current,
+    items: () => current.map((item) => (item.pending && behind(item.key) ? { ...item, problems: [{ field: 'list', message: p.unsavedPublish }, ...item.problems] } : item)),
     posts: slugs,
     unsaved: () => !!(session && (session.dirty || session.saving)) || !!(leftover && (leftover.dirty || leftover.saving)),
     flush: async () => {
