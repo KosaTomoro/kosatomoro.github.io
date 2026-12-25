@@ -310,7 +310,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       s.dirty = true;
       s.touched = true;
       clearTimeout(s.timer);
-      s.timer = setTimeout(() => void flush(), 2000);
+      s.timer = setTimeout(() => void save(), 2000);
       renderSheet();
       options.changed();
     }
@@ -320,8 +320,11 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       input.addEventListener('blur', () => { if (input.value !== input.value.trim() && input.type !== 'date') input.value = input.value.trim(); });
     }
 
+    // A new video saves once its link names a video; until then the text stays unsaved, and leaving asks.
+    const keyFor = (s: Session<T>) => (s.main ? s.key : spec.keyOf(s.working) || null);
+
     /** Saves what the sheet holds now; a save already under way is followed by one more. */
-    async function flush(target: Session<T> | null = session): Promise<void> {
+    async function save(target: Session<T> | null = session): Promise<void> {
       const s = target;
       if (!s) return;
       clearTimeout(s.timer);
@@ -330,8 +333,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         return s.saving;
       }
       if (!s.dirty || s.conflict) return;
-      // A new video saves once its link names a video; until then the text stays unsaved, and leaving asks.
-      const key = s.main ? s.key : spec.keyOf(s.working) || null;
+      const key = keyFor(s);
       if (!key) return;
       s.dirty = false;
       s.failed = false;
@@ -394,12 +396,22 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
         options.changed();
         if (s.again) {
           s.again = false;
-          if (s.dirty) void flush(s);
+          if (s.dirty) void save(s);
         } else if (s.failed) {
-          s.timer = setTimeout(() => void flush(s), 5000);
+          s.timer = setTimeout(() => void save(s), 5000);
         }
       });
       return s.saving;
+    }
+
+    /** Saves until nothing in the session is unsaved, or a save fails or is refused. */
+    async function flush(s: Session<T> | null = session): Promise<void> {
+      if (!s) return;
+      clearTimeout(s.timer);
+      while (s.saving || (s.dirty && !s.conflict && keyFor(s))) {
+        await (s.saving ?? save(s));
+        if (s.failed || s.conflict) return;
+      }
     }
 
     async function loadLatest() {
@@ -441,7 +453,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       s.dirty = true;
       s.touched = true;
       renderSheet();
-      void flush();
+      void save();
     });
 
     deleteButton.addEventListener('click', async () => {
@@ -515,19 +527,24 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
 
     const api: SessionApi<T> = { session: () => session, items, edited, flush: () => flush(), form, sheet };
     const extras = spec.extras?.(api);
+    // Text a save could not keep (as in console-list100.ts) is not in the draft: publishing it would send an older version.
+    const behind = (key: string) => [session, leftover].some((s) => !!s && s.key === key && (s.failed || s.conflict));
 
     return {
       render,
       items,
       closeSheet,
       pending(): PendingChange[] {
-        return compute().filter((item) => item.pending && item.draft).map((item) => ({
-          kind, key: item.key, draft: item.draft as unknown as Draft<unknown>, change: item.change ?? 'edit', problems: item.problems,
-          text: spec.describe(item.change ?? 'edit', item.main, item.value),
-          checks: item.problems[0] ? `✗ ${item.problems[0].message}` : `✓ ${spec.checksText(item)}`,
-          line: commitLine(kind, item.key, item.change ?? 'edit'),
-          page: '/curiosities/',
-        }));
+        return compute().filter((item) => item.pending && item.draft).map((item) => {
+          const problems = behind(item.key) ? [{ field: '', message: p.unsavedPublish }, ...item.problems] : item.problems;
+          return {
+            kind, key: item.key, draft: item.draft as unknown as Draft<unknown>, change: item.change ?? 'edit', problems,
+            text: spec.describe(item.change ?? 'edit', item.main, item.value),
+            checks: problems[0] ? `✗ ${problems[0].message}` : `✓ ${spec.checksText(item)}`,
+            line: commitLine(kind, item.key, item.change ?? 'edit'),
+            page: '/curiosities/',
+          };
+        });
       },
       unsaved: () => !!(session && (session.dirty || session.saving)) || !!(leftover && (leftover.dirty || leftover.saving)),
       flush: async () => {
