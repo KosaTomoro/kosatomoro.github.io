@@ -80,6 +80,11 @@ export const unsettled = (record: Publish) => record.status === 'unknown' || rec
 const missingTable = (error: { code?: string } | null, status: number) =>
   !!error && (status === 404 || error.code === 'PGRST205' || error.code === '42P01' || error.code === 'PGRST202');
 const thirtyDays = 30 * 24 * 60 * 60_000;
+// Every request has a time limit, so nothing waits on one that never answers: a read or a save 30 seconds; the function
+// a minute, and a publish, undo or rerun two and a half (as long as Supabase lets the function run). A publish or undo
+// that runs out of time is followed as one whose answer was lost: its outcome is checked on main.
+const limit = () => AbortSignal.timeout(30_000);
+const functionLimit = (action: unknown) => (action === 'publish' || action === 'undo' || action === 'rerun' ? 150_000 : 60_000);
 
 /** 没用的小玩意's part of a status answer: which update it waits for, or main's videos, facts and covers. */
 function curiositiesOf(answer: Record<string, unknown>): Curiosities {
@@ -142,7 +147,7 @@ export function startPublishing(ideasClient: IdeasClient) {
   /** The publish function's answer, or a failure code: function_unreachable when no answer came at all. */
   async function call(body: Record<string, unknown>): Promise<Answer> {
     try {
-      const { data, error } = await client.functions.invoke('console-publish', { body });
+      const { data, error } = await client.functions.invoke('console-publish', { body, timeout: functionLimit(body.action) });
       if (!error) return data && typeof data === 'object' ? data as Answer : { ok: false, error: 'function_unreachable' };
       const response = (error as { context?: unknown }).context;
       if (response instanceof Response) {
@@ -163,7 +168,7 @@ export function startPublishing(ideasClient: IdeasClient) {
   async function readDrafts(): Promise<'ok' | 'missing' | 'failed'> {
     for (let attempt = 0; ; attempt += 1) {
       const before = writes;
-      const { data, error, status } = await client.from('console_drafts').select(draftColumns).order('updated_at', { ascending: false });
+      const { data, error, status } = await client.from('console_drafts').select(draftColumns).order('updated_at', { ascending: false }).abortSignal(limit());
       if (error) return missingTable(error, status) ? 'missing' : 'failed';
       if (writes === before) {
         drafts = (data ?? []) as Draft[];
@@ -181,7 +186,7 @@ export function startPublishing(ideasClient: IdeasClient) {
     }
   }
   async function readPublishes(): Promise<'ok' | 'missing' | 'failed'> {
-    const { data, error, status } = await client.from('console_publishes').select(publishColumns).order('created_at', { ascending: false }).limit(30);
+    const { data, error, status } = await client.from('console_publishes').select(publishColumns).order('created_at', { ascending: false }).limit(30).abortSignal(limit());
     if (error) return missingTable(error, status) ? 'missing' : 'failed';
     publishes = (data ?? []) as Publish[];
     recordsRead = true;
@@ -192,7 +197,7 @@ export function startPublishing(ideasClient: IdeasClient) {
    * when it cannot be read. Only needed while the function is too old to say.
    */
   async function readDatabase(): Promise<number | null> {
-    const { data, error, status } = await client.rpc('console_capabilities');
+    const { data, error, status } = await client.rpc('console_capabilities').abortSignal(limit());
     if (error) return missingTable(error, status) ? 2 : null;
     const version = (data as { version?: unknown } | null)?.version;
     return typeof version === 'number' ? version : 3;
@@ -279,7 +284,7 @@ export function startPublishing(ideasClient: IdeasClient) {
     const kind = input.kind ?? 'list100';
     const { data, error } = await client.rpc('save_console_draft', {
       p_id: input.id, p_kind: kind, p_key: input.key, p_data: input.data, p_base: input.base, p_revision: input.revision,
-    });
+    }).abortSignal(limit());
     writes += 1;
     if (error) return { ok: false, conflict: error.code === '40001' };
     const draft = data as Draft<T>;
@@ -291,7 +296,7 @@ export function startPublishing(ideasClient: IdeasClient) {
 
   async function remove(id: string) {
     writes += 1;
-    const { error } = await client.rpc('delete_console_draft', { p_id: id });
+    const { error } = await client.rpc('delete_console_draft', { p_id: id }).abortSignal(limit());
     if (error) return false;
     await readDrafts();
     post({ type: 'changed', tab });
@@ -301,7 +306,7 @@ export function startPublishing(ideasClient: IdeasClient) {
 
   async function restore(id: string) {
     writes += 1;
-    const { error } = await client.rpc('restore_console_draft', { p_id: id });
+    const { error } = await client.rpc('restore_console_draft', { p_id: id }).abortSignal(limit());
     await readDrafts();
     if (!error) post({ type: 'changed', tab });
     emit();

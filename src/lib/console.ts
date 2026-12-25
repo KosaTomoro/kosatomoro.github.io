@@ -126,7 +126,9 @@ export function startConsole(root: HTMLElement) {
     if (editor) {
       // The overview names commits from neither a pull request nor the console once it knows the console's own.
       // While a publish or undo is unresolved, its commit may be on main before its record says so: wait for it.
-      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()));
+      // While the publish sheet follows a publish or undo, GitHub is read by the sheet alone.
+      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()),
+        () => !!sheet?.following());
       startPublishingFor(editor);
     }
     show(section ?? 'overview');
@@ -154,8 +156,9 @@ export function startConsole(root: HTMLElement) {
       mark: () => sheet?.mark('profile', 'profile') ?? null,
     });
     sheet = startPublishSheet(root, live, {
-      list100, curiosities, about: aboutEditor, confirm, repo, timeZone,
+      list100, curiosities, about: aboutEditor, confirm, repo, timeZone, live: root.dataset.live,
       changed: () => { records?.render(); list100?.render(); curiosities?.render(); aboutEditor?.render(); },
+      ended: () => overview?.publishEnded(),
     });
     records = startHistory(root, live, sheet, { repo, timeZone });
     live.on(() => overview?.publishesChanged());

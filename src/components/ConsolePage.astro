@@ -33,9 +33,12 @@ const site = copy('zh');
 const posts = await getPosts('zh');
 // The commit this page was built from, which GitHub Actions provides; a local build has none.
 const commit = /^[0-9a-f]{40}$/.test(process.env.GITHUB_SHA ?? '') ? process.env.GITHUB_SHA : undefined;
+// This page on the live site, whose data-commit says which commit is live: a publish is seen to go live there without
+// GitHub's API and its hourly allowance (src/lib/console-github.ts's readLive).
+const live = new URL('/ideas/admin/index.html', identity.url).href;
 // Scripts and styles from this site only (the build adds the hashes of the inline ones), requests only to the
-// Supabase project, GitHub's API and the two YouTube addresses a video's title and cover come from, images from this
-// site and data: (a cover being made), and no frames, plugins or <base>. A page cannot refuse
+// Supabase project, GitHub's API, this page on the live site and the two YouTube addresses a video's title and cover
+// come from, images from this site and data: (a cover being made), and no frames, plugins or <base>. A page cannot refuse
 // to be framed from a meta tag, so the console's script does that. The dev server gets no policy: it injects its own.
 const csp = import.meta.env.DEV ? undefined : [
   "default-src 'none'",
@@ -44,7 +47,7 @@ const csp = import.meta.env.DEV ? undefined : [
   "img-src 'self' data:",
   // YouTube's oEmbed answer and its thumbnails, for a video's title and cover (src/lib/console-covers.ts): fetches
   // without cookies, never a script or a player.
-  `connect-src ${[ideasConfig?.url, 'https://api.github.com', 'https://www.youtube.com/oembed', 'https://i.ytimg.com/vi/'].filter(Boolean).join(' ')}`,
+  `connect-src ${[ideasConfig?.url, 'https://api.github.com', live, 'https://www.youtube.com/oembed', 'https://i.ytimg.com/vi/'].filter(Boolean).join(' ')}`,
   "frame-src 'none'",
   "object-src 'none'",
   "base-uri 'none'",
@@ -69,7 +72,7 @@ const tabs = [
 ] as const;
 ---
 <Base title={c.title} noindex alternate={null} bare csp={csp}>
-  <div class="console" data-ideas-editor data-url={ideasConfig?.url} data-key={ideasConfig?.key} data-repo={repository} data-commit={commit} data-timezone={identity.timezone} data-view="gate">
+  <div class="console" data-ideas-editor data-url={ideasConfig?.url} data-key={ideasConfig?.key} data-repo={repository} data-commit={commit} data-live={live} data-timezone={identity.timezone} data-view="gate">
     <nav class="console-sidebar" aria-label={c.nav} data-owner-only hidden>
       <div class="console-brand"><Icon name="sunrise" variant="app" size={30} /><span><b>{c.title}</b><small>{c.site}</small></span></div>
       <ul class="console-nav">

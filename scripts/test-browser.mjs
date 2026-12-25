@@ -438,6 +438,25 @@ function githubAnswer(url) {
   return { status: 404, headers, body: { message: `Unexpected request ${url.pathname}` } };
 }
 
+// --- Stand-in for the live site -------------------------------------------------------------
+// The console sees which commit is live from its own page on the site, whose data-commit names it. Chrome hands requests
+// to https://kosatomoro.space to this script: the page names the commit of the last deploy that succeeded, as the GitHub
+// stand-in plays the runs. Each read is logged.
+const liveSite = { reads: [] };
+function deployedCommit() {
+  if (github.scenario === 'publishing') return publishingScenario().runs.find((run) => run.conclusion === 'success')?.head_sha ?? null;
+  return sha('a');
+}
+function siteAnswer(url) {
+  const commit = deployedCommit();
+  liveSite.reads.push({ at: Date.now(), path: url.pathname, commit });
+  if (url.pathname !== '/ideas/admin/index.html') return { status: 404, headers: { 'Content-Type': 'text/html' }, body: 'Not found' };
+  return {
+    status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    body: `<!DOCTYPE html><html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8"><title>控制台（替身）</title></head><body><div class="console" data-ideas-editor data-repo="${repository}"${commit ? ` data-commit="${commit}"` : ''} data-view="gate">stand-in</div></body></html>`,
+  };
+}
+
 // --- Build an isolated copy against the stand-in ---------------------------------------
 const root = resolve('.');
 const work = mkdtempSync(join(tmpdir(), 'kosa-ideas-test-'));
@@ -535,6 +554,14 @@ try {
         }
         return;
       }
+      if (url.hostname === 'kosatomoro.space') {
+        const answer = siteAnswer(url);
+        void send('Fetch.fulfillRequest', {
+          requestId, responseCode: answer.status, responseHeaders: Object.entries(answer.headers).map(([name, value]) => ({ name, value })),
+          body: Buffer.from(answer.body).toString('base64'),
+        }, message.sessionId);
+        return;
+      }
       github.reads.push(url.pathname + url.search);
       if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, message.sessionId);
       else {
@@ -573,7 +600,7 @@ try {
   await send('Network.enable');
   const youtubePatterns = ['*://*.youtube.com/*', '*://youtube.com/*', '*://*.youtube-nocookie.com/*', '*://*.ytimg.com/*', '*://*.googlevideo.com/*', '*://youtu.be/*']
     .map((urlPattern) => ({ urlPattern, requestStage: 'Request' }));
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] });
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, { urlPattern: 'https://kosatomoro.space/*', requestStage: 'Request' }, ...youtubePatterns] });
   async function evaluate(expression, sessionId = undefined) {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, sessionId);
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -1297,7 +1324,7 @@ try {
   await forget();
   await open('/ideas/admin/#list100');
   await until(shown('[data-list100-editor]') + " && !document.querySelector('[data-publish-open]').hidden", 'the List100 editor');
-  assert.equal(await evaluate(publishingNotice), '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 2 分钟后上线。');
+  assert.equal(await evaluate(publishingNotice), '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 5 分钟后上线。');
   assert.equal(await evaluate(goalRows), '1,3,2,4', 'done, under way, to do, then the goal taken offline');
   assert.equal(await evaluate(text('[data-goals-summary]')), '3 项 · 1 项已完成 · 1 项进行中 · 1 项想做 · 1 项已下线');
   assert.match(await evaluate(rowMeta(4)), /已下线/);
@@ -1334,7 +1361,7 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: other } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Runtime.enable', {}, other);
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] }, other);
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, { urlPattern: 'https://kosatomoro.space/*', requestStage: 'Request' }, ...youtubePatterns] }, other);
   await send('Page.navigate', { url: site + '/ideas/admin/#list100' }, other);
   await until(shown('[data-list100-editor]'), 'List100 in the second tab', 15_000, other);
   await click('[data-goal-key="3"] .console-goal-open');
@@ -1370,6 +1397,7 @@ try {
   assert.equal(await evaluate(text('[data-publish-message]')), 'Publish from console: 3 changes\n\n- List100 #1: edit\n- List100 #2: status todo → doing\n- List100 #5: add\n\nConsole-Publish: <发布编号>');
   const commitsBefore = appGitHub.commits.length;
   const readsBefore = github.reads.length;
+  const siteBefore = liveSite.reads.length;
   await press('[data-publish-actions]', '发布 3 项');
   await until(publishTitle + " === '已上线'", 'the publish live', 30_000);
   assert.equal(appGitHub.commits.length, commitsBefore + 1, 'one commit');
@@ -1379,7 +1407,8 @@ try {
   assert.deepEqual(JSON.parse(published.tree.get('src/data/list100.json')).map((goal) => [goal.id, goal.status]), [[1, 'done'], [2, 'doing'], [3, 'doing'], [4, 'todo'], [5, 'todo']]);
   assert.deepEqual(await evaluate(stepTones), ['ok', 'ok', 'ok', 'ok']);
   assert.match(await evaluate("document.querySelector('[data-publish-actions] a.btn-prominent').getAttribute('href')"), /^\/list-100\/\?v=[0-9a-f]{7}$/);
-  assert.equal(github.reads.length - readsBefore, 2, 'following the run took the runs list and its jobs, nothing else');
+  assert.equal(github.reads.length - readsBefore, 0, 'the site already served the commit, so GitHub was asked nothing');
+  assert.ok(liveSite.reads.length > siteBefore && liveSite.reads.at(-1).commit === published.oid, 'the site said the commit was live');
   await click('[data-publish-close]');
   await until(publishLabel + " === '发布 · 1'", 'the one change left');
   assert.deepEqual(consoleDatabase.drafts.filter((draft) => !draft.deleted_at).map((draft) => draft.item_key), ['3'], 'the published drafts are gone; the unticked one stays');
@@ -2083,7 +2112,7 @@ try {
   const { targetId: aboutTarget } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: aboutTab } = await send('Target.attachToTarget', { targetId: aboutTarget, flatten: true });
   await send('Runtime.enable', {}, aboutTab);
-  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, ...youtubePatterns] }, aboutTab);
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://api.github.com/*', requestStage: 'Request' }, { urlPattern: 'https://kosatomoro.space/*', requestStage: 'Request' }, ...youtubePatterns] }, aboutTab);
   await send('Page.navigate', { url: site + '/ideas/admin/#about' }, aboutTab);
   await until(shown('[data-about-editor]'), '关于 in a second tab', 15_000, aboutTab);
   await evaluate("(() => { const field = document.querySelector('[data-about-input=\"motto\"]'); field.value = 'Saved in the second tab.'; field.dispatchEvent(new Event('input', { bubbles: true })); })()", aboutTab);
