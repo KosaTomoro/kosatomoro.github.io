@@ -11,7 +11,7 @@ import {
   checkFact, checkVideo, commitLine, coverFile, describeFact, describeVideo, factOrder, itemsOf, nextFactId, tidyFact, tidyVideo,
   videoOrder, type Context, type Item, type Problem,
 } from './console-curiosity-items';
-import { about, sameGoal, type ChangeKind, type Curiosity, type Draft, type Kind, type Publishing, type Video } from './console-publish';
+import { about, sameGoal, type ChangeKind, type Curiosity, type Draft, type Kind, type Publishing, type Video, quiesce } from './console-publish';
 import { dataAddress, decodeImage, encodeCover, previewUpload, retireUploads, startCropper, uploadCover, youtubeId, youtubeThumbnail, youtubeTitle, type Crop } from './console-covers';
 import { today } from './console-goals';
 import { el, formatter } from './console-dom';
@@ -44,6 +44,8 @@ type Session<T> = {
   key: string | null; main: T | null; base: T | null; draftId: string; revision: number | null;
   working: T; dirty: boolean; saving: Promise<void> | null; again: boolean; failed: boolean; conflict: boolean;
   touched: boolean; savedAt: number | null; timer?: ReturnType<typeof setTimeout>;
+  /** A save of this draft was sent: it may be in the database even when no answer said so. */
+  sent: boolean;
 };
 type Spec<T> = {
   kind: 'video' | 'fact';
@@ -137,11 +139,12 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
   function renderNotice() {
     const setup = publishing.setup;
     const live = ready();
-    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.curiosities.state === 'off') || (live && blocked()) ? 'warn' : '';
+    const stuck = !!live && publishing.stuckOf('video', 'fact');
+    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.curiosities.state === 'off') || (live && blocked()) || stuck ? 'warn' : '';
     if (setup.state === 'checking') say(notice, p.checking);
     else if (setup.state === 'off') say(notice, `${p.paused.includes(setup.reason) ? p.pausedLead : p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
     else if (setup.curiosities.state === 'off') say(notice, `${q.off[setup.curiosities.reason]}${q.offTail}`);
-    else say(notice, blocked() ? p.bypass : q.readyNote);
+    else say(notice, stuck ? p.stuck : blocked() ? p.bypass : q.readyNote);
     staticView.hidden = !!live;
     editorView.hidden = !live;
   }
@@ -193,7 +196,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       for (const item of current) {
         if (item.draft && !item.pending && item.key !== session?.key && !cleaning.has(item.draft.id)) {
           cleaning.add(item.draft.id);
-          void publishing.remove(item.draft.id);
+          void publishing.tidyAway(item.draft.id);
         }
       }
       let position = 0;
@@ -273,11 +276,18 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       alertBox.hidden = false;
     }
 
+    /** A discard that failed: said in the sheet, or, when that was closed meanwhile, on the section. */
+    function sayFailed(s: Session<T>) {
+      if (session === s && sheet.open) return showAlert(p.discardFailed);
+      notice.dataset.tone = 'warn';
+      notice.textContent = p.discardFailed;
+    }
+
     function begin(item: { key: string | null; main: T | null; draft: Draft<T> | null; value: T }) {
       session = {
         key: item.key, main: item.main, base: item.draft ? item.draft.base : item.main,
         draftId: item.draft?.id ?? crypto.randomUUID(), revision: item.draft?.revision ?? null,
-        working: structuredClone(item.value), dirty: false, saving: null, again: false, failed: false, conflict: false,
+        working: structuredClone(item.value), dirty: false, saving: null, again: false, failed: false, conflict: false, sent: false,
         touched: !!item.draft, savedAt: item.draft ? Date.parse(item.draft.updated_at) : null,
       };
       alertBox.hidden = true;
@@ -348,6 +358,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
             return;
           }
           s.revision = null;
+          s.sent = false;
           s.draftId = crypto.randomUUID();
         }
         s.key = key;
@@ -355,6 +366,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
           if (s.revision !== null) {
             if (await publishing.remove(s.draftId)) {
               s.revision = null;
+              s.sent = false;
               s.draftId = crypto.randomUUID();
               s.savedAt = null;
             } else {
@@ -364,6 +376,7 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
           }
           return;
         }
+        s.sent = true;
         const result = await publishing.save<T>({ id: s.draftId, kind, key, data, base: s.base, revision: s.revision });
         if (result.ok) {
           s.revision = result.draft.revision;
@@ -440,10 +453,18 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       const s = session;
       if (!s?.main) return;
       if (!(await options.confirm(`放弃对「${spec.title(s.main)}」的修改？网站上的版本不变，这份草稿会放进「最近删除」，30 天内可以恢复。`, '放弃修改', '继续编辑'))) return;
-      clearTimeout(s.timer);
-      await s.saving;
-      if (s.revision !== null) await publishing.remove(s.draftId);
-      begin({ key: s.key, main: s.main, draft: null, value: s.main });
+      const unsaved = await quiesce(s);
+      const gone = await publishing.discard<T>({ id: s.draftId, sent: s.sent || s.revision !== null, kind, key: s.key });
+      if (!gone.ok) {
+        // Nothing was given up: what was typed is still to be saved.
+        s.dirty ||= unsaved;
+        sayFailed(s);
+        if (s.dirty) void save(s);
+        return;
+      }
+      if (session !== s) return;
+      begin({ key: s.key, main: s.main, draft: gone.left, value: gone.left ? gone.left.data : s.main });
+      if (gone.left) showAlert(p.discardLeft);
     });
 
     visibilityButton.addEventListener('click', () => {
@@ -460,10 +481,13 @@ export function startCuriosities(root: HTMLElement, publishing: Publishing, opti
       const s = session;
       if (!s || s.main) return;
       if (!(await options.confirm(`删除草稿「${spec.title(s.working)}」？它会放进「最近删除」，30 天内可以恢复。`, '删除草稿', '取消'))) return;
-      clearTimeout(s.timer);
-      s.dirty = false;
-      await s.saving;
-      if (s.revision !== null) await publishing.remove(s.draftId);
+      const unsaved = await quiesce(s);
+      if (!(await publishing.discard({ id: s.draftId, sent: s.sent || s.revision !== null, kind, key: s.key })).ok) {
+        s.dirty ||= unsaved;
+        sayFailed(s);
+        if (s.dirty) void save(s);
+        return;
+      }
       if (session === s) session = null;
       closeSheet();
     });

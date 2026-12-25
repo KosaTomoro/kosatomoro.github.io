@@ -6,7 +6,7 @@
 // a draft never published can be, and stays restorable for 30 days.
 import { publishCopy as p } from './console-copy';
 import { check, freeId, items as itemsOf, ordered, statuses, tidy, today, type Field, type Item, type Post } from './console-goals';
-import { about, sameGoal, type Goal, type Publishing } from './console-publish';
+import { about, sameGoal, type Goal, type Publishing, quiesce } from './console-publish';
 import { rove, el, external, formatter } from './console-dom';
 
 type Options = {
@@ -26,6 +26,8 @@ type Session = {
   working: Goal; dirty: boolean; saving: Promise<void> | null; again: boolean; failed: boolean; conflict: boolean;
   /** Something was typed or chosen in this sheet: until then a new goal's empty fields are not errors. */
   touched: boolean;
+  /** A save of this draft was sent: it may be in the database even when no answer said so. */
+  sent: boolean;
   savedAt: number | null; timer?: ReturnType<typeof setTimeout>;
 };
 const fieldKeys: Field[] = ['title.zh', 'title.en', 'description.zh', 'description.en', 'completed', 'post'];
@@ -86,11 +88,12 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   // --- The list ---------------------------------------------------------------------------------------------------
   function renderNotice() {
     const setup = publishing.setup;
-    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.bypass !== 'always' && setup.bypass !== 'unknown') ? 'warn' : '';
+    const stuck = setup.state === 'ready' && publishing.stuckOf('list100');
+    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.bypass !== 'always' && setup.bypass !== 'unknown') || stuck ? 'warn' : '';
     // The notice is a live region: it is only written when what it says changes.
     if (setup.state === 'checking') say(notice, p.checking);
     else if (setup.state === 'off') say(notice, `${p.paused.includes(setup.reason) ? p.pausedLead : p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
-    else say(notice, setup.bypass === 'never' || setup.bypass === 'pull_requests_only' ? p.bypass : p.readyNote);
+    else say(notice, stuck ? p.stuck : setup.bypass === 'never' || setup.bypass === 'pull_requests_only' ? p.bypass : p.readyNote);
     staticView.hidden = setup.state === 'ready';
     editorView.hidden = setup.state !== 'ready';
   }
@@ -144,7 +147,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     for (const item of current) {
       if (item.draft && !item.pending && item.key !== session?.key && !cleaning.has(item.draft.id)) {
         cleaning.add(item.draft.id);
-        void publishing.remove(item.draft.id);
+        void publishing.tidyAway(item.draft.id);
       }
     }
     const visible = ordered(current);
@@ -220,7 +223,10 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     }
     const next = tidy({ ...item.goal, status, completed: status === 'done' ? item.goal.completed ?? today(options.timeZone) : undefined });
     if (sameGoal(next, item.main)) {
-      if (item.draft) await publishing.remove(item.draft.id);
+      if (item.draft && !(await publishing.remove(item.draft.id))) {
+        notice.dataset.tone = 'warn';
+        notice.textContent = p.discardFailed;
+      }
       return;
     }
     const result = await publishing.save({ id: item.draft?.id ?? crypto.randomUUID(), key, data: next, base: item.draft ? item.draft.base : item.main, revision: item.draft?.revision ?? null });
@@ -300,11 +306,18 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     alertBox.hidden = false;
   }
 
+  /** A discard that failed: said in the sheet, or, when that was closed meanwhile, on the section. */
+  function sayFailed(s: Session) {
+    if (session === s && sheet.open) return showAlert(p.discardFailed);
+    notice.dataset.tone = 'warn';
+    notice.textContent = p.discardFailed;
+  }
+
   function begin(item: Item) {
     session = {
       key: item.key, id: item.id, main: item.main, base: item.draft ? item.draft.base : item.main,
       draftId: item.draft?.id ?? crypto.randomUUID(), revision: item.draft?.revision ?? null,
-      working: structuredClone(item.goal), dirty: false, saving: null, again: false, failed: false, conflict: false,
+      working: structuredClone(item.goal), dirty: false, saving: null, again: false, failed: false, conflict: false, sent: false,
       touched: !!item.draft, savedAt: item.draft ? Date.parse(item.draft.updated_at) : null,
     };
     alertBox.hidden = true;
@@ -378,6 +391,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
         if (s.revision !== null) {
           if (await publishing.remove(s.draftId)) {
             s.revision = null;
+            s.sent = false;
             s.draftId = crypto.randomUUID();
             s.savedAt = null;
           } else {
@@ -387,6 +401,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
         }
         return;
       }
+      s.sent = true;
       const result = await publishing.save({ id: s.draftId, key: s.key, data, base: s.base, revision: s.revision });
       if (result.ok) {
         s.revision = result.draft.revision;
@@ -462,11 +477,21 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const s = session;
     if (!s?.main) return;
     if (!(await options.confirm(`放弃对 #${s.id} 的修改？网站上的版本不变，这份草稿会放进「最近删除」，30 天内可以恢复。`, '放弃修改', '继续编辑'))) return;
-    clearTimeout(s.timer);
-    await s.saving;
-    if (s.revision !== null) await publishing.remove(s.draftId);
+    const unsaved = await quiesce(s);
+    const gone = await publishing.discard<Goal>({ id: s.draftId, sent: s.sent || s.revision !== null, kind: 'list100', key: s.key });
+    if (!gone.ok) {
+      // Nothing was given up: what was typed is still to be saved.
+      s.dirty ||= unsaved;
+      sayFailed(s);
+      if (s.dirty) void save(s);
+      return;
+    }
+    if (session !== s) return;
     const item = current.find((entry) => entry.key === s.key);
-    begin(item ? { ...item, draft: null, goal: item.main!, pending: false } : { key: s.key, id: s.id, main: s.main, draft: null, goal: s.main, pending: false, change: null, problems: [] });
+    if (gone.left && item) {
+      begin(item);
+      showAlert(p.discardLeft);
+    } else begin(item ? { ...item, draft: null, goal: item.main!, pending: false } : { key: s.key, id: s.id, main: s.main, draft: null, goal: s.main, pending: false, change: null, problems: [] });
   });
 
   visibilityButton.addEventListener('click', () => {
@@ -483,10 +508,13 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     const s = session;
     if (!s || s.main) return;
     if (!(await options.confirm(`删除草稿 #${s.id}「${titleOf(s.working)}」？它会放进「最近删除」，30 天内可以恢复。`, '删除草稿', '取消'))) return;
-    clearTimeout(s.timer);
-    s.dirty = false;
-    await s.saving;
-    if (s.revision !== null) await publishing.remove(s.draftId);
+    const unsaved = await quiesce(s);
+    if (!(await publishing.discard({ id: s.draftId, sent: s.sent || s.revision !== null, kind: 'list100', key: s.key })).ok) {
+      s.dirty ||= unsaved;
+      sayFailed(s);
+      if (s.dirty) void save(s);
+      return;
+    }
     if (session === s) session = null;
     closeSheet();
   });

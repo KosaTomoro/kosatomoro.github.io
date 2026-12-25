@@ -159,6 +159,9 @@ export const publishCopy = {
   saveFailed: '保存没有完成，会自动再试。',
   // In the publish list, beside a change whose newest text is not in its draft.
   unsavedPublish: '这一项有改动还没存上（保存失败或在别处更新过），先回去处理好再发布。',
+  discardFailed: '没有成功：这份草稿还在。检查网络后再试一次。',
+  discardLeft: '别处（另一个标签页或设备）还存着这一项的一份草稿，现在显示的就是它。要放弃，请再点一次「放弃修改」。',
+  stuck: '有一份和网站上一样的旧草稿没能自动删掉（多半是网络问题）。刷新页面会再试一次。',
   conflict: '这份草稿在别处更新过（另一个标签页或设备）。',
   otherTab: '这一项也在另一个标签页里打开着，两边都改会互相冲突。',
   reloaded: '已载入另一个标签页保存的版本。',
