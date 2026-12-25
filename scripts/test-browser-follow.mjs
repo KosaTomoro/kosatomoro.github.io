@@ -6,8 +6,9 @@
 // anonymous allowance is counted. The console sees a publish go live on its own page on the live site, a stand-in that
 // names the commit of the last deploy that succeeded. Waiting on the console's own timing (a look every 15 seconds, a
 // request's 15-second limit, runs that deploy after a while) would take minutes, so the test drives the page's clock
-// (tests/browser-clock.mjs) and the stand-ins' with it: warp moves both forward a second at a time, letting every request
-// the page makes on the way finish first. What the page does at once (a look on return) is waited for in real time.
+// (tests/browser-clock.mjs) and the stand-ins' with it. Both stand still unless warp moves them forward, a second at a
+// time, letting every request the page makes on the way finish first, so a slow machine changes how long the group
+// takes, never what it sees. What the page does at once (a look on return) is waited for in real time.
 //
 // Checked: the allowance running out during a run (the deploy seen on the site, nothing drawn as moving, the sheet, the
 // button and 发布记录 agreeing), the page hidden during the run (nothing read) and shown again after the deploy (one
@@ -31,7 +32,7 @@ if (!chromePath) {
 
 const repository = 'KosaTomoro/kosatomoro.github.io';
 const liveUrl = 'https://kosatomoro.space/ideas/admin/index.html';
-// The stand-ins' time, moved forward together with the page's.
+// The stand-ins' time, which moves forward only together with the page's.
 const clock = createClock();
 const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const consoleDatabase = createConsoleDatabase({ now: clock.now });
@@ -90,11 +91,13 @@ try {
   chrome = await startChrome(join(site.work, 'chrome-profile'));
   const { send, evaluate, until } = chrome;
 
-  // The page's requests still under way, but for those to GitHub left unanswered on purpose: warp waits for them.
+  // The page's requests still under way, but for those to GitHub left unanswered on purpose: warp waits for them. A new
+  // document drops the last one's, and a request under way for 8 seconds no longer holds the time back.
   const inFlight = new Map();
-  chrome.on('Network.requestWillBeSent', ({ requestId, type }) => { if (type === 'Fetch' || type === 'XHR') inFlight.set(requestId, true); });
+  chrome.on('Network.requestWillBeSent', ({ requestId, type, request }) => { if (type === 'Fetch' || type === 'XHR') inFlight.set(requestId, { url: request.url, at: Date.now() }); });
   chrome.on('Network.loadingFinished', ({ requestId }) => inFlight.delete(requestId));
   chrome.on('Network.loadingFailed', ({ requestId }) => inFlight.delete(requestId));
+  chrome.on('Page.frameNavigated', ({ frame }) => { if (!frame.parentId) inFlight.clear(); });
   chrome.on('Fetch.requestPaused', ({ requestId, request, networkId }) => {
     const url = new URL(request.url);
     const answer = url.hostname === 'kosatomoro.space' ? siteAnswer(url) : url.hostname === 'api.github.com' && !github.hang ? githubAnswer(url) : null;
@@ -110,19 +113,26 @@ try {
     });
   });
   await send('Fetch.enable', { patterns: ['https://api.github.com/*', 'https://kosatomoro.space/*', '*://*.youtube.com/*', '*://*.ytimg.com/*'].map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: clockScript });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: clockScript(clock.start) });
 
+  const reported = new Set();
   async function settled() {
     const unanswered = new Set(github.unanswered.map((entry) => entry.networkId));
-    const deadline = Date.now() + 5000;
-    while ([...inFlight.keys()].some((id) => !unanswered.has(id)) && Date.now() < deadline) await wait(10);
+    const holding = () => [...inFlight].filter(([id, entry]) => !unanswered.has(id) && Date.now() - entry.at < 8000);
+    const deadline = Date.now() + 8000;
+    while (holding().length && Date.now() < deadline) await wait(10);
+    for (const [id, entry] of inFlight) {
+      if (unanswered.has(id) || Date.now() - entry.at < 8000 || reported.has(id)) continue;
+      reported.add(id);
+      console.log(`(A request has been under way for 8 seconds and no longer holds the time back: ${entry.url})`);
+    }
   }
   /** Moves the page's time and the stand-ins' forward by `ms`, a second at a time. */
   async function warp(ms) {
     for (let moved = 0; moved < ms; moved += 1000) {
       await settled();
       const by = Math.min(1000, ms - moved);
-      clock.offset += by;
+      clock.time += by;
       await evaluate(`window.__clock.warp(${by})`);
       await wait(15);
     }
