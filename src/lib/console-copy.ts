@@ -288,7 +288,7 @@ export const articleCopy = {
   stale: '网站上的这篇文章在这份草稿开始之后改过，发布会因为冲突停下。要按网站现在的版本改，请点「放弃修改」后重新改。',
   discard: (title: string) => `放弃对《${title}》的修改？网站上的版本不变，这份草稿会放进「最近删除」，30 天内可以恢复。`,
   discardNew: (title: string) => `删除草稿《${title}》？它从来没有发布过，会放进「最近删除」，30 天内可以恢复。`,
-  remove: (title: string, images: number, english: boolean) => `删除《${title}》？会从仓库删掉它的中文${english ? '和英文' : ''}文件${images ? `，以及它的 ${images} 张图片` : ''}，网站上本来就已经下线。删除也是一次发布：先放进发布清单，发布时要最近 12 小时内登录过；发布以后还能从「发布记录」撤回，文件也一直留在 Git 历史里。`,
+  remove: (title: string, images: number, english: boolean) => `删除《${title}》？会从仓库删掉它的中文${english ? '和英文' : ''}文件${images ? `，以及它的 ${images} 张图片` : ''}。删除会先放进发布清单，发布时要最近 12 小时内登录过；发布后还能在「发布记录」撤回。`,
   slug: {
     label: '地址',
     hint: (slug: string) => `网址是 /blog/${slug || '…'}/。小写字母开头，只用小写字母、数字和连字符，最多 60 个字符；发布后不能再改。`,

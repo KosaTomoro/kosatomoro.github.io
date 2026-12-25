@@ -268,7 +268,8 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     if (!retryable.has(error)) attempt = null;
     const concerned = keys.map(qualified);
     // Without keys (main_invalid, say), what was chosen says which wording fits.
-    marked = { keys: concerned, text: failureText(error, detail, concerned.length ? concerned : pending().filter((item) => selection.has(keyOf(item))).map(keyOf)), retry: retryable.has(error), reauth: error === 'reauth_required' };
+    // A sign-in too old is about no item in particular: it is said once, above the list.
+    marked = { keys: error === 'reauth_required' ? [] : concerned, text: failureText(error, detail, concerned.length ? concerned : pending().filter((item) => selection.has(keyOf(item))).map(keyOf)), retry: retryable.has(error), reauth: error === 'reauth_required' };
     renderList();
   }
 

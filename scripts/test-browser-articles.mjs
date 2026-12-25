@@ -396,6 +396,7 @@ try {
   await press('[data-publish-actions]', '发布 3 项');
   await until(text('[data-publish-alert]') + " === '删除文章需要最近 12 小时内登录过：请点「重新登录」，回来后再发布。没有提交。'", 'refused for a stale sign-in', 15_000);
   assert.equal(appGitHub.commits.length, commitsBeforeDelete, 'nothing committed');
+  assert.equal(await evaluate("document.querySelectorAll('[data-publish-items] .console-check-flag').length"), 0, 'said once, above the list');
   session.signedInHoursAgo = 0;
   await press('[data-publish-actions]', '重新登录');
   await until(`location.hash === '#articles' && ${shown('[data-articles-editor]')}`, 'back in 文章 after signing in again', 15_000);
