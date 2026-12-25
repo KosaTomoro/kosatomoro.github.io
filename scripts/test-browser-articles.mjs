@@ -147,8 +147,11 @@ try {
   const dialogOpen = "document.querySelector('[data-confirm-dialog]').open";
   async function answer(choice, label) {
     await until(dialogOpen, `the question before ${label}`);
+    // The page gets the answer with the dialog's close event, a moment after it closes: a question asked at once, as
+    // only a test can, would be answered by that event.
+    await evaluate("(() => { window.answered = false; document.querySelector('[data-confirm-dialog]').addEventListener('close', () => { window.answered = true; }, { once: true }); })()");
     await click(choice === 'yes' ? '[data-confirm-action]' : '[data-confirm-cancel]');
-    await until(`!${dialogOpen}`, `the answer to the question before ${label}`);
+    await until(`window.answered && !${dialogOpen}`, `the answer to the question before ${label}`);
   }
   async function undoNewest(label) {
     await open('/ideas/admin/#history');
