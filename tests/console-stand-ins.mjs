@@ -350,11 +350,18 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
     if (/query ConsoleRead/.test(query)) {
       const tip = head();
       const target = { oid: tip.oid, history: { nodes: [...commits].reverse().slice(0, 30).map((commit) => ({ oid: commit.oid, message: commit.message })) } };
+      // file(path:) for a path the commit lacks answers null and, beside the rest of the data, a NOT_FOUND error on that
+      // field: a file and a folder alike.
+      const errors = [];
+      const absent = (key, path) => {
+        errors.push({ type: 'NOT_FOUND', path: ['repository', 'ref', 'target', key], message: `Could not resolve file for path '${path}'.` });
+        return null;
+      };
       for (const [key, path] of Object.entries(variables)) {
-        if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: textOf(tip.tree.get(path)), isTruncated: false } } : null;
+        if (/^f\d+$/.test(key)) target[key] = tip.tree.has(path) ? { object: { text: textOf(tip.tree.get(path)), isTruncated: false } } : absent(key, path);
       }
-      // A folder's files, one level down, as GitHub's tree entries (a folder below shows as a tree); null when the folder
-      // does not exist. The Phase 3 function asks for one as $folder, the current one for each as $d0, $d1…
+      // A folder's files, one level down, as GitHub's tree entries (a folder below shows as a tree); missing as a file is
+      // when the folder does not exist. The Phase 3 function asks for one as $folder, the current one for each as $d0, $d1…
       for (const [key, folder] of Object.entries(variables)) {
         if (key !== 'folder' && !/^d\d+$/.test(key)) continue;
         const prefix = `${folder}/`;
@@ -365,9 +372,16 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
           if (rest.includes('/')) names.set(rest.split('/')[0], { name: rest.split('/')[0], type: 'tree', object: {} });
           else names.set(rest, { name: rest, type: 'blob', object: { byteSize: Buffer.byteLength(value) } });
         }
-        target[key] = names.size ? { object: { entries: [...names.values()] } } : null;
+        target[key] = names.size ? { object: { entries: [...names.values()] } } : absent(key, folder);
       }
-      return json(200, repo({ ref: variables.ref === 'refs/heads/main' && variables.owner === owner && variables.name === name ? { target } : null }));
+      // A repository or branch it lacks is another matter: no commit to look in, so no field errors.
+      if (variables.owner !== owner || variables.name !== name) {
+        return json(200, { data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message: `Could not resolve to a Repository with the name '${variables.owner}/${variables.name}'.` }] });
+      }
+      if (variables.ref !== 'refs/heads/main') return json(200, repo({ ref: null }));
+      // A test's own answer in place of this one, made from the commit's fields.
+      if (state.readFault) return json(200, state.readFault(target));
+      return json(200, { ...repo({ ref: { target } }), ...(errors.length ? { errors } : {}) });
     }
     if (/query ConsoleFolders/.test(query)) {
       // Each folder at a commit, one level down, with each file's blob id; null for a folder the commit lacks.

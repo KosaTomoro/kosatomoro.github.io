@@ -7,11 +7,16 @@
 export type GitHubCode =
   | 'unavailable' | 'key_invalid' | 'app_refused' | 'not_installed' | 'not_permitted' | 'rule_refused' | 'moved' | 'refused';
 
+/** For the function's log: the step that failed and GitHub's error type (or HTTP status), never its text. */
+export type GitHubStep = { step: string; type?: string };
+
 export class GitHubError extends Error {
   code: GitHubCode;
-  constructor(code: GitHubCode) {
+  at?: GitHubStep;
+  constructor(code: GitHubCode, at?: GitHubStep) {
     super(code);
     this.code = code;
+    this.at = at;
   }
 }
 
@@ -163,21 +168,36 @@ export function createGitHub(config: GitHubConfig) {
     return value;
   }
 
-  type GraphQLError = { type?: string; message?: string };
-  async function graphql<T>(accessToken: string, query: string, variables: Record<string, unknown>): Promise<T> {
-    const response = await call('POST', '/graphql', accessToken, { query, variables });
-    if (response.status === 401) throw new GitHubError('app_refused');
-    if (response.status === 403) throw new GitHubError('not_permitted');
-    if (!response.ok) throw new GitHubError('refused');
-    const { data, errors } = await json<{ data?: T; errors?: GraphQLError[] }>(response);
-    if (errors?.length) {
-      const text = errors.map((error) => `${error.type ?? ''} ${error.message ?? ''}`).join('\n');
-      if (/expected branch to point to|STALE_DATA/i.test(text)) throw new GitHubError('moved');
-      if (/rule violation|repository rule|protected branch|pull request|GH013/i.test(text)) throw new GitHubError('rule_refused');
-      if (/FORBIDDEN|not accessible by integration|permission/i.test(text)) throw new GitHubError('not_permitted');
-      throw new GitHubError('refused');
+  type GraphQLError = { type?: string; message?: string; path?: (string | number)[] };
+  /**
+   * The query's data. Any error stops it, but one: a field named in `mayBeMissing` (its path, dotted) that GitHub
+   * reports as NOT_FOUND. GitHub answers a path a commit does not have that way, with null in the data.
+   */
+  async function graphql<T>(accessToken: string, query: string, variables: Record<string, unknown>, mayBeMissing: readonly string[] = []): Promise<T> {
+    const step = query.match(/(?:query|mutation) (\w+)/)?.[1] ?? 'GraphQL';
+    const failed = (code: GitHubCode, type?: string) => new GitHubError(code, { step, type });
+    let response: Response;
+    let answer: { data?: T; errors?: GraphQLError[] };
+    try {
+      response = await call('POST', '/graphql', accessToken, { query, variables });
+      if (response.status === 401) throw new GitHubError('app_refused');
+      if (response.status === 403) throw new GitHubError('not_permitted');
+      if (!response.ok) throw new GitHubError('refused');
+      answer = await json(response);
+    } catch (error) {
+      throw error instanceof GitHubError ? failed(error.code) : error;
     }
-    if (!data) throw new GitHubError('refused');
+    const { data } = answer;
+    const errors = (answer.errors ?? []).filter((error) => !(error.type === 'NOT_FOUND' && mayBeMissing.includes(error.path?.join('.') ?? '')));
+    if (errors.length) {
+      const text = errors.map((error) => `${error.type ?? ''} ${error.message ?? ''}`).join('\n');
+      const type = /^[A-Z_]{1,40}$/.test(errors[0].type ?? '') ? errors[0].type : 'untyped';
+      if (/expected branch to point to|STALE_DATA/i.test(text)) throw failed('moved', type);
+      if (/rule violation|repository rule|protected branch|pull request|GH013/i.test(text)) throw failed('rule_refused', type);
+      if (/FORBIDDEN|not accessible by integration|permission/i.test(text)) throw failed('not_permitted', type);
+      throw failed('refused', type);
+    }
+    if (!data) throw failed('refused', 'no_data');
     return data;
   }
 
@@ -209,9 +229,9 @@ export function createGitHub(config: GitHubConfig) {
     const data = await graphql<Data>(accessToken, query, {
       owner, name, ref: `refs/heads/${config.branch}`, ...Object.fromEntries(paths.map((path, index) => [`f${index}`, path])),
       ...Object.fromEntries(listed.map((folder, index) => [`d${index}`, folder])),
-    });
+    }, [...paths.map((_, index) => `repository.ref.target.f${index}`), ...listed.map((_, index) => `repository.ref.target.d${index}`)]);
     const target = data.repository?.ref?.target;
-    if (!target?.oid) throw new GitHubError('refused');
+    if (!target?.oid) throw new GitHubError('refused', { step: 'ConsoleRead', type: 'no_branch' });
     const files: Record<string, string | null> = {};
     paths.forEach((path, index) => {
       const file = target[`f${index}`] as File;
@@ -302,8 +322,9 @@ export function createGitHub(config: GitHubConfig) {
   /** A file's bytes by the id of its contents, whatever its size (the REST blobs API answers base64). */
   async function blob(accessToken: string, oid: string): Promise<Uint8Array> {
     const response = await call('GET', `/repos/${config.repository}/git/blobs/${oid}`, accessToken);
-    if (response.status === 403) throw new GitHubError('not_permitted');
-    if (!response.ok) throw new GitHubError('refused');
+    const at = { step: 'Blob', type: `HTTP_${response.status}` };
+    if (response.status === 403) throw new GitHubError('not_permitted', at);
+    if (!response.ok) throw new GitHubError('refused', at);
     const value = await json<{ content?: string; encoding?: string }>(response);
     if (value.encoding !== 'base64' || typeof value.content !== 'string') throw new GitHubError('refused');
     try {

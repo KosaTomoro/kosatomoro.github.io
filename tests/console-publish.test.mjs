@@ -62,7 +62,7 @@ const profile = {
 };
 const oldAvatar = { jpg: jpeg(400, 400, 900), webp: webp(400, 400, { length: 700 }), avif: Buffer.from('stand-in avif bytes') };
 
-function world({ env = {}, allowedPaths, phase = 5 } = {}) {
+function world({ env = {}, allowedPaths, phase = 5, postImages = true } = {}) {
   // One clock for the database, the function and GitHub, so a test can let minutes pass.
   const clock = { offset: 0 };
   const now = () => Date.now() + clock.offset;
@@ -81,7 +81,7 @@ function world({ env = {}, allowedPaths, phase = 5 } = {}) {
       'public/images/avatar.jpg': oldAvatar.jpg,
       'public/images/avatar.webp': oldAvatar.webp,
       'public/images/avatar.avif': oldAvatar.avif,
-      'public/images/posts/first-post/figure.png': Buffer.from('a post image'),
+      ...(postImages ? { 'public/images/posts/first-post/figure.png': Buffer.from('a post image') } : {}),
       'src/content/blog/first-post.md': '---\ntitle: "First"\ndescription: "First"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: false\n---\n\nText\n',
       'src/content/blog/unpublished-post.md': '---\ntitle: "Later"\ndescription: "Later"\ndate: "2026-01-01"\ncategory: 技术\ntags: []\ndraft: true\n---\n\nText\n',
       'src/data/tags.json': '{\n  "职业思考": {\n    "name": "Career",\n    "slug": "career"\n  }\n}\n',
@@ -1369,4 +1369,64 @@ test('an article needs the Phase 5 database and an address: an invalid slug neve
   assert.equal(huge.status, 200, 'an article as long as the rules allow fits in its draft');
   assert.equal(big.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'video', p_key: 'Vid000000Z9', p_data: { pad: 'x'.repeat(20_000) }, p_base: null, p_revision: null }).body.code, '23514', 'other drafts stay small');
   assert.equal(big.db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: 'page', p_data: { slug: 'page', zh: null, en: null }, p_base: null, p_revision: null }).body.code, '23514', 'a reserved address');
+});
+
+test('a main with no article images folder, as the site\'s had none: an article opens, publishes and is undone', async () => {
+  const w = world({ postImages: false });
+  assert.ok(![...w.github.head().tree.keys()].some((path) => path.startsWith('public/images/posts/')));
+  const opened = await w.call({ action: 'article', slug: 'first-post' });
+  assert.deepEqual([opened.status, opened.body.article, opened.body.images], [200, w.mainArticle('first-post'), []], opened.text);
+  assert.deepEqual((await w.call({ action: 'article', slug: 'not-there' })).body.article, { slug: 'not-there', zh: null, en: null }, 'neither file is there');
+  const main = w.mainArticle('first-post');
+  const edited = await w.publish([w.draftArticle({ ...main, zh: main.zh.replace('description: "First"', 'description: "Edited"') }, main)]);
+  assert.equal(edited.status, 200, edited.text);
+  const picture = w.uploadPost('fresh-post', webp(300, 200, { length: 200 }));
+  const added = await w.publish([w.draftArticle({ slug: 'fresh-post', zh: zhArticle({}, `\n![一张图](${picture})\n`), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  assert.ok(w.github.head().tree.has(`public${picture}`));
+  for (const publish of [added, edited]) {
+    const undone = await w.call({ action: 'undo', publishId: publish.publishId });
+    assert.equal(undone.status, 200, undone.text);
+  }
+  assert.deepEqual(w.mainArticle('first-post'), main);
+  assert.equal(w.github.head().tree.has('src/content/blog/fresh-post.md'), false);
+});
+
+test('only a path the commit lacks reads as missing: other errors, a missing repository or branch stop, and the log names where', async () => {
+  const w = world();
+  const draft = w.draftArticle({ slug: 'fresh-post', zh: zhArticle(), en: null });
+  const private_ = 'private words from GitHub';
+  const failing = (type, ...path) => (target) => ({ data: { repository: { ref: { target } } }, errors: [{ type, path, message: private_ }] });
+  const faults = [
+    ['the repository is not there', () => ({ data: { repository: null }, errors: [{ type: 'NOT_FOUND', path: ['repository'], message: private_ }] }), 'NOT_FOUND'],
+    ['the branch is not there', () => ({ data: { repository: { ref: null } } }), 'no_branch'],
+    ['another error on a field that may be missing', failing('INTERNAL', 'repository', 'ref', 'target', 'd0'), 'INTERNAL'],
+    ['NOT_FOUND on a field that was not asked for as a path', failing('NOT_FOUND', 'repository', 'ref', 'target', 'history'), 'NOT_FOUND'],
+    ['another error beside a missing path', (target) => ({ data: { repository: { ref: { target } } }, errors: [
+      { type: 'NOT_FOUND', path: ['repository', 'ref', 'target', 'd0'], message: private_ }, { type: 'RATE_LIMITED', message: private_ },
+    ] }), 'RATE_LIMITED'],
+    ['an error without a type GitHub would give', failing(private_, 'repository'), 'untyped'],
+  ];
+  const publishId = crypto.randomUUID();
+  for (const [name, fault, type] of faults) {
+    w.github.state.readFault = fault;
+    const answer = await w.publish([draft], publishId);
+    assert.deepEqual([answer.status, answer.body], [502, { ok: false, error: 'github_refused' }], name);
+    assert.deepEqual(w.logs.at(-1), { action: 'publish', outcome: 'github_refused', step: 'ConsoleRead', type }, name);
+    assert.deepEqual([w.db.publishes[0].status, w.db.publishes[0].reason, w.db.drafts.length, w.consoleCommits().length], ['failed', 'github_refused', 1, 0], name);
+  }
+  // status answers ok with a problem, so the step is logged beside it.
+  assert.equal((await w.call({ action: 'status' })).body.problem, 'github_refused');
+  assert.deepEqual(w.logs.at(-2), { action: 'status', outcome: 'github_refused', step: 'ConsoleRead', type: 'untyped' });
+  w.github.state.readFault = null;
+  // A refusal at the commit is told apart from one at a read.
+  w.github.state.refuseRules = true;
+  assert.equal((await w.publish([draft], publishId)).body.error, 'rule_refused');
+  assert.deepEqual(w.logs.at(-1), { action: 'publish', outcome: 'rule_refused', step: 'ConsoleCommit', type: 'UNPROCESSABLE' });
+  w.github.state.refuseRules = false;
+  // The draft of a publish that failed publishes as it is.
+  const retried = await w.publish([draft], publishId);
+  assert.equal(retried.status, 200, retried.text);
+  assert.equal(w.consoleCommits().length, 1);
+  assert.equal(JSON.stringify(w.logs).includes(private_), false, 'GitHub\'s text is never logged');
 });

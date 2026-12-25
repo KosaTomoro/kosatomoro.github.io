@@ -14,7 +14,7 @@ import {
   applyArticles, articleImages, articleKey, articlePaths, goalsAfter, libraryFrom, parseTags, siteProblems, summarize, tagsText, undoArticle,
   type ArticleChange, type ArticleDraft,
 } from './articles.ts';
-import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode } from './github.ts';
+import { createGitHub, GitHubError, toBase64, type CommitFile, type GitHub, type GitHubCode, type GitHubStep } from './github.ts';
 import { checkAvatar, checkCover, checkPostImage } from './images.ts';
 import { checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, type LifeItem, type Profile, type Video } from '../_shared/content-schema.ts';
 
@@ -57,6 +57,8 @@ class Stop extends Error {
   keys: string[];
   detail?: string;
   commit?: string;
+  /** Where GitHub refused, for the log only. */
+  at?: GitHubStep;
   constructor(code: Code, keys: string[] = [], detail?: string) {
     super(code);
     this.code = code;
@@ -79,8 +81,13 @@ const fromGitHub: Record<GitHubCode, Code> = {
   unavailable: 'github_unavailable', refused: 'github_refused', moved: 'main_busy', key_invalid: 'key_invalid',
   app_refused: 'app_refused', not_installed: 'not_installed', not_permitted: 'not_permitted', rule_refused: 'rule_refused',
 };
-const toStop = (error: unknown) =>
-  error instanceof Stop ? error : error instanceof GitHubError ? new Stop(fromGitHub[error.code]) : new Stop('supabase_unavailable');
+const toStop = (error: unknown) => {
+  if (error instanceof Stop) return error;
+  if (!(error instanceof GitHubError)) return new Stop('supabase_unavailable');
+  const stop = new Stop(fromGitHub[error.code]);
+  stop.at = error.at;
+  return stop;
+};
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const recordColumns = 'id,status,items,drafts,base_sha,commit_sha,revert_sha,undo_base_sha,reason,rerun_at,created_at,updated_at';
@@ -366,8 +373,10 @@ export function createHandler(options: HandlerOptions) {
         ...writing,
       };
     } catch (error) {
-      if (error instanceof GitHubError) return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code], version };
-      throw error;
+      if (!(error instanceof GitHubError)) throw error;
+      // The answer says ok, so the step that failed is logged here.
+      log({ action: 'status', outcome: fromGitHub[error.code], ...error.at });
+      return { ok: true, configured: true, ready: false, problem: fromGitHub[error.code], version };
     }
   }
 
@@ -848,8 +857,8 @@ export function createHandler(options: HandlerOptions) {
       });
     }
     let action = 'unknown';
-    const reply = (status: number, body: Record<string, unknown>) => {
-      log({ action, outcome: body.ok ? 'ok' : String(body.error) });
+    const reply = (status: number, body: Record<string, unknown>, at?: GitHubStep) => {
+      log({ action, outcome: body.ok ? 'ok' : String(body.error), ...at });
       return new Response(JSON.stringify(body), {
         status, headers: { ...cors, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
       });
@@ -859,7 +868,7 @@ export function createHandler(options: HandlerOptions) {
       ...(stop.keys.length ? { keys: [...new Set(stop.keys)] } : {}),
       ...(stop.detail ? { detail: stop.detail } : {}),
       ...(stop.commit ? { commit: stop.commit } : {}),
-    });
+    }, stop.at);
     try {
       if (!allowed) throw new Stop('origin_refused');
       if (request.method !== 'POST') throw new Stop('method_not_allowed');
