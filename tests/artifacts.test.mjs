@@ -8,7 +8,8 @@ import { inlineHashes } from '../scripts/csp.mjs';
 import { site } from '../src/config.ts';
 // What each page should show comes from the content itself (tests/content.mjs), so editing content never means
 // editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
-import { curiosities, englishTagSlug, escapeHtml, experience, hasHeadings, hidden, lifeList, monthLabel, plainLines, posts, profile, shanghaiMidnight, translations, videos } from './content.mjs';
+import { curiosities, englishTagSlug, escapeHtml, experience, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords } from './content.mjs';
+import { escapeAttribute, normalizeUri, renderMarkdown } from '../src/lib/article-markdown.ts';
 
 const dist = resolve('dist');
 const read = (path) => readFileSync(join(dist, path), 'utf8');
@@ -30,6 +31,13 @@ const articlePages = () => [
   ...posts.map((post) => ({ file: `blog/${post.slug}/index.html`, entry: post, source: post, prefix: '' })),
   ...translations.map((entry) => ({ file: `en/blog/${entry.slug}/index.html`, entry, source: entry.source, prefix: '/en' })),
 ];
+// The owner's own words about articles, which any page listing them may show: titles, descriptions and tags (with their
+// English names). A check for text that must not be on a page (retired text, an old or local address) looks at the page
+// without them, so an article that happens to say "localhost:" or "感谢阅读。" never fails the build.
+const englishTagName = (tag) => tagNames[tag]?.name ?? tag;
+const ownerWords = () => [...posts, ...translations].flatMap((entry) => [entry.data.title, entry.data.description, ...(entry.source ?? entry).data.tags.flatMap((tag) => [tag, englishTagName(tag)])]);
+// Retired content stays gone, unless an article published now carries it (the owner may write about it again).
+const retired = (pattern) => ![...posts, ...translations].some((entry) => pattern.test(`${entry.slug}\n${entry.data.title}\n${entry.data.description}\n${entry.body}`));
 
 test('all internal links, in-page anchors, local assets and alternates resolve', () => checkLinks(dist));
 
@@ -46,14 +54,23 @@ test('every published article shows its own title, date, links and text', () => 
     assert.ok(html.includes(`<h1 data-pagefind-meta="title">${escapeHtml(entry.data.title)}</h1>`), `${file}: its own title`);
     assert.ok(html.includes(`data-pagefind-meta="description">${escapeHtml(entry.data.description)}</p>`), `${file}: its own description`);
     assert.ok(html.includes(`datetime="${source.data.date}"`), `${file}: its date`);
-    for (const [, url] of entry.body.matchAll(/\]\((https?:\/\/[^)\s]+)/g)) assert.ok(html.includes(`href="${escapeHtml(url)}"`), `${file}: a link to ${url}`);
+    // Its web links, written as Markdown writes an address (characters outside an address percent-encoded); one in code
+    // is no link, which the console's own reading of the body (src/lib/article-markdown.ts) tells.
+    const links = new Set(renderMarkdown(entry.body).links.map((link) => link.href));
+    for (const [, url] of entry.body.matchAll(/\]\((https?:\/\/[^)\s]+)/g)) {
+      if (links.has(url)) assert.ok(html.includes(`href="${escapeAttribute(normalizeUri(url))}"`), `${file}: a link to ${url}`);
+    }
+    const text = pageText(proseOf(html));
     const lines = plainLines(entry.body);
-    for (const line of new Set([lines[0], lines.at(-1)].filter(Boolean))) assert.ok(html.includes(escapeHtml(line)), `${file}: the text “${line.slice(0, 40)}…”`);
-    assert.match(html, hasHeadings(entry.body) ? /class="article-content has-toc"/ : /class="article-content"/, `${file}: contents exactly when the article has headings`);
+    for (const line of new Set([lines[0], lines.at(-1)].filter(Boolean))) assert.ok(text.includes(line.replace(/\s+/g, ' ')), `${file}: the text “${line.slice(0, 40)}…”`);
+    // The contents appear exactly when the body has h2 or h3 headings (the footnotes' hidden one aside).
+    const headings = /<h[23] id="(?!footnote-label")/.test(proseOf(html));
+    assert.match(html, headings ? /class="article-content has-toc"/ : /class="article-content"/, `${file}: contents exactly when the article has headings`);
     assert.match(html, /<body class="article-page">/);
-    if (hasHeadings(entry.body)) assert.ok(html.indexOf('class="article-toc"') < html.indexOf('class="article-reading"'), `${file}: the contents precede the reading column`);
-    assert.doesNotMatch(html, prefix ? /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/ : /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
-    assert.equal(count(html, prefix ? 'Back to all posts' : '返回文章列表'), 1, `${file}: one way back to the list`);
+    if (headings) assert.ok(html.indexOf('class="article-toc"') < html.indexOf('class="article-reading"'), `${file}: the contents precede the reading column`);
+    const chrome = withoutArticle(html, entry, (source.data.tags ?? []).flatMap((tag) => [tag, englishTagName(tag)]));
+    assert.doesNotMatch(chrome, prefix ? /class="article-end"|class="post-navigation"|Thank you for reading.|Subscribe via RSS/ : /class="article-end"|class="post-navigation"|感谢阅读。|订阅后续文章/);
+    assert.equal(count(chrome, prefix ? 'Back to all posts' : '返回文章列表'), 1, `${file}: one way back to the list`);
     assert.ok(blogs[prefix].includes(`href="${prefix}/blog/${entry.slug}/"`), `${file}: listed on the blog`);
     assert.ok(read(`${prefix.slice(1)}${prefix ? '/' : ''}rss.xml`).includes(`https://kosatomoro.space${prefix}/blog/${entry.slug}/`), `${file}: in its feed`);
   }
@@ -178,9 +195,11 @@ test('site metadata and feeds use the production origin', () => {
     assert.match(html, /name="description"/);
     // The Ideas pages carry the Supabase origin from the environment, and ideas-config.ts accepts a local one
     // for tests; the deployed build's origin is checked above. The console's policy names the same origin.
-    assert.doesNotMatch(html.replace(/\sdata-url="[^"]*"/, '').replace(/connect-src [^;"]*/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
+    // An article's own words (its body, title, description, tags) may name such an address; the page around them may not.
+    const own = withoutWords(html.replace(/(<div class="prose"[^>]*>)[\s\S]*(<div class="article-bottom")/, '$1$2'), ownerWords());
+    assert.doesNotMatch(own.replace(/\sdata-url="[^"]*"/, '').replace(/connect-src [^;"]*/, ''), /zhihuijie1\.github\.io|localhost:|127\.0\.0\.1:/, `${file}: old or local origin`);
   }
-  assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
+  if (retired(/short-link-sharding|短链接分库分表技术方案/)) assert.doesNotMatch(read('rss.xml'), /short-link-sharding|短链接分库分表技术方案/);
   // One item per published article, dated midnight of its day in Shanghai.
   for (const [feed, entries] of [['rss.xml', posts], ['en/rss.xml', translations]]) {
     const xml = read(feed);
@@ -193,7 +212,7 @@ test('site metadata and feeds use the production origin', () => {
   }
   assert.match(read('rss.xml'), /<link>https:\/\/kosatomoro\.space\/zh\/<\/link>/);
   assert.match(read('en/rss.xml'), /<link>https:\/\/kosatomoro\.space\/en\/<\/link>/);
-  assert.doesNotMatch(read('sitemap-0.xml'), /short-link-sharding/);
+  if (retired(/short-link-sharding/)) assert.doesNotMatch(read('sitemap-0.xml'), /short-link-sharding/);
   assert.match(read('robots.txt'), /https:\/\/kosatomoro\.space\/sitemap-index.xml/);
 });
 
@@ -344,6 +363,7 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
     assert.match(read('en/rss.xml'), new RegExp(`https://kosatomoro.space/en/blog/${slug}/`));
   }
   for (const prefix of ['', 'en/']) {
+    if (!retired(/short-link-sharding|短链接分库分表技术方案|Sharding a URL Shortener/)) break;
     assert.ok(!existsSync(join(dist, `${prefix}blog/short-link-sharding/index.html`)));
     for (const path of [`${prefix}blog/index.html`, `${prefix}archive/index.html`, `${prefix}tags/index.html`, `${prefix}rss.xml`]) {
       assert.doesNotMatch(read(path), /short-link-sharding|短链接分库分表技术方案|Sharding a URL Shortener/);
@@ -409,8 +429,8 @@ test('List100 lists finished entries first and numbers rows by position', () => 
 
 test('primary listing pages open directly on their controls or content', () => {
   for (const prefix of ['', 'en/']) {
-    const blog = read(`${prefix}blog/index.html`);
-    const archive = read(`${prefix}archive/index.html`);
+    const blog = withoutWords(read(`${prefix}blog/index.html`), ownerWords());
+    const archive = withoutWords(read(`${prefix}archive/index.html`), ownerWords());
     assert.doesNotMatch(blog, /class="page-heading"|文字与思考|WRITING &amp; REFLECTIONS|关于技术的探索|Notes on building things/);
     assert.doesNotMatch(archive, /class="page-heading"|按时间整理|OVER THE YEARS|慢慢记录，留下走过的路|A small record of thoughts/);
   }
@@ -421,21 +441,45 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
   const weight = (page, without = []) => {
     const html = read(page);
     const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
-    const own = [...without].sort((a, b) => b.length - a.length).reduce((text, words) => text.replaceAll(escapeHtml(words), '').replaceAll(words, ''), html);
+    const own = withoutWords(html, without);
     return gzipSync(own).length + assets.reduce((sum, asset) => sum + gzip(asset), 0);
   };
-  // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom.
-  const budgets = { 'en/blog/index.html': 14_000, 'en/list-100/index.html': 14_000 };
-  for (const { file } of articlePages()) budgets[file] = 26_000;
-  for (const [page, budget] of Object.entries(budgets)) assert.ok(weight(page) <= budget, `${page} weighs ${weight(page)} B gzip, over its ${budget} B budget`);
+  // Gzip bytes of the HTML plus its own stylesheets and scripts, images excluded, with headroom. Every page that shows
+  // words the owner writes in the console is held twice: its template to a budget without those words (so the page
+  // around them stays light), and the whole page to a ceiling that the longest content the rules allow fits under
+  // (content-schema.ts's limits, measured by scripts/test-content.mjs on its largest fixtures), so ordinary content can
+  // never stop its own publish. A list grows with its entries, so its budget and ceiling do too.
+  const goalWords = lifeList.flatMap((goal) => [goal.title.zh, goal.title.en, goal.description?.zh, goal.description?.en]);
+  const rowWords = ownerWords();
+  // The English blog: every published translation is a row.
+  const blog = 'en/blog/index.html';
+  assert.ok(weight(blog, rowWords) <= 12_500 + 150 * translations.length, `${blog} weighs ${weight(blog, rowWords)} B gzip without the articles' words, over its ${12_500 + 150 * translations.length} B budget`);
+  assert.ok(weight(blog) <= 14_000 + 2_000 * translations.length, `${blog} weighs ${weight(blog)} B gzip, over its ${14_000 + 2_000 * translations.length} B ceiling`);
+  // The English List100: every visible goal is a row, with a title and an optional description.
+  const list = 'en/list-100/index.html';
+  assert.ok(weight(list, goalWords) <= 11_500 + 60 * lifeList.length, `${list} weighs ${weight(list, goalWords)} B gzip without the goals' words, over its ${11_500 + 60 * lifeList.length} B budget`);
+  assert.ok(weight(list) <= 14_000 + 1_800 * lifeList.length, `${list} weighs ${weight(list)} B gzip, over its ${14_000 + 1_800 * lifeList.length} B ceiling`);
+  // Each article page: without the article's words (its body, contents, title, description and tags) within the budget;
+  // whole, within a ceiling an article of the longest allowed body (60,000 characters in Chinese, 120,000 in English)
+  // fits under.
+  for (const { file, entry, source, prefix } of articlePages()) {
+    const html = read(file);
+    const bare = withoutArticle(html, entry, (source.data.tags ?? []).flatMap((tag) => [tag, englishTagName(tag)]));
+    const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
+    const template = gzipSync(bare).length + assets.reduce((sum, asset) => sum + gzip(asset), 0);
+    assert.ok(template <= 20_000, `${file} weighs ${template} B gzip without the article's words, over its 20000 B budget`);
+    const ceiling = prefix ? 400_000 : 200_000;
+    assert.ok(weight(file) <= ceiling, `${file} weighs ${weight(file)} B gzip, over its ${ceiling} B ceiling`);
+  }
   // The home pages: the words the owner edits from the console are bounded by the content rules (content-schema.ts),
-  // so the template is held to its budget without them, and the whole page to a ceiling the largest profile fits under.
+  // so the template is held to its budget without them (the profile's, and the three recent articles'), and the whole
+  // page to a ceiling the largest profile and three of the longest articles fit under.
   // Otherwise a longer introduction would stop its own publish.
   for (const [page, locale] of [['index.html', 'en'], ['zh/index.html', 'zh']]) {
     const words = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
-      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role])];
-    assert.ok(weight(page, words) <= 13_500, `${page} weighs ${weight(page, words)} B gzip without the profile's words, over its 13500 B budget`);
-    assert.ok(weight(page) <= 16_500, `${page} weighs ${weight(page)} B gzip, over its 16500 B ceiling`);
+      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords];
+    assert.ok(weight(page, words) <= 13_500, `${page} weighs ${weight(page, words)} B gzip without the profile's and the articles' words, over its 13500 B budget`);
+    assert.ok(weight(page) <= 22_000, `${page} weighs ${weight(page)} B gzip, over its 22000 B ceiling`);
   }
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
