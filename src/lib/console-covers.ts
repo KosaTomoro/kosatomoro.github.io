@@ -303,8 +303,10 @@ export async function forgetUploads(client: SupabaseClient, paths: string[]) {
  * left by a draft deleted for good, by a link changed to another video, by an avatar replaced before its draft was
  * saved, or by a publish that could not remove what it put on main. The hour leaves alone a picture just uploaded in
  * another tab, whose draft this page may not have read yet. `named` holds bucket paths: covers/<name>, avatars/<name>.
+ * `kept` holds the article folders (posts/<slug>) nothing is taken from: an article's picture stays while it can still
+ * be wanted, whether or not the saved text shows it just now.
  */
-export async function sweepUploads(client: SupabaseClient, named: ReadonlySet<string>) {
+export async function sweepUploads(client: SupabaseClient, named: ReadonlySet<string>, kept: ReadonlySet<string> = new Set()) {
   const folders: string[] = ['covers', 'avatars'];
   // An article's images wait in a folder of their own, posts/<slug>/, which Storage lists as an entry without an id.
   try {
@@ -312,6 +314,7 @@ export async function sweepUploads(client: SupabaseClient, named: ReadonlySet<st
     for (const entry of data ?? []) if (entry.name && entry.id === null) folders.push(`posts/${entry.name}`);
   } catch {}
   for (const folder of folders) {
+    if (kept.has(folder)) continue;
     try {
       const { data, error } = await client.storage.from(bucket).list(folder, { limit: 1000 });
       if (error || !data) continue;

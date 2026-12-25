@@ -14,6 +14,7 @@ import {
   buildSite, chromePath, fixtureCover, fixtureMain, open as openPage, press as pressed, shown, signIn, startChrome, startSupabase, text, wait,
 } from '../tests/browser-kit.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
+import { freshPage, lossChecks } from '../tests/article-loss-checks.mjs';
 
 if (!chromePath) {
   if (process.env.CI) throw new Error('The browser test needs Chrome or Chromium in CI; set CHROME_PATH.');
@@ -98,8 +99,15 @@ try {
   const oldFunction = create;
   chrome = await startChrome(join(site.work, 'chrome-profile'));
   const { send, evaluate, until } = chrome;
+  // What the checks of lost writing hold back or fail of the console's requests to Supabase.
+  const holds = [];
   chrome.on('Fetch.requestPaused', ({ requestId, request }) => {
     const url = new URL(request.url);
+    if (request.url.startsWith(supabase.url)) {
+      const hold = request.method !== 'OPTIONS' && holds.find((item) => item.match(url.pathname, request.postData ?? ''));
+      if (hold?.fail) return void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
+      return void setTimeout(() => void send('Fetch.continueRequest', { requestId }), hold ? hold.ms : 0);
+    }
     if (url.hostname === 'api.github.com') github.reads.push(url.pathname + url.search);
     const answer = url.hostname === 'kosatomoro.space' ? siteAnswer() : githubAnswer(url);
     void send('Fetch.fulfillRequest', {
@@ -461,16 +469,26 @@ try {
     await click('[data-article-close]');
   }
 
-  // 9. Article images no draft names leave the private bucket once they are an hour old; a recent one stays.
+  // 9. Article images of no article with a draft leave the private bucket once they are an hour old; a recent one stays.
   const orphanPost = (name, age) => consoleDatabase.uploads.set(name, { bytes: Buffer.from(fixtureCover), type: 'image/webp', id: crypto.randomUUID(), created: hoursAgo(age) });
-  orphanPost('posts/console-new/aaaaaaaaaaaa.webp', 2);
-  orphanPost('posts/console-new/bbbbbbbbbbbb.webp', 0.1);
+  orphanPost('posts/no-draft-post/aaaaaaaaaaaa.webp', 2);
+  orphanPost('posts/no-draft-post/bbbbbbbbbbbb.webp', 0.1);
   await open('/ideas/admin/#articles');
   await until(shown('[data-articles-editor]'), '文章');
-  await waitFor(() => !consoleDatabase.uploads.has('posts/console-new/aaaaaaaaaaaa.webp'), 'the old one swept');
-  assert.ok(consoleDatabase.uploads.has('posts/console-new/bbbbbbbbbbbb.webp'), 'a recent one stays');
+  await waitFor(() => !consoleDatabase.uploads.has('posts/no-draft-post/aaaaaaaaaaaa.webp'), 'the old one swept');
+  assert.ok(consoleDatabase.uploads.has('posts/no-draft-post/bbbbbbbbbbbb.webp'), 'a recent one stays');
 
-  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; and orphaned article images swept.');
+  // 10. What could lose the owner's writing or pictures (tests/article-loss-checks.mjs), each on a fresh page.
+  await send('Fetch.enable', { patterns: ['https://api.github.com/*', 'https://kosatomoro.space/*', `${supabase.url}/*`].map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
+  const context = {
+    open, evaluate, until, click, type, value, waitFor, answer, undoNewest, picture, shown, text, consoleDatabase, appGitHub, holds,
+  };
+  for (const [label, check] of lossChecks) {
+    await freshPage(context);
+    await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
+  }
+
+  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing.');
 } finally {
   await chrome?.close();
   supabase.close();

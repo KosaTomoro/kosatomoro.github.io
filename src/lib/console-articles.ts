@@ -18,7 +18,7 @@ import {
 } from './console-rules/article-files.ts';
 import { categories } from './console-rules/categories.ts';
 import { charCount, isPostSlug, limits, type TagName } from './console-rules/content-schema.ts';
-import { dataAddress, encodePostImage, forgetUploads, postImageName, previewUpload, uploadImage } from './console-covers';
+import { dataAddress, encodePostImage, postImageName, previewUpload, uploadImage } from './console-covers';
 import { readFileAt, readFileHistory, type FileCommit, type ReadError } from './console-github';
 import { el, formatter, rove } from './console-dom';
 import type { PendingChange } from './console-curiosities';
@@ -53,10 +53,10 @@ type Session = {
   main: MainArticle | null;
   mainImages: string[];
   draftId: string; revision: number | null; base: MainArticle | null; working: ArticleData;
-  dirty: boolean; saving: Promise<void> | null; again: boolean; failed: boolean; conflict: boolean; savedAt: number | null;
+  dirty: boolean; saving: Promise<void> | null; failed: boolean; conflict: boolean; savedAt: number | null;
   timer?: ReturnType<typeof setTimeout>;
-  /** The uploads the last saved draft named, so the ones the next save drops can leave the bucket. */
-  named: Set<string>;
+  /** The typing pause ran out while a save was under way: what was typed is saved once that one ends. */
+  due: boolean;
   /** The problems the last check found (null before the first), which keep 发布这一项… off until they are gone. */
   problems: ArticleProblem[] | null;
 };
@@ -142,7 +142,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   const addresses = new Map<string, string>();
   const reads = new Map<string, Promise<string | null>>();
   // Problems of each draft as the checklist shows them, by its id and revision: checking a long article is not free.
+  // They depend on main's articles, tags and images too, so a new reading of those empties the cache.
   const checked = new Map<string, ArticleProblem[]>();
+  let checkedAgainst: unknown = null;
 
   const ready = () => {
     const setup = publishing.setup;
@@ -195,6 +197,10 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   }
   /** An article's problems as the publish function would find them (cached by draft and revision). */
   function problemsOf(slug: string, article: ArticleData, cacheKey?: string) {
+    if (checkedAgainst !== ready()) {
+      checked.clear();
+      checkedAgainst = ready();
+    }
     if (cacheKey && checked.has(cacheKey)) return checked.get(cacheKey)!;
     const found = deleting(article) ? [] : articleProblems(article, siteContext(slug, article, imagesOf(slug, article, ready()?.images[slug] ?? [])), tagNames());
     if (cacheKey) checked.set(cacheKey, found);
@@ -277,23 +283,38 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     if (tileNote) say(tileNote, `main 上现在：${translated} 篇有英文版`);
   }
 
+  /** Sessions with text not saved that are not being looked at: the parked ones, and the current one once closed. */
+  const unseen = () => [...parked, ...(!sheet.open && holdsText(session) ? [session] : [])];
+
   function renderList() {
     const live = ready();
     if (!live) return;
     const all = rows();
+    const kept = unseen();
+    // A new article never saved has no row yet: it gets one of its own, so the owner can come back to it.
+    const keptRows = kept.filter(neverSaved).map((s) => {
+      const zh = parsed(s.working.zh);
+      const open = el('button', { type: 'button', class: 'console-item-open' }, (zh ? zhFields(zh).fields.title.trim() : '') || t.unsaved.untitled);
+      open.addEventListener('click', () => { opener = open; showKept(s); });
+      return el('li', { class: 'console-row console-item console-article-row', 'data-article-kept': '', 'data-article-status': 'draft' },
+        el('span', { class: 'console-check', 'aria-hidden': 'true' }),
+        el('div', { class: 'console-row-main' }, el('h3', {}, open), el('p', { class: 'console-meta' }, el('span', { class: 'console-mark' }, t.unsaved.mark)),
+          el('p', { class: 'console-meta console-slug', lang: 'en' }, s.slug ? `/blog/${s.slug}/` : t.unsaved.addressMissing)));
+    });
     const published = live.list.filter((item) => item.zh?.draft === false);
     say(summary, t.summary(published.length, published.filter((item) => item.en?.draft === false).length));
     const active = document.activeElement;
     const refocus = active && list.contains(active) ? active.closest<HTMLElement>('[data-article-key]')?.dataset.articleKey : null;
-    if (!all.length) {
+    if (!all.length && !keptRows.length) {
       list.replaceChildren(el('li', { class: 'console-empty-row' }, t.noArticles));
     } else {
-      list.replaceChildren(...all.map((row) => {
+      list.replaceChildren(...keptRows, ...all.map((row) => {
         const open = el('button', { type: 'button', class: 'console-item-open' }, row.title);
         open.addEventListener('click', () => { opener = open; void openArticle(row.slug); });
         const english = row.summary?.en ? (row.summary.en.draft === false && row.summary.zh?.draft === false ? t.english.live : t.english.offline)
           : row.draft?.data.en ? t.english.draft : t.english.none;
-        const marks = [row.state !== 'live' && row.state !== 'offline' ? t.states[row.state] : '', options.mark(row.slug) ?? ''].filter(Boolean);
+        const notSaved = kept.some((s) => !neverSaved(s) && s.slug === row.slug) ? t.unsaved.mark : '';
+        const marks = [row.state !== 'live' && row.state !== 'offline' ? t.states[row.state] : '', notSaved, options.mark(row.slug) ?? ''].filter(Boolean);
         const meta = el('p', { class: 'console-meta' },
           row.date ? el('time', { datetime: row.date }, dotted(row.date)) : null,
           row.summary?.zh?.category ? el('span', {}, row.summary.zh.category) : null,
@@ -349,17 +370,87 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   const freshZh = () => newZhFile({ title: '', description: '', date: today(options.timeZone), updated: null, category: categories[0].name, tags: [], draft: false }, '\n');
   const freshEn = () => newEnFile({ title: '', description: '', draft: false }, '\n');
 
-  async function openArticle(slug: string | null) {
-    if (session && (session.dirty || session.saving)) await flush();
-    clearTimeout(session?.timer);
-    // The session's text goes (a conflicted draft's included, once 载入最新 or another article replaces it), and with
-    // it the question before leaving the page.
+  // Sessions no longer on the screen whose text is not saved: kept, saved again, and brought back when asked for.
+  const parked = new Set<Session>();
+  // What was asked to be shown last: an answer for something asked before it is dropped.
+  let opening = 0;
+  /** Text the database does not have: typed and not saved yet, on its way, or refused. */
+  const holdsText = (s: Session | null): s is Session => !!s && (s.dirty || !!s.saving || s.conflict);
+  /** A new article that was never saved. */
+  const neverSaved = (s: Session) => !s.main && s.revision === null;
+  /** ... and has no address it could be saved under. */
+  const unaddressed = (s: Session) => neverSaved(s) && (!s.slug || !!slugError(s));
+  /** Whether anything but an address was typed into a new article. */
+  function hasWords(s: Session) {
+    const zh = parsed(s.working.zh);
+    const fields = zh ? zhFields(zh).fields : null;
+    return !!(s.working.en !== null || fields?.title.trim() || fields?.description.trim() || fields?.tags.length || zh?.body.trim());
+  }
+
+  /** Takes the session off the screen; one holding text is kept, and saving it goes on. */
+  function leave() {
+    const s = session;
     session = null;
+    if (s) {
+      clearTimeout(s.timer);
+      if (holdsText(s) && !(unaddressed(s) && !hasWords(s))) {
+        parked.add(s);
+        void flush(s);
+      }
+    }
+    // Whether leaving the page asks first follows what is held now.
     options.changed();
+  }
+
+  /** Clears the sheet's messages for another article, and shows the sheet. */
+  function clearSheet() {
+    leave();
     alertBox.hidden = true;
     say(imageStatus, '');
     chooseTab('zh');
     if (!sheet.open) sheet.showModal();
+  }
+
+  /** Puts a kept session back on the screen as it was left. */
+  function resume(s: Session) {
+    parked.delete(s);
+    session = s;
+    sheetTitle.textContent = neverSaved(s) ? t.sheet.add : t.sheet.edit;
+    form.hidden = false;
+    actions.hidden = false;
+    loading.hidden = true;
+    fill(s);
+    renderState();
+    checkSoon(0);
+    options.changed();
+    if (s.conflict) showAlert(p.conflict, true);
+    else if (holdsText(s)) showAlert(unaddressed(s) ? t.unsaved.noAddress : t.unsaved.again);
+    if (unaddressed(s)) {
+      chooseTab('settings');
+      inputs.get('slug')!.focus();
+      return;
+    }
+    void save(s);
+    publishing.editing(s.slug, 'article');
+  }
+
+  /** A kept article with no row of its own (never saved), opened again. */
+  function showKept(s: Session) {
+    opening += 1;
+    if (s !== session) clearSheet();
+    else if (!sheet.open) sheet.showModal();
+    resume(s);
+  }
+
+  async function openArticle(slug: string | null) {
+    const turn = ++opening;
+    clearSheet();
+    // Text not saved from before comes back as it was left: this article's, or the new one still without an address.
+    const kept = [...parked].find((s) => (slug === null ? unaddressed(s) : !neverSaved(s) && s.slug === slug));
+    if (kept) {
+      resume(kept);
+      return;
+    }
     if (slug === null) {
       // A new article starts with its address, under 设置: its draft is kept under it.
       begin({ slug: '', main: null, mainImages: [], draft: null });
@@ -376,7 +467,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     say(loading, t.sheet.loading);
     const onMain = !!summaryOf(slug);
     const answer = onMain ? await publishing.article(slug) : null;
-    if (!sheet.open || stopped) return;
+    if (turn !== opening || !sheet.open || stopped) return;
     if (onMain && (!answer?.ok || !answer.article)) {
       say(loading, t.sheet.loadFailed);
       return;
@@ -394,8 +485,8 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     const working: ArticleData = draft && !deleting(draft.data) ? draft.data : main ? { ...main } : { slug, zh: freshZh(), en: null };
     session = {
       slug, main, mainImages: input.mainImages, draftId: draft?.id ?? crypto.randomUUID(), revision: draft?.revision ?? null,
-      base: draft ? draft.base ?? null : main, working, dirty: false, saving: null, again: false, failed: false, conflict: false,
-      savedAt: draft ? Date.parse(draft.updated_at) : null, named: new Set(uploadsOf(working)), problems: null,
+      base: draft ? draft.base ?? null : main, working, dirty: false, saving: null, failed: false, conflict: false,
+      savedAt: draft ? Date.parse(draft.updated_at) : null, due: false, problems: null,
     };
     if (draft && deleting(draft.data)) showAlert('这篇文章已经放进发布清单等待删除。要取消，点「放弃修改」。');
     form.hidden = false;
@@ -635,12 +726,13 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       counter(`body.${language}`, bodies[language].value, !file || file.body.startsWith('\n') ? 2 : 1);
     }
   }
+  /** What is wrong with a new article's address, as its session holds it (the form may show another article). */
   function slugError(s: Session) {
     if (s.main || s.revision !== null) return '';
-    const value = inputs.get('slug')!.value.trim();
-    if (!value) return touched.has(inputs.get('slug')!) ? t.slug.needed : '';
+    const value = s.slug.trim();
+    if (!value) return s === session && touched.has(inputs.get('slug')!) ? t.slug.needed : '';
     if (!isPostSlug(value)) return t.slug.invalid;
-    if (summaryOf(value) || draftOf(value)) return t.slug.taken;
+    if (summaryOf(value) || draftOf(value) || [...parked].some((other) => other !== s && other.slug === value)) return t.slug.taken;
     return '';
   }
 
@@ -656,28 +748,26 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     s.working = read(s);
     s.dirty = true;
     clearTimeout(s.timer);
-    s.timer = setTimeout(() => void flush(), 2000);
+    s.timer = setTimeout(() => {
+      if (s.saving) s.due = true;
+      else void save(s);
+    }, 2000);
     renderState();
     checkSoon();
     options.changed();
   }
 
-  async function flush(): Promise<void> {
-    const s = session;
-    if (!s) return;
-    clearTimeout(s.timer);
-    if (s.saving) {
-      s.again = true;
-      return s.saving;
-    }
-    if (!s.dirty || s.conflict) return;
-    if (slugError(s) || !s.slug) return;
+  /** One save of what the session holds; asked again while one is under way, it is that one. */
+  function save(s: Session): Promise<void> {
+    if (s.saving) return s.saving;
+    if (!s.dirty || s.conflict || !s.slug || slugError(s)) return Promise.resolve();
     s.dirty = false;
     s.failed = false;
     const data = s.working;
-    renderState();
+    if (session === s) renderState();
     s.saving = (async () => {
-      // A draft that comes back to what main has is dropped.
+      // A draft that comes back to what main has is dropped. No upload leaves the bucket here: a picture whose line
+      // was cut can be pasted back, and the sweep takes what no article's draft can need.
       if (s.main && core(data) === core(s.main)) {
         if (s.revision !== null) {
           if (await publishing.remove(s.draftId)) {
@@ -685,7 +775,6 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
             s.draftId = crypto.randomUUID();
             s.savedAt = null;
             s.base = s.main;
-            await retire(s, new Set());
           } else {
             s.dirty = true;
             s.failed = true;
@@ -697,7 +786,6 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       if (result.ok) {
         s.revision = result.draft.revision;
         s.savedAt = Date.now();
-        await retire(s, new Set(uploadsOf(data)));
         return;
       }
       s.dirty = true;
@@ -709,35 +797,37 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       if (session === s) showAlert(p.conflict, true);
     })().finally(() => {
       s.saving = null;
+      // On the screen or kept, it goes on being saved; a session left behind for good does not.
+      const wanted = session === s || parked.has(s);
+      if (s.due) {
+        s.due = false;
+        if (wanted) void save(s);
+      } else if (s.failed && wanted) s.timer = setTimeout(() => void save(s), 5000);
       if (session === s) renderState();
+      if (!holdsText(s) && parked.delete(s)) render();
       options.changed();
-      if (s.again) {
-        s.again = false;
-        if (s.dirty && session === s) void flush();
-      } else if (s.failed && session === s) {
-        s.timer = setTimeout(() => void flush(), 5000);
-      }
     });
     return s.saving;
   }
 
-  /**
-   * Uploads the last saved draft named and the one just saved does not leave the bucket, once nothing else needs them:
-   * no other draft, recently deleted ones included, names them, and main does not have them (retireUploads' rule).
-   */
-  async function retire(s: Session, now: Set<string>) {
-    const gone = [...s.named].filter((path) => !now.has(path));
-    s.named = now;
-    if (!gone.length) return;
-    const others = [...drafts(), ...publishing.deletedOf<ArticleData>('article')].filter((draft) => draft.id !== s.draftId);
-    const needed = new Set(others.flatMap((draft) => uploadsOf(draft.data, ready()?.images[draft.item_key] ?? [])));
-    await forgetUploads(publishing.client, gone.filter((path) => !needed.has(path) && !uploadsOf(s.working).includes(path)));
+  /** Saves until nothing in the session is unsaved, or a save fails or is refused. */
+  async function flush(s: Session | null = session): Promise<void> {
+    if (!s) return;
+    clearTimeout(s.timer);
+    while (s.saving || (s.dirty && !s.conflict && s.slug && !slugError(s))) {
+      await save(s);
+      if (s.failed || s.conflict) return;
+    }
   }
 
   async function loadLatest() {
     const s = session;
+    const turn = opening;
     await publishing.reload();
-    if (!s) return;
+    // Another article may have been asked for meanwhile: this one's latest is no longer wanted.
+    if (!s || session !== s || turn !== opening) return;
+    // The saved version replaces this text, as the owner asked (or nothing was typed).
+    clearTimeout(s.timer);
     session = null;
     await openArticle(s.main || s.revision !== null ? s.slug : null);
   }
@@ -952,9 +1042,19 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       showAlert(`${p.conflict}复制没有成功，请手动选中文字复制。`, true);
     }
   });
-  englishToggle.addEventListener('click', () => {
+  /** Whether an English file holds anything typed. */
+  function writtenEnglish(text: string | null) {
+    const file = parsed(text);
+    if (!file) return false;
+    const { fields } = enFields(file);
+    return !!(fields.title.trim() || fields.description.trim() || file.body.trim());
+  }
+  englishToggle.addEventListener('click', async () => {
     const s = session;
     if (!s || s.main?.en) return;
+    // Taking the English version out drops its text, so that is asked first; 英文版下线 keeps it.
+    if (writtenEnglish(read(s).en) && !(await options.confirm(t.englishToggle.question, t.englishToggle.drop, t.englishToggle.keep))) return;
+    if (session !== s) return;
     s.working = { ...read(s), en: s.working.en === null ? freshEn() : null };
     fill(s);
     edited();
@@ -994,8 +1094,8 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     if (!(await options.confirm(t.remove(title, s.mainImages.length, s.main.en !== null), '放进发布清单', '取消'))) return;
     s.working = { slug: s.slug, zh: null, en: null };
     s.dirty = true;
-    await flush();
-    if (s.conflict || s.failed) return;
+    await flush(s);
+    if (session !== s || s.conflict || s.failed) return;
     showAlert('这篇文章已经放进发布清单等待删除。要取消，点「放弃修改」。');
     renderState();
     options.changed();
@@ -1007,10 +1107,22 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     if (!(await options.confirm(s.main ? t.discard(title) : t.discardNew(title), s.main ? '放弃修改' : '删除草稿', '继续编辑'))) return;
     clearTimeout(s.timer);
     s.dirty = false;
+    s.due = false;
     await s.saving;
     if (s.revision !== null && !(await publishing.remove(s.draftId))) return;
+    // Discarded: nothing of it is kept or saved again.
+    clearTimeout(s.timer);
+    s.dirty = false;
+    s.conflict = false;
+    parked.delete(s);
+    if (session !== s) {
+      render();
+      return;
+    }
     if (!s.main) {
+      session = null;
       sheet.close();
+      options.changed();
       return;
     }
     alertBox.hidden = true;
@@ -1020,7 +1132,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   publishButton.addEventListener('click', async () => {
     const s = session;
     if (!s) return;
-    await flush();
+    await flush(s);
     if (session !== s || s.conflict || s.failed) return;
     options.publish([`article:${s.slug}`]);
   });
@@ -1281,7 +1393,8 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     s.working = { slug: s.slug, zh: version.zh, en: version.en ?? (s.main?.en ? s.main.en : null) };
     s.dirty = true;
     fill(s);
-    await flush();
+    await flush(s);
+    if (session !== s) return;
     historySheet.close();
     showAlert(t.history.restored);
     renderState();
@@ -1301,7 +1414,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         s.conflict = true;
         showAlert(p.conflict, true);
         renderState();
-      } else void loadLatest().then(() => { if (session) showAlert(p.reloaded); });
+      } else void loadLatest().then(() => { if (session?.slug === s.slug) showAlert(p.reloaded); });
     }
   });
 
@@ -1316,7 +1429,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     }
     // A draft that came back to what main has is dropped, as the other editors do.
     for (const draft of drafts()) {
-      if (cleaning.has(draft.id) || session?.draftId === draft.id) continue;
+      if (cleaning.has(draft.id) || session?.draftId === draft.id || [...parked].some((s) => s.draftId === draft.id)) continue;
       if (draft.base && !deleting(draft.data) && core(draft.data) === core(draft.base)) {
         cleaning.add(draft.id);
         void publishing.remove(draft.id);
@@ -1343,6 +1456,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         const isLive = !!zh && !zhFields(zh).fields.draft;
         const change = !summary ? 'add' : deleting(data) ? 'delete' : wasLive && !isLive ? 'hide' : !wasLive && isLive ? 'show' : 'edit';
         const problems = problemsOf(draft.item_key, data, `${draft.id}:${draft.revision}`);
+        // Text typed that could not be saved is not in this draft: publishing it would send an older version.
+        const behind = [session, ...parked].some((s) => !!s && !neverSaved(s) && s.slug === draft.item_key && (s.failed || s.conflict));
+        const messages = [...(behind ? [{ field: '', message: t.unsaved.publish }] : []), ...problems.map((problem) => ({ field: problem.field, message: describeProblem(problem, data) }))];
         const title = titleOf(deleting(data) ? null : data, summary);
         const mainImages = live.images[draft.item_key] ?? [];
         const newImages = uploadsOf(data, mainImages).length;
@@ -1352,9 +1468,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
           change === 'delete' ? t.checks.deleting : '', change === 'hide' || change === 'delete' ? t.checks.rss : '',
         ].filter(Boolean);
         return [{
-          kind: 'article', key: draft.item_key, draft: draft as unknown as Draft<unknown>, change, problems: problems.map((problem) => ({ field: problem.field, message: describeProblem(problem, data) })),
+          kind: 'article', key: draft.item_key, draft: draft as unknown as Draft<unknown>, change, problems: messages,
           text: t.describe[change](title),
-          checks: problems[0] ? `✗ ${describeProblem(problems[0], data)}` : `✓ ${[deleting(data) ? '' : translated ? t.checks.both : t.checks.zh, ...extras].filter(Boolean).join(' · ')}`,
+          checks: messages[0] ? `✗ ${messages[0].message}` : `✓ ${[deleting(data) ? '' : translated ? t.checks.both : t.checks.zh, ...extras].filter(Boolean).join(' · ')}`,
           line: `- Article ${draft.item_key}: ${{ add: 'add', edit: 'edit', hide: 'take offline', show: 'put back online', delete: 'delete' }[change]}`,
           page: `/blog/${draft.item_key}/`,
         }];
@@ -1372,7 +1488,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       const draft = draftOf(slug);
       const summary = summaryOf(slug);
       if (!draft || !summary || !draft.data.zh) return;
-      if (session?.slug === slug) await flush();
+      const open = [session, ...parked].find((s) => !!s && !neverSaved(s) && s.slug === slug) ?? null;
+      if (open) await flush(open);
+      if (holdsText(open)) return;
       const latest = draftOf(slug);
       if (!latest || !latest.data.zh) return;
       const file = parsed(latest.data.zh);
@@ -1388,14 +1506,19 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         renderState();
       }
     },
-    unsaved: () => !!(session && (session.dirty || session.saving)),
-    flush: async () => { await flush(); },
+    unsaved: () => holdsText(session) || parked.size > 0,
+    flush: async () => {
+      await flush(session);
+      for (const s of [...parked]) await flush(s);
+    },
     render,
     stop() {
       stopped = true;
       unsubscribe();
       unlisten();
       clearTimeout(session?.timer);
+      for (const s of parked) clearTimeout(s.timer);
+      parked.clear();
       clearTimeout(checkTimer);
       session = null;
       removeEventListener('resize', fit);

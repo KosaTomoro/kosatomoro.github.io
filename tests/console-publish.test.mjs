@@ -68,7 +68,7 @@ function world({ env = {}, allowedPaths, phase = 5 } = {}) {
   const now = () => Date.now() + clock.offset;
   const db = createConsoleDatabase({ now, phase });
   // failing: database functions that fail once each time they are listed, as if Supabase did not answer.
-  const supabase = { migration: true, down: false, requests: [], failing: [] };
+  const supabase = { migration: true, down: false, requests: [], failing: [], storageFails: false };
   const github = createGitHubStandIn({
     repository, appId, publicKey, now,
     files: {
@@ -105,7 +105,10 @@ function world({ env = {}, allowedPaths, phase = 5 } = {}) {
     const who = people[headers.get('authorization')?.replace(/^Bearer /, '')];
     if (url.pathname === '/auth/v1/user') return who ? json(200, { id: who }) : json(403, { code: 403, error_code: 'bad_jwt', msg: 'invalid JWT: token is expired' });
     if (url.pathname.startsWith('/storage/v1/')) {
-      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: who === 'owner', body: init.body ? JSON.parse(init.body) : undefined });
+      // An upload is the picture's bytes with their type; a listing or a removal is JSON.
+      const uploading = init.method === 'POST' && !url.pathname.includes('/object/list/');
+      if (uploading && supabase.storageFails) return json(500, { statusCode: '500', error: 'Internal', message: 'stand-in: Storage is unavailable' });
+      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: who === 'owner', type: headers.get('content-type'), body: uploading ? init.body : init.body ? JSON.parse(init.body) : undefined });
       return answer.bytes ? new Response(answer.bytes, { status: 200, headers: { 'content-type': answer.type } }) : json(answer.status, answer.body);
     }
     if (!who) return json(401, { code: 'PGRST301', message: 'JWT expired' });
@@ -1266,6 +1269,64 @@ test('undo of an add takes the article, its English version and its image folder
   v.github.addCommit('Remove an image by hand (#11)', { [`public/images/posts/pic-post/${picture.split('/').pop()}`]: null });
   assert.deepEqual(articleDetail(await v.call({ action: 'undo', publishId: edit.publishId })), [409, 'undo_conflict', ['article:pic-post'], 'image_missing']);
   assert.equal(v.consoleCommits().length, 2, 'no undo commit');
+});
+
+test('the draft an undone new article comes back as publishes again, its pictures with it', async () => {
+  const w = world();
+  const picture = webp(300, 200, { length: 200 });
+  const moving = gif(40, 30, 200);
+  const paths = [w.uploadPost('again-post', picture), w.uploadPost('again-post', moving, 'gif')];
+  const added = await w.publish([w.draftArticle({ slug: 'again-post', zh: zhArticle({}, `\n![一张图](${paths[0]})\n\n![会动的图](${paths[1]})\n`), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  assert.equal(w.db.uploads.size, 0, 'published, the uploads leave the bucket');
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.ok(![...w.github.head().tree.keys()].some((path) => path.includes('again-post')), 'the article and its folder leave main');
+  assert.deepEqual([...w.db.uploads.keys()].toSorted(), paths.map((path) => path.replace('/images/', '')).toSorted(), 'its pictures are back in the private bucket');
+  const draft = w.db.drafts.find((item) => item.kind === 'article' && item.item_key === 'again-post' && !item.deleted_at);
+  const again = await w.publish([draft]);
+  assert.equal(again.status, 200, again.text);
+  assert.ok(Buffer.from(w.github.head().tree.get(`public${paths[0]}`)).equals(picture), 'the same bytes');
+  assert.ok(Buffer.from(w.github.head().tree.get(`public${paths[1]}`)).equals(moving));
+});
+
+test('an undo of a new article whose answer was lost keeps its pictures for the draft that comes back', async () => {
+  const w = world();
+  const path = w.uploadPost('lost-post', webp(300, 200, { length: 200 }));
+  const added = await w.publish([w.draftArticle({ slug: 'lost-post', zh: zhArticle({}, `\n![一张图](${path})\n`), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  w.github.state.downAfterCommit = true;
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.deepEqual([undo.status, undo.body.error], [502, 'outcome_unknown'], undo.text);
+  assert.ok(w.db.uploads.has(path.replace('/images/', '')), 'the picture was safe before the commit went out');
+  w.github.state.down = false;
+  const settled = await w.call({ action: 'settle', publishId: added.publishId });
+  assert.equal(settled.body.publish?.status, 'reverted', settled.text);
+  const again = await w.publish([w.db.drafts.find((item) => item.item_key === 'lost-post' && !item.deleted_at)]);
+  assert.equal(again.status, 200, again.text);
+});
+
+test('an undo of a new article that could lose a picture is not made: one added by hand, or Storage failing', async () => {
+  // A picture someone added to the folder by hand, which the new article shows: no upload can stand for it.
+  const w = world();
+  w.github.addCommit('Add a figure by hand (#12)', { 'public/images/posts/hand-post/figure.png': Buffer.from('a hand-made image') });
+  const added = await w.publish([w.draftArticle({ slug: 'hand-post', zh: zhArticle({}, '\n![图](/images/posts/hand-post/figure.png)\n'), en: null })]);
+  assert.equal(added.status, 200, added.text);
+  const refused = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.deepEqual(articleDetail(refused), [409, 'undo_conflict', ['article:hand-post'], 'image_kept']);
+  assert.equal(w.consoleCommits().length, 1, 'no undo commit');
+  // Storage not taking the copy: the undo stops before its commit, and the publish stays.
+  const v = world();
+  const path = v.uploadPost('down-post', webp(300, 200, { length: 200 }));
+  const publish = await v.publish([v.draftArticle({ slug: 'down-post', zh: zhArticle({}, `\n![一张图](${path})\n`), en: null })]);
+  v.supabase.storageFails = true;
+  const stopped = await v.call({ action: 'undo', publishId: publish.publishId });
+  assert.deepEqual([stopped.status, stopped.body.error], [502, 'supabase_unavailable'], stopped.text);
+  assert.equal(v.consoleCommits().length, 1, 'no undo commit');
+  assert.ok(v.github.head().tree.has(`public${path}`), 'the picture stays on main');
+  assert.equal(v.db.publishes.at(-1).status, 'committed');
+  v.supabase.storageFails = false;
+  assert.equal((await v.call({ action: 'undo', publishId: publish.publishId })).status, 200, 'and the undo can be asked again');
 });
 
 test('two articles in one publish give a new tag one English name', async () => {

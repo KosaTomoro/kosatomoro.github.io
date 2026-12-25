@@ -191,10 +191,13 @@ export function startConsole(root: HTMLElement) {
         .map((draft) => coverFile(draft.data?.cover ?? '')).filter(Boolean).map((name) => `covers/${name}`);
       const avatars = [...live.draftsOf<Profile>('profile'), ...live.deletedOf<Profile>('profile')]
         .flatMap((draft) => [draft.data?.avatar?.jpg, draft.data?.avatar?.webp]).map(avatarFile).filter(Boolean).map((name) => `avatars/${name}`);
-      const images = [...live.draftsOf<ArticleData>('article'), ...live.deletedOf<ArticleData>('article')]
-        .flatMap((draft) => [draft.data?.zh, draft.data?.en].flatMap((text) => [...(text ?? '').matchAll(/\/images\/posts\/([a-z][a-z0-9-]*)\/([0-9a-f]{12}\.(?:webp|jpg|gif))/g)]
-          .filter((match) => match[1] === draft.item_key).map((match) => `posts/${match[1]}/${match[2]}`)));
-      void sweepUploads(live.client, new Set([...covers, ...avatars, ...images]));
+      // An article's pictures stay while it has a draft (one deleted in the last 30 days included): a line cut out can
+      // be pasted back. An undo of a new article puts them back before the draft that comes back exists.
+      const undone = live.publishes.filter((record) => record.status === 'reverting' || record.status === 'undo_unknown'
+        || (record.status === 'reverted' && Date.now() - Date.parse(record.updated_at) < 60 * 60_000))
+        .flatMap((record) => record.items.filter((item) => item.kind === 'article').map((item) => item.key));
+      const articles = [...live.draftsOf<ArticleData>('article'), ...live.deletedOf<ArticleData>('article')].map((draft) => draft.item_key);
+      void sweepUploads(live.client, new Set([...covers, ...avatars]), new Set([...articles, ...undone].map((slug) => `posts/${slug}`)));
     });
   }
 

@@ -170,6 +170,23 @@ function database(url: string, key: string, token: string, fetcher: typeof fetch
         throw new Stop('supabase_unavailable');
       }
     },
+    /** Puts an image back in the uploads bucket under its name, and makes sure it is there, byte for byte. */
+    async keep(path: string, bytes: Uint8Array, type: string) {
+      const kept = async () => {
+        const there = await this.upload(path);
+        return !!there && there.length === bytes.length && there.every((byte, index) => byte === bytes[index]);
+      };
+      if (await kept()) return;
+      try {
+        await fetcher(`${url}/storage/v1/object/${uploadBucket}/${path}`, {
+          method: 'POST', headers: { apikey: key, authorization: `Bearer ${token}`, 'content-type': type }, body: bytes as unknown as BodyInit,
+        });
+      } catch {
+        throw new Stop('supabase_unavailable');
+      }
+      // Whatever the answer, only the file read back counts.
+      if (!(await kept())) throw new Stop('supabase_unavailable');
+    },
     /** Removes images from the uploads bucket once they are on main; a failure leaves them there, unused. */
     async removeUploads(paths: string[]) {
       if (!paths.length) return;
@@ -613,6 +630,22 @@ export function createHandler(options: HandlerOptions) {
     throw new Stop('main_busy');
   }
 
+  /**
+   * An undone new article leaves main with its pictures, while the draft it comes back as still shows them: before the
+   * commit that removes them, they go back into the uploads, where a publish reads them. A picture the article shows
+   * that no upload can stand for (added by hand, not named as the console names them) keeps the undo from happening.
+   */
+  async function keepImages(db: Database, gh: GitHub, token: string, head: string, change: ArticleChange) {
+    const path = articlePaths(change.key).folder;
+    const shown = new Set(articleImages(change.after));
+    for (const file of (await gh.folders(token, head, [path]))[path] ?? []) {
+      const bytes = postImages.name.test(file.name) ? await gh.blob(token, file.oid) : null;
+      if (bytes && !(await checkPostImage(file.name, bytes))) {
+        await db.keep(`posts/${change.key}/${file.name}`, bytes, postImages.types[file.name.slice(file.name.lastIndexOf('.') + 1) as keyof typeof postImages.types]);
+      } else if (shown.has(file.name)) throw new Stop('undo_conflict', [articleKey(change.key)], 'image_kept');
+    }
+  }
+
   async function undoPublish(db: Database, gh: GitHub, record: PublishRecord, changes: Change[]) {
     const id = record.id;
     const dataChanges = changes.filter((change) => (change.kind as string) !== 'article');
@@ -658,6 +691,7 @@ export function createHandler(options: HandlerOptions) {
           const folder = folderFiles[articlePaths(change.key).folder] ?? [];
           const result = undoArticle(change, library.get(change.key) ?? null, folder);
           if (!result.ok) throw new Stop(result.error, result.keys, result.detail);
+          if (!change.before) await keepImages(db, gh, token, main.head, change);
           commitFiles.push(...result.files);
           deletions.push(...result.deletions);
           if (result.restoreImages && record.base_sha) {

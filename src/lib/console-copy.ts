@@ -229,6 +229,7 @@ export const publishCopy = {
     'invalid_content:tag_slug': '有两个标签会用同一个英文地址，请给新标签换一个地址。',
     'invalid_content:headings': '中英文的二三级标题数量不一样，请改到一样多。',
     'undo_conflict:image_missing': '撤回后的文章要用的图片已经不在 main 上了，所以没有撤回。',
+    'undo_conflict:image_kept': '这篇新文章用到了手动加进仓库的图片，撤回会删掉它、草稿也找不回来，所以没有撤回。想让文章消失，用「下线」。',
     'undo_conflict:linked_goal': '有 List100 目标链接到这篇文章，撤回会让它指向不存在的文章，所以没有撤回。',
     'undo_conflict:linked_article': '有别的文章链接到这篇文章，撤回会让那个链接失效，所以没有撤回。',
   } as Record<string, string>,
@@ -297,7 +298,17 @@ export const articleCopy = {
     invalid: '地址要小写字母开头，只用小写字母、数字和连字符，最多 60 个字符，也不能是 category 或 page。',
     needed: '先填地址，草稿才能保存。',
   },
-  englishToggle: { add: '写英文版', remove: '不写英文版', hint: '英文版可以不写；写了就要标题、简介和正文都写全才能上线。没写完的英文版可以先下线放着。' },
+  englishToggle: {
+    add: '写英文版', remove: '不写英文版', hint: '英文版可以不写；写了就要标题、简介和正文都写全才能上线。没写完的英文版可以先下线放着。',
+    question: '删掉这份英文版？已经写的标题、简介和正文都会丢掉。只是暂时不想上线的话，用「英文版下线」，文字会保留。', drop: '删掉英文版', keep: '保留',
+  },
+  // Text typed that is not saved yet: kept while the page is open, and named where the owner can get back to it.
+  unsaved: {
+    mark: '有改动还没存上', untitled: '（还没有标题的新文章）', addressMissing: '还没有地址',
+    noAddress: '这是上次写的新文章：它还没有可用的地址，所以还没存下来。填好地址就会自动保存。',
+    again: '上次的改动还没存上，正在重新保存。',
+    publish: '这篇文章有改动还没存上（保存失败或在别处更新过），先打开它处理好再发布。',
+  },
   visibility: { hide: '下线', show: '重新上线', hideEnglish: '英文版下线', showEnglish: '英文版重新上线' },
   visibilityNote: { hide: '下线后地址会变成 404，文章从列表、RSS、搜索和站点地图里消失。已经订阅 RSS 的人手里还留着全文。', english: '只下线英文版：中文版照常，语言切换按钮会变成不可用。' },
   tags: { hint: '最多 8 个，用逗号、顿号或回车分隔；会根据已有标签补全。', nameHint: '英文版上线时，这些标签要有英文名和地址（写进 src/data/tags.json，所有文章共用）。', name: '英文名', slug: '地址' },

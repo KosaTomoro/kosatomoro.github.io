@@ -686,7 +686,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const avatar = record.items.some((item) => item.kind === 'profile' && !sameGoal((item.before as { avatar?: unknown } | null)?.avatar, (item.after as { avatar?: unknown }).avatar));
     const deleted = record.items.filter((item) => item.kind === 'article' && item.change === 'delete').map(named);
     const articleImages = record.items.some((item) => item.kind === 'article' && item.before && item.after);
-    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失${record.items.some((item) => item.kind === 'article' && !item.before) ? '（新文章的图片文件夹一起删掉）' : ''}；如果之后删除它的草稿，编号就会空出来。` : ''}${deleted.length ? `删掉的 ${deleted.join('、')} 会连同图片一起回来，仍是下线状态。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}${avatar ? '这次上传的头像文件会留在仓库里，网站上不再用到；换回的旧头像还在原处。' : ''}${articleImages ? '这次文章新加的图片会留在仓库里，撤回后的文章不再用到它们。' : ''}`;
+    const question = `撤回这次发布？会生成一个反向提交，main 回到发布前的样子，这次的改动回到草稿。${adds.length ? `新加的 ${adds.join('、')} 会从网站上消失${record.items.some((item) => item.kind === 'article' && !item.before) ? '（新文章的图片也从仓库删掉，草稿里照样能看、能再发布）' : ''}；如果之后删除它的草稿，编号就会空出来。` : ''}${deleted.length ? `删掉的 ${deleted.join('、')} 会连同图片一起回来，仍是下线状态。` : ''}${covers ? '这次上传的封面文件会留在仓库里，网站上不再用到；换回的封面还在原处。' : ''}${avatar ? '这次上传的头像文件会留在仓库里，网站上不再用到；换回的旧头像还在原处。' : ''}${articleImages ? '这次文章新加的图片会留在仓库里，撤回后的文章不再用到它们。' : ''}`;
     if (!(await options.confirm(question, '撤回', '取消'))) return;
     if (!sheet.open) sheet.showModal();
     clearTimeout(track?.timer);
