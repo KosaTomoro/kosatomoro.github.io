@@ -11,67 +11,20 @@ import { parseDocument } from 'yaml';
 import { renderMarkdown } from '../src/lib/article-markdown.ts';
 import { articleProblems, englishTag, newEnFile, newZhFile, readFile, setZhFields, zhFields } from '../src/lib/article-files.ts';
 import { check } from '../scripts/check-article-html.mjs';
+import { fixtureBody as fixture } from './article-fixture.mjs';
 
 const satteri = async (markdown) => (await markdownToHtml(markdown, { features: { gfm: true, smartPunctuation: true } })).html;
 // What Astro's Shiki step makes of Sätteri's plain code blocks (math blocks it leaves alone), to run the build's check.
 const highlighted = (html) => html.replace(/<pre><code(?: class="language-([^"]*)")?>([\s\S]*?)<\/code><\/pre>/g, (whole, language = '', code) => (language === 'math' ? whole
   : `<pre class="astro-code css-variables" style="background-color:var(--astro-code-background);color:var(--astro-code-foreground); overflow-x: auto;" tabindex="0" data-language="${/^[\w+#.-]+$/.test(language) ? language : 'plaintext'}"><code>${code.replace(/\n$/, '').split('\n').map((line) => `<span class="line">${line}</span>`).join('\n')}</code></pre>`));
 
-/** An article using every construct the site allows, as the owner would write one. */
-export const fixtureBody = `
-A first paragraph with **bold**, *italic*, ~~struck~~ and \`inline code\`, a [link](https://example.com "A title"),
-a [site link](/blog/), [mail](mailto:someone@example.com), and “quotes” -- dashes --- and ellipses... it's fine.
-
-## A second-level heading
-
-Text under it, with a footnote[^1] and another[^note].
-
-### A third-level heading
-
-#### A fourth-level heading
-
-- one
-- two
-  - nested
-- three
-
-1. first
-2. second
-
-3) third, starting a new list
-
-- [ ] a task
-- [x] a finished task
-
-> A quotation
-> that goes on.
-
-| Left | Centre | Right |
-|:-----|:------:|------:|
-| a    | b      | c     |
-| \`x | y\` | **z** | [w](https://example.com) |
-
-\`\`\`js
-const answer = 42;
-console.log(\`<b>\${answer}</b>\`);
-\`\`\`
-
-    indented code
-
----
-
-![An image](/images/posts/fixture-post/0123456789ab.webp)
-
-A bare link: https://example.com/path and www.example.com, and an e-mail: someone@example.com.
-
-中文段落，带有“引号”和**强调**，以及[链接](https://example.com/路径)。
-
-[^1]: The first footnote.
-[^note]: A named footnote with \`code\`.
-`;
+// An article using every construct the site allows, in both languages (tests/article-fixture.mjs).
+const images = { webp: '0123456789ab.webp', jpg: 'ba9876543210.jpg', gif: 'abcdefabcdef.gif' };
+const fixtureBody = fixture('fixture-post', images, 'en');
+const fixtureZh = fixture('fixture-post', images, 'zh');
 
 test('the preview renders every construct the site allows as Sätteri does', async () => {
-  const cases = [...JSON.parse(readFileSync('tests/article-markdown-cases.json', 'utf8')), fixtureBody];
+  const cases = [...JSON.parse(readFileSync('tests/article-markdown-cases.json', 'utf8')), fixtureBody, fixtureZh];
   for (const markdown of cases) {
     assert.equal(renderMarkdown(markdown, { plain: true }).html, await satteri(markdown), JSON.stringify(markdown));
   }
@@ -80,6 +33,9 @@ test('the preview renders every construct the site allows as Sätteri does', asy
 test('the site form: heading ids as Astro gives them, code in Shiki\'s wrapper, the fixture without problems', () => {
   const rendered = renderMarkdown(fixtureBody, { slug: 'fixture-post' });
   assert.deepEqual(rendered.headings.map((heading) => [heading.depth, heading.id]), [[2, 'a-second-level-heading'], [3, 'a-third-level-heading'], [4, 'a-fourth-level-heading']]);
+  const chinese = renderMarkdown(fixtureZh, { slug: 'fixture-post' });
+  assert.deepEqual(chinese.headings.map((heading) => heading.id), ['二级标题', '三级标题', '四级标题']);
+  assert.deepEqual(chinese.problems, [], 'the Chinese fixture too');
   assert.match(rendered.html, /<pre class="astro-code css-variables" [^>]*data-language="js"><code><span class="line">const answer = 42;<\/span>/);
   assert.deepEqual(rendered.problems, [], 'the fixture is all allowed Markdown');
   assert.equal(rendered.footnotes, 2);

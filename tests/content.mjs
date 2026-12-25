@@ -84,7 +84,7 @@ export function plainLines(body) {
     .filter((line) => line && !/[*_`[\]()#<>|\\~"'&]|--|\.\.\.|^[-=*_\s]+$/.test(line));
 }
 /** A page's text as a reader sees it: tags removed, character references decoded, white space collapsed. */
-export const pageText = (html) => html.replace(/<[^>]*>/g, ' ')
+export const pageText = (html) => html.replace(/<[^>]*>/g, '')
   .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/&#(\d+);/g, (_, digits) => String.fromCodePoint(Number(digits)))
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 /** The h2 and h3 headings an article body has, which decide whether the page shows contents (kept for test-content). */

@@ -220,9 +220,9 @@ export async function readFileHistory(repo: string, paths: string[]): Promise<Fi
     let commits = cached && Date.now() - cached.at < freshFor ? cached.commits : null;
     if (!commits) {
       const response = await get(`/repos/${repo}/commits?sha=main&per_page=30&path=${encodeURIComponent(path)}`, limits);
-      const raw = await response.json() as { sha: string; commit: { message: string; author?: { date?: string } }; author?: { login?: string } | null }[];
+      const raw = await response.json() as { sha: string; commit: { message: string; author?: { date?: string }; committer?: { date?: string } }; author?: { login?: string } | null }[];
       commits = raw.map((item) => ({
-        sha: item.sha, headline: item.commit.message.split('\n')[0], date: item.commit.author?.date ?? '',
+        sha: item.sha, headline: item.commit.message.split('\n')[0], date: item.commit.author?.date ?? item.commit.committer?.date ?? '',
         author: item.author?.login ?? null, console: /^(?:Publish from console|Undo console publish):/.test(item.commit.message),
       }));
       fileHistories.set(`${repo}:${path}`, { at: Date.now(), commits });

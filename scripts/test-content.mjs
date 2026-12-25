@@ -1,11 +1,15 @@
 // Exercise the actual static routes using an isolated copy; never mutate real posts or data.
 import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, join } from 'node:path';
+import { resolve, join, relative, dirname } from 'node:path';
+import { generateKeyPairSync } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { checkLinks } from '../tests/links.mjs';
-import { avatarName, jpeg, webp } from '../tests/console-stand-ins.mjs';
+import { avatarName, createConsoleDatabase, createGitHubStandIn, gif, jpeg, postImageName, webp } from '../tests/console-stand-ins.mjs';
+import { fixtureBody } from '../tests/article-fixture.mjs';
 import { linkNodeModules } from './link-node-modules.mjs';
 
 const root = resolve('.');
@@ -19,8 +23,9 @@ const siteBuild = () => spawnSync(npm ? process.execPath : 'npm', [...(npm ? [np
 const astroBuild = () => spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], { cwd: work, encoding: 'utf8', env });
 // The artifact tests again, on this fixture site: they read what to expect from the content, so they must pass
 // whatever the content is, an empty site included. The publish function's and the console guard's tests read no
-// content, and this copy holds neither the function nor the workflow; npm test runs them once.
-const siteless = new Set(['console-publish.test.mjs', 'console-guard.test.mjs']);
+// content, and this copy holds neither the function nor the workflow; the article rules' tests read the real article
+// and the build's own script; npm test runs them once.
+const siteless = new Set(['console-publish.test.mjs', 'console-guard.test.mjs', 'article-markdown.test.mjs']);
 const artifactTests = (label) => {
   const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs') && !siteless.has(name)).map((name) => join('tests', name));
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });
@@ -345,7 +350,143 @@ try {
   assert.equal(rowCount(read('blog/index.html')), 0);
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
   artifactTests('the fixture site with no published article');
-  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, Markdown that passes the article check, hidden entries that reach no page, the artifact tests on this site with all its articles, without translations and without articles, and refused tags, tag counts, subfolders, file names, raw HTML, impossible dates, videos without a YouTube ID, goals without English or reusing a hidden ID, missing List100 articles, an over-long profile line and tags without a usable English address; and a fixture profile with a new avatar, one job and six, whose markup characters reach every page, feed and structured data as text.');
+
+  const resetArticles = () => {
+    for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }
+  };
+  {
+  // --- An article published from the console, then built ----------------------------------------------------------
+  // The publish function itself (supabase/functions/console-publish, from this checkout) on stand-ins for Supabase and
+  // GitHub, whose main starts as this site's files: one publish adds an article with every construct, images of each
+  // type, an English version and a new tag's English name, takes another article offline and deletes one that is
+  // offline already. Its commit's files are then built: the new article reaches every list, page, feed, index and
+  // structured data; the two others reach none.
+  resetArticles();
+  const article = (slug, { draft = false, title = slug, tags = '[fixture-tag]', category = '技术', date = '2026-03-01', body = `${slug} body.` } = {}) =>
+    `---\ntitle: "${title}"\ndescription: "Integration fixture"\ndate: "${date}"\ncategory: ${category}\ntags: ${tags}\ndraft: ${draft}\n---\n\n${body}\n`;
+  writeFileSync(blogPath('kept-post.md'), article('kept-post'));
+  writeFileSync(blogPath('linked-post.md'), article('linked-post', { title: 'Soon offline', tags: '[soon-gone]' }));
+  writeFileSync(blogPath('gone-post.md'), article('gone-post', { draft: true, title: 'Gone for good' }));
+  mkdirSync(join(work, 'public/images/posts/gone-post'), { recursive: true });
+  writeFileSync(join(work, 'public/images/posts/gone-post/figure.png'), png(40, 30));
+  const walkFiles = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walkFiles(join(dir, entry.name)) : [join(dir, entry.name)]) : []);
+  const tracked = () => Object.fromEntries(['src/content', 'src/data', 'public/images/posts'].flatMap((folder) => walkFiles(join(work, folder)))
+    .map((file) => [relative(work, file), /\.(?:png|jpe?g|gif|webp|avif)$/.test(file) ? readFileSync(file) : readFileSync(file, 'utf8')]));
+  const appKey = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const github = createGitHubStandIn({ repository: 'KosaTomoro/kosatomoro.github.io', appId: '42', publicKey: appKey.publicKey, files: tracked() });
+  const db = createConsoleDatabase();
+  const owner = (hours) => `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: 'owner', amr: [{ method: 'oauth', timestamp: Math.floor(Date.now() / 1000) - hours * 3600 }] })).toString('base64url')}.signature`;
+  const token = owner(1);
+  const supabase = async (url, init = {}) => {
+    const reply = (status, body) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (url.pathname === '/auth/v1/user') return reply(200, { id: 'owner' });
+    if (url.pathname.startsWith('/storage/v1/')) {
+      const answer = db.storage(init.method ?? 'GET', url.pathname, { owner: true, body: init.body ? JSON.parse(init.body) : undefined });
+      return answer.bytes ? new Response(answer.bytes, { status: 200 }) : reply(answer.status, answer.body);
+    }
+    if (url.pathname === '/rest/v1/rpc/is_site_owner') return reply(200, true);
+    if (url.pathname.startsWith('/rest/v1/rpc/')) {
+      const answer = db.rpc(url.pathname.slice('/rest/v1/rpc/'.length), JSON.parse(init.body ?? '{}'));
+      return reply(answer.status, answer.body);
+    }
+    return reply(200, db.select(url.pathname.slice('/rest/v1/'.length), url.searchParams).body);
+  };
+  const { createHandler } = await import(pathToFileURL(join(root, 'supabase/functions/console-publish/handler.ts')).href);
+  const handler = createHandler({
+    env: (name) => ({ SUPABASE_URL: 'https://supabase.test', SUPABASE_PUBLISHABLE_KEYS: '{"default":"sb_publishable_fixture"}', CONSOLE_GITHUB_APP_ID: '42', CONSOLE_GITHUB_PRIVATE_KEY: appKey.privateKey })[name],
+    fetch: (input, init) => { const url = new URL(typeof input === 'string' ? input : input.url); return url.origin === 'https://github.test' ? github.fetch(url.href, init) : supabase(url, init); },
+    githubApi: 'https://github.test', log: () => {},
+  });
+  const call = async (body) => (await handler(new Request('https://supabase.test/functions/v1/console-publish', {
+    method: 'POST', headers: { origin: 'https://kosatomoro.space', authorization: `Bearer ${token}`, apikey: 'sb_publishable_fixture', 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }))).json();
+  const pictures = { webp: webp(800, 600, { length: 2000 }), jpg: jpeg(640, 480, 1800), gif: gif(40, 30, 600) };
+  const names = Object.fromEntries(Object.entries(pictures).map(([type, bytes]) => [type, postImageName(bytes, type)]));
+  for (const [type, bytes] of Object.entries(pictures)) db.uploads.set(`posts/console-fixture/${names[type]}`, { bytes, type: `image/${type === 'jpg' ? 'jpeg' : type}` });
+  const fixture = {
+    slug: 'console-fixture',
+    zh: `---\ntitle: "控制台夹具"\ndescription: "从控制台发布的夹具文章。"\ndate: "2026-03-05"\ncategory: 生活\ntags:\n  - fixture-tag\n  - 控制台标签\ndraft: false\n---\n${fixtureBody('console-fixture', names, 'zh')}`,
+    en: `---\ntitle: "Console fixture"\ndescription: "A fixture article published from the console."\ndraft: false\n---\n${fixtureBody('console-fixture', names, 'en')}`,
+    tags: { 控制台标签: { name: 'Console tag', slug: 'console-tag' } },
+  };
+  const main = (slug) => ({ slug, zh: github.head().tree.get(`src/content/blog/${slug}.md`) ?? null, en: github.head().tree.get(`src/content/en/${slug}.md`) ?? null });
+  const draft = (data, base) => db.rpc('save_console_draft', { p_id: crypto.randomUUID(), p_kind: 'article', p_key: data.slug, p_data: data, p_base: base, p_revision: null }).body;
+  const linked = main('linked-post');
+  const drafts = [draft(fixture, null), draft({ ...linked, zh: linked.zh.replace('draft: false', 'draft: true') }, linked), draft({ slug: 'gone-post', zh: null, en: null }, main('gone-post'))];
+  const published = await call({ action: 'publish', publishId: crypto.randomUUID(), drafts: drafts.map(({ id, revision }) => ({ id, revision })) });
+  assert.equal(published.ok, true, JSON.stringify(published));
+  const commit = github.head();
+  assert.match(commit.message, /^Publish from console: 3 changes\n\n- Article console-fixture: add\n- Article gone-post: delete\n- Article linked-post: take offline\n/);
+  // The commit's files, as main has them now, written into this site.
+  for (const path of commit.paths) {
+    const value = commit.tree.get(path);
+    if (value === undefined) rmSync(join(work, path), { force: true });
+    else { mkdirSync(dirname(join(work, path)), { recursive: true }); writeFileSync(join(work, path), value); }
+  }
+  assert.ok(!existsSync(join(work, 'public/images/posts/gone-post/figure.png')), 'the deleted article\'s folder went with it');
+  const afterConsole = siteBuild();
+  assert.equal(afterConsole.status, 0, afterConsole.stdout + afterConsole.stderr);
+  artifactTests('the fixture site after a publish from the console');
+  for (const [path, needle] of [
+    ['blog/index.html', 'href="/blog/console-fixture/"'], ['en/blog/index.html', 'href="/en/blog/console-fixture/"'],
+    ['blog/category/life/index.html', 'href="/blog/console-fixture/"'], ['en/blog/category/life/index.html', 'href="/en/blog/console-fixture/"'],
+    ['tags/控制台标签/index.html', 'href="/blog/console-fixture/"'], ['en/tags/console-tag/index.html', 'href="/en/blog/console-fixture/"'],
+    ['archive/index.html', 'href="/blog/console-fixture/"'], ['en/archive/index.html', 'href="/en/blog/console-fixture/"'],
+    ['rss.xml', 'https://kosatomoro.space/blog/console-fixture/'], ['en/rss.xml', 'https://kosatomoro.space/en/blog/console-fixture/'],
+    ['sitemap-0.xml', '<loc>https://kosatomoro.space/blog/console-fixture/</loc>'], ['sitemap-0.xml', '<loc>https://kosatomoro.space/en/blog/console-fixture/</loc>'],
+    ['blog/console-fixture/index.html', '"@type":"BlogPosting"'], ['en/blog/console-fixture/index.html', '"headline":"Console fixture"'],
+  ]) assert.ok(read(path).includes(needle), `${path} should show the article published from the console (${needle})`);
+  const page = read('blog/console-fixture/index.html');
+  for (const construct of ['<pre class="astro-code', '<table>', 'class="contains-task-list"', 'data-footnotes', '<h4 id=', '<del>', '<blockquote>', `src="/images/posts/console-fixture/${names.gif}"`, 'loading="lazy"']) assert.ok(page.includes(construct), `the console's article shows ${construct}`);
+  for (const type of Object.keys(names)) assert.ok(existsSync(join(work, 'dist/images/posts/console-fixture', names[type])), `its ${type} image is on the site`);
+  const index = JSON.parse(read('pagefind/pagefind-entry.json'));
+  assert.equal(index.languages['zh-cn'].page_count, 2, 'the search index holds the new article and the one kept');
+  assert.equal(index.languages.en.page_count, 1, 'and its English version');
+  for (const file of walkFiles(join(work, 'dist')).filter((name) => /\.(?:html|xml|json)$/.test(name))) {
+    const text = readFileSync(file, 'utf8');
+    for (const gone of ['linked-post', 'Soon offline', 'soon-gone', 'gone-post', 'Gone for good']) assert.ok(!text.includes(gone), `${relative(work, file)} still shows "${gone}", which went offline or was deleted`);
+  }
+
+  }
+  {
+  // --- The longest content the rules allow ---------------------------------------------------------------------------
+  // Three articles with every text at its limit in both languages (bodies of 60,000 and 120,000 characters), the
+  // profile at every limit and a hundred goals with the longest titles and descriptions: the characters are four-byte
+  // ones drawn at random, which compress worst. The artifact tests, budgets and ceilings included, must pass.
+  resetArticles();
+  let seed = 7;
+  const random = (count) => Array.from({ length: count }, () => { seed = (seed * 1103515245 + 12345) % 2147483648; return String.fromCodePoint(0x20000 + (seed % 42000)); }).join('');
+  // Paragraphs of 398 characters and their blank line, `count` characters in all.
+  const paragraphs = (count) => {
+    const parts = [];
+    for (let left = count; left > 0; left -= 400) parts.push(random(Math.min(398, left - (left > 398 ? 2 : 0))));
+    return parts.join('\n\n');
+  };
+  const longTags = Array.from({ length: 8 }, () => random(20));
+  const longNames = Object.fromEntries(longTags.map((tag, index) => [tag, { name: `${'N'.repeat(28)}${String(index).padStart(2, '0')}`, slug: `long-tag-${index}` }]));
+  writeFileSync(join(work, 'src/data/tags.json'), `${JSON.stringify(longNames, null, 2)}\n`);
+  for (const [index, slug] of ['longest-one', 'longest-two', 'longest-three'].entries()) {
+    writeFileSync(blogPath(`${slug}.md`), `---\ntitle: "${random(60)}"\ndescription: "${random(140)}"\ndate: "2026-04-0${index + 1}"\ncategory: 技术\ntags:\n${longTags.map((tag) => `  - ${tag}`).join('\n')}\ndraft: false\n---\n\n${paragraphs(59_990)}\n`);
+    writeFileSync(join(work, 'src/content/en', `${slug}.md`), `---\ntitle: "${random(120)}"\ndescription: "${random(300)}"\ndraft: false\n---\n\n${paragraphs(119_990)}\n`);
+  }
+  editJson(dataFile('list100'), () => Array.from({ length: 100 }, (_, index) => ({
+    id: index + 1, status: ['done', 'doing', 'todo'][index % 3], title: { zh: random(50), en: random(160) }, description: { zh: random(200), en: random(400) },
+    ...(index % 3 === 0 ? { completed: '2026-01-01' } : {}),
+  })));
+  editJson(dataFile('profile'), (profile) => ({
+    ...profile, tagline: { zh: random(12), en: random(32) }, description: { zh: random(80), en: random(160) }, motto: random(60),
+    personalLine: { zh: random(24), en: random(60) }, welcome: { zh: random(40), en: random(100) },
+    intro: { zh: [random(240), random(240), random(240)], en: [random(600), random(600), random(600)] },
+    experience: Array.from({ length: 6 }, (_, index) => ({ start: `20${10 + index}-01`, end: `20${10 + index}-12`, company: random(40), status: random(20), role: random(60) })),
+  }));
+  const longest = siteBuild();
+  assert.equal(longest.status, 0, longest.stdout + longest.stderr);
+  artifactTests('the fixture site with the longest content the rules allow');
+  const weigh = (path) => gzipSync(readFileSync(join(work, 'dist', path))).length;
+  console.log(`The longest content: ${['blog/longest-one/index.html', 'en/blog/longest-one/index.html', 'en/list-100/index.html', 'index.html', 'zh/index.html', 'en/blog/index.html'].map((path) => `${path} ${weigh(path)} B gzip (HTML)`).join(', ')}.`);
+  }
+
+  console.log('Content integration passed: 14 Chinese and 3 English posts; every category, sorting, article return links, translation fallback, orphan/draft exclusion, image sizes, tag slugs, link and anchor integrity, separate search indexes, reading time without code, sitemap exclusions, List100 article links, Markdown that passes the article check, hidden entries that reach no page, the artifact tests on this site with all its articles, without translations and without articles, and refused tags, tag counts, subfolders, file names, raw HTML, impossible dates, videos without a YouTube ID, goals without English or reusing a hidden ID, missing List100 articles, an over-long profile line and tags without a usable English address; a fixture profile with a new avatar, one job and six, whose markup characters reach every page, feed and structured data as text; an article with every construct, its images and a new tag published through the publish function, with another taken offline and one deleted, built; and the longest content the rules allow within every budget and ceiling.');
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
