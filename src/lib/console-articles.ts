@@ -404,7 +404,6 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     fill(session);
     renderState();
     checkSoon(0);
-    options.changed();
   }
 
   /** The uploads an article names: posts/<slug>/<name> for each image of its own not on main yet. */

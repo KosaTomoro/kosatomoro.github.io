@@ -298,7 +298,8 @@ try {
   await waitFor(() => articleDraft('console-new')?.data.zh.includes(imageName), 'the draft names the image');
   const otherDevice = articleDraft('console-new');
   Object.assign(otherDevice, { revision: otherDevice.revision + 1, data: { ...otherDevice.data, zh: otherDevice.data.zh.replace('正文。', '另一台设备写的正文。') } });
-  await type('#article-body-zh', (await value('#article-body-zh')).replace('正文。', '这台设备写的正文。'));
+  // This device's edit takes the image out as well: the upload must stay, since the draft in the database still shows it.
+  await type('#article-body-zh', (await value('#article-body-zh')).replace('正文。', '这台设备写的正文。').replace(/\n\n!\[图片的内容\]\([^)]*\)/, ''));
   await until(text('[data-article-alert-text]') + " === '这份草稿在别处更新过（另一个标签页或设备）。' && " + shown('[data-article-load]'), 'the stale revision refused', 8_000);
   assert.ok(consoleDatabase.uploads.has(imageUpload()), 'the upload stays: the draft in the database still names it');
   assert.equal(await evaluate(leavingAsks), true, 'the text this save could not keep makes leaving the page ask');
