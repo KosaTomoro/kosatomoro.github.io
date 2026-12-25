@@ -254,3 +254,28 @@ test('a video needs only its link and what YouTube cannot say, and a retry asks 
   const short = await execute(['publish', 'video', id], () => ({ item: { ...video.item, duration: undefined } }), service(null));
   assert.equal(short.error, 'missing_duration');
 });
+
+test('a goal marked done gets its date, and loses it when it moves back, as in the console', async () => {
+  const base = { id: 5, status: 'doing', title: { zh: '目标', en: 'Goal' } };
+  let held = base;
+  let sent;
+  const service = draft => async request => {
+    if (request.op === 'status') return { ...status, list100: [held] };
+    if (request.op === 'draftState') return draft;
+    if (request.op === 'submit') { sent = request.data; throw staged('network', 'request'); }
+    if (request.op === 'settle') return null;
+    return null;
+  };
+  const ask = (item, draft = null) => execute(['publish', 'list100', id, '--wait', '0'],
+    () => ({ version: editable('list100', held).version, item }), service(draft));
+  await ask({ id: 5, status: 'done' });
+  assert.match(sent.completed, /^\d{4}-\d{2}-\d{2}$/);
+  // A retry on a later day asks for the same date, the one the draft holds.
+  await ask({ id: 5, status: 'done' }, { kind: 'list100', revision: 1, data: { ...sent, completed: '2026-01-02' } });
+  assert.equal(sent.completed, '2026-01-02');
+  held = { ...base, status: 'done', completed: '2026-02-03' };
+  await ask({ id: 5, status: 'todo' });
+  assert.equal(sent.completed, undefined);
+  await ask({ id: 5, title: { zh: '改名', en: 'Renamed' } });
+  assert.equal(sent.completed, '2026-02-03');
+});

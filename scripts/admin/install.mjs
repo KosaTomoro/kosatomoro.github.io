@@ -3,14 +3,13 @@
 // the command ~/.local/bin/kosa-admin. The command then works from any folder,
 // whatever happens to the checkout it was installed from.
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import {
   copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync,
   writeFileSync, chmodSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { build, installDirectory, installedBinary, invoke, swiftSources, targetSource } from './broker.mjs';
+import { build, installDirectory, installedBinary, invoke } from './broker.mjs';
 import { Failure } from './result.mjs';
 
 const checkout = resolve(import.meta.dirname, '../..');
@@ -50,13 +49,6 @@ function packageFolders(root) {
   return [...found.keys()];
 }
 
-function stamp() {
-  const compiler = execFileSync('/usr/bin/xcrun', ['swiftc', '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  const hash = createHash('sha256').update(targetSource()).update(compiler);
-  for (const name of swiftSources) hash.update(readFileSync(join(import.meta.dirname, name)));
-  return hash.digest('hex');
-}
-
 function commit(root) {
   try {
     return execFileSync('/usr/bin/git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -66,9 +58,10 @@ function commit(root) {
 }
 
 /**
- * A new program is a new identity to the keychain: it could neither use nor
- * revoke a session the old one holds. So it is rebuilt only when its sources or
- * the compiler changed, and never while the old one holds a session.
+ * A changed program is a new identity to the keychain: it could neither use nor
+ * revoke a session the old one holds. The same sources and compiler build the
+ * same bytes, and then the installed program stays. A different build replaces it
+ * only while it holds no session.
  */
 export async function install({ home = homedir(), root = checkout, held = binary => invoke({ op: 'held' }, binary), fixture } = {}) {
   if (process.platform !== 'darwin') throw new Failure('mac_required');
@@ -83,24 +76,29 @@ export async function install({ home = homedir(), root = checkout, held = binary
   const files = sourceFiles(root);
   const packages = packageFolders(root);
 
-  const current = stamp();
-  let previous = null;
-  try { previous = JSON.parse(readFileSync(join(directory, 'build.json'), 'utf8')); } catch {}
+  const fresh = join(directory, 'bin.new');
+  rmSync(fresh, { recursive: true, force: true });
+  build(fresh, fixture);
+  const built = join(fresh, 'kosa-admin');
   let program = 'kept';
   let stranded = false;
-  if (!existsSync(binary) || previous?.stamp !== current) {
-    if (existsSync(binary)) {
-      try {
-        if ((await held(binary)).state === 'held') throw new Failure('logout_first');
-      } catch (error) {
-        // Already stranded: nothing left to protect. Anything else stops here.
-        if (error.code !== 'session_other_build') throw error;
-        stranded = true;
+  try {
+    if (!existsSync(binary) || !readFileSync(binary).equals(readFileSync(built))) {
+      if (existsSync(binary)) {
+        try {
+          if ((await held(binary)).state === 'held') throw new Failure('logout_first');
+        } catch (error) {
+          // Already stranded: nothing left to protect. Anything else stops here.
+          if (error.code !== 'session_other_build') throw error;
+          stranded = true;
+        }
       }
+      mkdirSync(dirname(binary), { recursive: true, mode: 0o700 });
+      renameSync(built, binary);
+      program = 'built';
     }
-    mkdirSync(join(directory, 'bin'), { recursive: true, mode: 0o700 });
-    build(join(directory, 'bin'), fixture);
-    program = 'built';
+  } finally {
+    rmSync(fresh, { recursive: true, force: true });
   }
 
   const next = join(directory, 'app.new');
@@ -119,7 +117,7 @@ export async function install({ home = homedir(), root = checkout, held = binary
   if (existsSync(app)) renameSync(app, old);
   renameSync(next, app);
   rmSync(old, { recursive: true, force: true });
-  writeFileSync(join(directory, 'build.json'), JSON.stringify({ stamp: current, commit: commit(root) }) + '\n');
+  writeFileSync(join(directory, 'installed.json'), JSON.stringify({ commit: commit(root) }) + '\n');
   if (!present) {
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(launcher, link);

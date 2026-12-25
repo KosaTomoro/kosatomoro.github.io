@@ -9,8 +9,6 @@ import { Failure } from './result.mjs';
 /** The one place the signed program and its lock live, whichever checkout or folder the command runs from. */
 export const installDirectory = (home = homedir()) => join(home, 'Library/Application Support/space.kosatomoro.admin');
 export const installedBinary = (home = homedir()) => join(installDirectory(home), 'bin/kosa-admin');
-export const swiftSources = ['Vault.swift', 'Session.swift', 'Console.swift'];
-export const targetSource = () => 'let siteOrigin = "' + site.url + '"\nlet callback = "' + callback.href + '"\n';
 export const callback = new URL('http://127.0.0.1:53682/callback');
 
 // Only install (and the tests) build. An unattended invocation never recompiles
@@ -22,8 +20,8 @@ export function build(directory, fixtureSource) {
   const binary = join(work, 'kosa-admin');
   const target = join(work, 'Target.swift');
   try {
-    writeFileSync(target, targetSource());
-    const sources = swiftSources.map(name => join(import.meta.dirname, name));
+    writeFileSync(target, 'let siteOrigin = "' + site.url + '"\nlet callback = "' + callback.href + '"\n');
+    const sources = ['Vault.swift', 'Session.swift', 'Console.swift'].map(name => join(import.meta.dirname, name));
     const fixture = fixtureSource ? ['-D', 'ADMIN_FIXTURE', fixtureSource] : [];
     const options = { stdio: ['ignore', 'ignore', 'inherit'] };
     execFileSync('/usr/bin/xcrun', ['swiftc', '-parse-as-library', '-Xlinker', '-no_adhoc_codesign',

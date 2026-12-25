@@ -143,10 +143,7 @@ async function startPublish(command, call, kind, id, raw, trace) {
       requireInput(original.key === key, 'request_conflict');
       if (record.status !== 'failed') context.base = original.before;
     }
-    let earlier = original?.after;
-    if (!earlier && !context.base && (kind === 'video' || kind === 'fact')) {
-      earlier = (await call({ op: 'draftState', id }))?.data;
-    }
+    const earlier = async () => original?.after ?? (await call({ op: 'draftState', id }))?.data;
     trace.step = 'check';
     const { input: complete, keptCover } = await filled(kind, input, context.base, earlier);
     const { uploads, ...item } = await prepare(kind, complete, { ...context, keptCover });

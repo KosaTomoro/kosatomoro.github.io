@@ -74,13 +74,23 @@ function listMatches(kind, item, lang, html) {
   });
 }
 
+// Each part of the home page must hold exactly the profile's text, so that an
+// old copy still in a cache cannot pass for an edit that only shortens or removes.
 function profileMatches(item, lang, html) {
-  const text = visible(html);
-  const expected = [item.motto, item.personalLine[lang], item.welcome[lang], ...item.intro[lang], item.tagline[lang],
-    ...item.experience.flatMap(job => [job.company, job.status, job.role, monthLabel(job.start), monthLabel(job.end)])];
-  return expected.every(value => text.includes(compact(value))) && html.includes('datetime="' + item.birth + '"')
-    && html.includes('src="' + item.avatar.jpg + '"')
-    && visible(html.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? '') === compact(item.description[lang]);
+  const all = (pattern, source = html) => Array.from(source.matchAll(pattern), match => match.slice(1).map(visible));
+  const one = pattern => all(pattern)[0]?.[0];
+  const body = html.match(/<div class="about-body">([\s\S]*?)<\/div>/)?.[1] ?? '';
+  const jobs = [...item.experience].sort((a, b) => b.start.localeCompare(a.start)).map(job => [
+    monthLabel(job.start) + ' — ' + monthLabel(job.end), job.company + ' (' + job.status + ')', '(' + job.role + ')',
+  ].map(compact));
+  return one(/<p class="home-motto">([^<]*)<\/p>/g) === compact(item.motto)
+    && one(/<p class="intro-line">([^<]*)<\/p>/g) === compact(item.personalLine[lang])
+    && same(all(/<p\b[^>]*>([\s\S]*?)<\/p>/g, body).flat(), [item.welcome[lang], ...item.intro[lang]].map(compact))
+    && same(all(/<li><span class="experience-period">([^<]*)<\/span><strong class="experience-job">([^<]*)<\/strong><span class="experience-role">([^<]*)<\/span><\/li>/g), jobs)
+    && html.includes('<time datetime="' + item.birth + '">')
+    && html.includes('<img src="' + item.avatar.jpg + '"')
+    && one(/<title>([^<]*)<\/title>/g)?.endsWith('· ' + compact(item.tagline[lang]))
+    && one(/<meta name="description" content="([^"]*)"/g) === compact(item.description[lang]);
 }
 
 function postMatches(item, lang, html, images, names) {

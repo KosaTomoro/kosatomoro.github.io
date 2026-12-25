@@ -35,18 +35,28 @@ export function withId(kind, input) {
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: site.timezone, dateStyle: 'short' }).format(new Date());
 
 /**
- * What the console fills in for a new item and the caller may leave out: the
- * date, and for a video the Chinese title and the cover. An earlier attempt under
- * the same id keeps what it filled in, so a retry asks for the same content even
+ * What the console fills in and the caller may leave out: the date of a new
+ * video or fact, a video's Chinese title and cover, and a goal's completion date,
+ * which comes and goes with the status done. `earlier` reads what a previous
+ * attempt under the same id filled in, so a retry asks for the same content even
  * on another day or after YouTube changed the thumbnail.
  */
 export async function filled(kind, input, base, earlier) {
-  if (base || !['video', 'fact'].includes(kind) || !object(input.item)) return { input };
+  if (!object(input.item)) return { input };
   const item = { ...input.item };
-  if (item.date === undefined) item.date = earlier?.date ?? today();
+  if (kind === 'list100') {
+    if (item.status === undefined || item.status === base?.status) return { input };
+    if (item.status === 'done') item.completed ??= base?.completed ?? (await earlier())?.completed ?? today();
+    else item.completed = undefined;
+    return { input: { ...input, item } };
+  }
+  if (base || !['video', 'fact'].includes(kind)) return { input };
+  let previous;
+  const before = async () => (previous === undefined ? previous = (await earlier()) ?? null : previous);
+  if (item.date === undefined) item.date = (await before())?.date ?? today();
   if (kind !== 'video') return { input: { ...input, item } };
   if (object(item.zh) && item.zh.title === undefined) {
-    const title = earlier?.zh?.title ?? await youtubeTitle(item.youtube);
+    const title = (await before())?.zh?.title ?? await youtubeTitle(item.youtube);
     requireInput(title, 'youtube_no_title');
     requireInput(charCount(title) <= 40, 'youtube_title_long');
     item.zh = { ...item.zh, title };
@@ -54,7 +64,8 @@ export async function filled(kind, input, base, earlier) {
   // Asked for before YouTube is, so a missing field is not found out only afterwards.
   requireInput(typeof item.duration === 'string' && item.duration, 'missing_duration');
   if (input.image !== undefined) return { input: { ...input, item } };
-  if (earlier?.cover) return { input: { ...input, item: { ...item, cover: earlier.cover } }, keptCover: earlier.cover };
+  const cover = (await before())?.cover;
+  if (cover) return { input: { ...input, item: { ...item, cover } }, keptCover: cover };
   return { input: { ...input, item, image: await youtubeThumbnail(item.youtube) } };
 }
 
@@ -144,9 +155,9 @@ function localizedFile(lang, part, existing, replacements) {
   only(part, zh ? ['title', 'description', 'date', 'category', 'tags', 'updated', 'body'] : ['title', 'description', 'body']);
   const { body = existing?.file.body, ...fields } = part;
   requireInput(typeof body === 'string' && body.trim(), 'article_body', lang);
-  const text = body.replace(/\r\n/g, '\n').replace(/\]\(upload:([a-zA-Z0-9_-]+)\)/g, (_, alias) => {
+  const text = body.replace(/\r\n/g, '\n').replace(/\]\(upload:([a-zA-Z0-9_-]+)(?=[\s)])/g, (_, alias) => {
     requireInput(replacements.has(alias), 'missing_image');
-    return '](' + replacements.get(alias) + ')';
+    return '](' + replacements.get(alias);
   });
   requireInput(Object.entries(fields).every(([name, value]) => {
     if (name === 'tags') return Array.isArray(value) && value.every(tag => typeof tag === 'string');
