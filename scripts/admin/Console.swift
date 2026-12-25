@@ -64,6 +64,8 @@ struct Console {
             throw Failure("invalid_idea")
         }
         let translation = input["translate"] as? Bool == true
+        // Only a new idea is written whole. An unpublished row is the owner's draft in the console.
+        guard translation || revision is NSNull else { throw Failure("draft_conflict") }
         let rpc = translation ? "translate_idea" : "write_idea"
         var args: Object = ["p_id": id, "p_body_en": english]
         if translation {
@@ -96,7 +98,7 @@ struct Console {
               ["list100", "fact", "video", "profile", "article"].contains(kind),
               let key = input["key"] as? String, matches(key, "[A-Za-z0-9_-]{1,60}"),
               let data = input["data"] as? Object, data["hidden"] == nil,
-              let base = input["base"], base is NSNull || base is Object else {
+              let base = input["base"], base is NSNull || base is Object, (base as? Object)?["hidden"] == nil else {
             throw Failure("invalid_item")
         }
         if kind == "article" {
@@ -165,7 +167,7 @@ struct Console {
             }
             return ["available": true]
         case "draftState":
-            let drafts = try await rows("console_drafts?select=kind,revision&id=eq.\(id)&deleted_at=is.null")
+            let drafts = try await rows("console_drafts?select=kind,revision,data&id=eq.\(id)&deleted_at=is.null")
             return drafts.first as Any? ?? NSNull()
         case "receipt": return try await receipt(id) as Any? ?? NSNull()
         case "settle":
@@ -184,17 +186,24 @@ struct Console {
 struct Admin {
     static func main() async {
         var output: Object
+        // A failure at the session stage means the request itself was never sent.
+        var stage = "session"
         do {
             guard let line = readLine(), let input = try decode(Data(line.utf8)) as? Object else {
                 throw Failure("invalid_request")
             }
-            let value = try await locked { try await authenticated(input) }
-            output = ["value": value]
+            switch try await locked({ try await authenticated(input) }) {
+            case .done(let value):
+                output = ["value": value]
+            case .console(let project, let token):
+                stage = "request"
+                output = ["value": try await Console(project: project, token: token).run(input)]
+            }
         } catch let failure as Failure {
-            output = ["error": failure.code]
+            output = ["error": failure.code, "stage": stage]
             if let detail = failure.detail { output["detail"] = detail }
         } catch {
-            output = ["error": "broker_error"]
+            output = ["error": "broker_error", "stage": stage]
         }
         guard var bytes = try? encode(output) else { exit(1) }
         bytes.append(10)

@@ -1,5 +1,5 @@
-// Compiled into the local integration test only. No macOS keychain API,
-// production URL or browser launch is present in that executable.
+// Compiled into the local integration test only. No login keychain, production
+// URL or browser launch is present in that executable.
 import Foundation
 
 private let env = ProcessInfo.processInfo.environment
@@ -25,24 +25,11 @@ func stateDirectory() throws -> URL {
     return URL(fileURLWithPath: directory)
 }
 
-struct Vault {
-    let file: URL
-    init() throws {
-        file = try stateDirectory().appendingPathComponent("fixture.json")
-    }
-
-    func read() throws -> Session? {
-        if env["FIXTURE_LOCKED"] != nil { throw Failure("keychain_locked_or_denied") }
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        return try JSONDecoder().decode(Session.self, from: Data(contentsOf: file))
-    }
-
-    func save(_ session: Session, replacing: Bool) throws {
-        guard replacing == FileManager.default.fileExists(atPath: file.path) else { throw Failure("fixture") }
-        try JSONEncoder().encode(session).write(to: file, options: .atomic)
-    }
-
-    func remove() throws {
-        try FileManager.default.removeItem(at: file)
-    }
+// The real Vault code, on a keychain file the test made in its own folder. It is
+// never in the search list, and the login keychain is never opened.
+func keychainPath() throws -> String {
+    let directory = try stateDirectory().standardizedFileURL.path
+    guard let path = env["FIXTURE_KEYCHAIN"], URL(fileURLWithPath: path).standardizedFileURL.path.hasPrefix(directory + "/"),
+          !path.contains("login.keychain") else { throw Failure("fixture") }
+    return path
 }

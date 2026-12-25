@@ -1,5 +1,8 @@
-// Only this executable can read the login-keychain item without prompting. The
-// lock covers a complete operation, including a possible rotation and its save.
+// Only the binary that made the login-keychain item can read or delete it
+// without a prompt: macOS knows an ad hoc signed program by its code hash, so
+// every new build is a different program to the keychain (see install.mjs).
+// The lock covers reading, rotating and saving the session, so two processes
+// never rotate at once. Publishing runs outside it.
 import Foundation
 import Security
 
@@ -38,6 +41,12 @@ func stateDirectory() throws -> URL {
         .appendingPathComponent("space.kosatomoro.admin")
 }
 
+func keychainPath() throws -> String {
+    FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Keychains/login.keychain-db").path
+}
+#endif
+
 // The file-based login keychain supports an ACL for this locally signed tool
 // without an Apple developer team or a shared keychain access group.
 struct Vault {
@@ -50,8 +59,7 @@ struct Vault {
 
     init() throws {
         var keychain: SecKeychain?
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Keychains/login.keychain-db").path
+        let path = try keychainPath()
         guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess,
               SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain else {
             throw Failure("keychain_unavailable")
@@ -66,7 +74,16 @@ struct Vault {
     }
 
     private func check(_ result: OSStatus) throws {
-        if result != errSecSuccess { throw Failure("keychain_locked_or_denied") }
+        if result == errSecSuccess { return }
+        var status = SecKeychainStatus()
+        if SecKeychainGetStatus(login, &status) == errSecSuccess, status & SecKeychainStatus(kSecUnlockStateStatus) == 0 {
+            throw Failure("keychain_locked")
+        }
+        // An item another build made: its name can be seen, its secret cannot be read or deleted.
+        if result == errSecAuthFailed || result == errSecInvalidOwnerEdit || result == errSecDuplicateItem {
+            throw Failure("session_other_build")
+        }
+        throw Failure("keychain_denied", "status_\(-result)")
     }
 
     func read() throws -> Session? {
@@ -102,7 +119,7 @@ struct Vault {
     }
 
     func remove() throws {
-        try check(SecItemDelete(query as CFDictionary))
+        let result = SecItemDelete(query as CFDictionary)
+        if result != errSecItemNotFound { try check(result) }
     }
 }
-#endif

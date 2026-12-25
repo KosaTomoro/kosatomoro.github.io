@@ -7,7 +7,6 @@
     "node": ">=24 <25"
   },
   "scripts": {
-    "admin": "./admin",
     "dev": "astro dev --host 127.0.0.1",
     "check": "astro check",
     "build": "astro build && node scripts/check-article-html.mjs dist && node scripts/size-images.mjs dist && node scripts/build-search.mjs dist && node scripts/prune-pagefind.mjs dist",

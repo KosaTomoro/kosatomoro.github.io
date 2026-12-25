@@ -46,6 +46,19 @@ struct Reply {
     let bytes: Data
     var ok: Bool { (200...299).contains(status) }
     var fields: Object { (try? decode(bytes) as? Object) ?? [:] }
+    // Only an answer the auth server itself wrote ends a session. A firewall's or
+    // proxy's page with the same status does not.
+    var fromAuth: Bool {
+        fields["error_code"] is String || fields["msg"] is String || fields["error"] as? String == "invalid_grant"
+    }
+    var refusesKey: Bool { status == 401 && (fields["message"] as? String)?.contains("API key") == true }
+
+    // What a session check makes of this answer, when it is not a success.
+    func authFailure(_ statuses: [Int]) -> Failure? {
+        if refusesKey { return Failure("project_key_rejected") }
+        if statuses.contains(status) { return Failure(fromAuth ? "login_required" : "service_unavailable") }
+        return nil
+    }
 
     func value() throws -> Any {
         guard ok else {
@@ -137,8 +150,10 @@ struct Project {
 
     func exchange(_ grant: String, _ fields: Object) async throws -> Session {
         let reply = try await request("/auth/v1/token?grant_type=" + grant, body: fields)
-        if [400, 401, 403, 422].contains(reply.status) {
-            throw Failure(grant == "pkce" ? "login_denied" : "login_required")
+        if grant == "pkce" {
+            if [400, 401, 403, 422].contains(reply.status) { throw Failure("login_denied") }
+        } else if let failure = reply.authFailure([400, 401, 403, 422]) {
+            throw failure
         }
         guard let result = try reply.value() as? Object,
               let access = result["access_token"] as? String, !access.isEmpty,
@@ -180,7 +195,7 @@ struct Project {
 
     func verify(_ session: Session) async throws {
         let user = try await request("/auth/v1/user", token: session.access)
-        if [401, 403, 404].contains(user.status) { throw Failure("login_required") }
+        if let failure = user.authFailure([401, 403, 404]) { throw failure }
         guard let person = try user.value() as? Object, person["id"] is String else { throw Failure("invalid_session") }
         let owner = try await request("/rest/v1/rpc/is_site_owner", token: session.access, body: [:])
         guard try owner.value() as? Bool == true else { throw Failure("not_owner") }
@@ -188,15 +203,24 @@ struct Project {
 
     func revoke(_ session: Session) async throws {
         let response = try await request("/auth/v1/logout?scope=local", token: session.access, body: [:])
-        if [401, 403, 404].contains(response.status) { throw Failure("login_required") }
+        if let failure = response.authFailure([401, 403, 404]) { throw failure }
         guard response.ok else { throw Failure("revocation_unconfirmed") }
     }
 }
 
-func authenticated(_ input: Object) async throws -> Any {
+// What is left to do once the session is ready. Console work runs outside the
+// lock: a publish can take minutes, and reading or checking must not wait for it.
+enum Outcome {
+    case done(Any)
+    case console(Project, String)
+}
+
+func authenticated(_ input: Object) async throws -> Outcome {
     let vault = try Vault()
     let operation = input["op"] as? String
     let previous = try vault.read()
+    // For install: would replacing this program strand a session?
+    if operation == "held" { return .done(["state": previous == nil ? "none" : "held"]) }
     if operation == "login" {
         guard previous == nil else { throw Failure("already_signed_in") }
         let project = try await Project.discover()
@@ -208,10 +232,10 @@ func authenticated(_ input: Object) async throws -> Any {
             try? await project.revoke(fresh)
             throw error
         }
-        return ["state": "signed_in"]
+        return .done(["state": "signed_in"])
     }
     guard var session = previous else {
-        if operation == "logout" { return ["state": "signed_out"] }
+        if operation == "logout" { return .done(["state": "signed_out"]) }
         throw Failure("login_required")
     }
     let project = try Project(origin: session.origin, key: session.key)
@@ -232,15 +256,19 @@ func authenticated(_ input: Object) async throws -> Any {
         if logout {
             try await project.revoke(session)
             try vault.remove()
-            return ["state": "signed_out"]
+            return .done(["state": "signed_out"])
         }
         try await project.verify(session)
     } catch let error as Failure where error.code == "login_required" {
         try vault.remove()
         if logout { throw Failure("revocation_unconfirmed", "local_session_removed") }
         throw error
+    } catch let error as Failure where error.code == "project_key_rejected" && logout {
+        // The pinned key no longer works, so this session can never be used or revoked from here.
+        try vault.remove()
+        throw Failure("revocation_unconfirmed", "local_session_removed")
     } catch let error as Failure where logout && !error.code.hasPrefix("keychain_") {
         throw Failure("revocation_pending", error.code)
     }
-    return try await Console(project: project, token: session.access).run(input)
+    return .console(project, session.access)
 }

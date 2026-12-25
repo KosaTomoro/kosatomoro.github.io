@@ -9,7 +9,8 @@ import { repository, site } from '../src/config.ts';
 
 const id = randomUUID();
 const goal = { id: 5, status: 'doing', title: { zh: '目标', en: 'Goal' } };
-const status = { ready: true, version: 5, database: 5, kinds: ['list100', 'article'], list100: [], articles: [], tags: {} };
+const status = { ready: true, head: 'c'.repeat(40), version: 5, database: 5, kinds: ['list100', 'article', 'video', 'fact'],
+  list100: [], videos: [], facts: [], covers: [], articles: [], tags: {} };
 const context = { base: null, status, images: [] };
 const item = { slug: 'fixture', zh: { title: '文章', description: '简介', date: '2026-12-25',
   category: '技术', tags: ['CLI'], body: '## 标题\n\n正文' } };
@@ -90,7 +91,18 @@ test('ideas use public readback, observe revision conflicts and keep published o
   });
   assert.equal(result.state, 'live');
   assert.equal((await run({ item: { body: '改' }, version: 1 }, async () => row)).error, 'published_original_locked');
-  assert.equal((await run({ item: { body: row.body, body_en: 'Idea' }, version: 2 }, async () => row)).error, 'draft_conflict');
+  assert.equal((await run({ item: { body: row.body, body_en: 'Idea' }, version: 2 }, async () => row)).error, 'base_conflict');
+});
+
+test('an idea draft open in the console is never written over or published', async () => {
+  const draft = { id, body: '草稿', body_en: null, revision: 3, published_at: null };
+  for (const input of [{ item: { body: '别的' } }, { item: { body: '别的' }, version: 3 }, { item: { body: draft.body }, version: 3 }]) {
+    const result = await execute(['publish', 'idea', id], () => input, async ({ op }) => {
+      assert.equal(op, 'idea', 'nothing is written');
+      return draft;
+    });
+    assert.deepEqual([result.error, result.detail, exitCode(result)], ['draft_conflict', 'console_draft', 4]);
+  }
 });
 
 test('distinguishes failed verify, stale Pages, changed content, sign-in check, and live user-facing pages', async t => {
@@ -130,4 +142,115 @@ test('distinguishes failed verify, stale Pages, changed content, sign-in check, 
   assert.equal(result.urls.length, 2);
   target = { ...goal, status: 'todo' };
   assert.equal((await tracker(receipt)()).error, 'superseded');
+});
+
+/** A publish of the goal with `submit` failing as given; what comes back and what was asked. */
+async function failingSubmit(failure, { after = {}, draft = null } = {}) {
+  const operations = [];
+  const result = await execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
+    operations.push(request.op);
+    if (request.op === 'status') return status;
+    if (request.op === 'submit') throw failure;
+    if (request.op === 'draftState') return draft;
+    if (request.op === 'receipt' && operations.includes('submit')) {
+      if (after.error) throw after.error;
+      return after.record ?? null;
+    }
+    return null;
+  });
+  return { result, operations };
+}
+const staged = (code, stage) => Object.assign(new Failure(code), { stage });
+
+test('a request that never left is not reported as unknown, and a definite refusal names its step', async () => {
+  // The session stage: another process holds the lock, or the token could not be refreshed. Nothing was sent.
+  for (const code of ['session_busy', 'network', 'service_unavailable', 'login_required']) {
+    const { result, operations } = await failingSubmit(staged(code, 'session'));
+    assert.deepEqual([result.error, result.step, result.pending], [code, 'sign_in', undefined], code);
+    assert.equal(operations.at(-1), 'submit', 'nothing is followed');
+  }
+  const busy = await failingSubmit(staged('busy', 'request'), { draft: { kind: 'list100', revision: 1 } });
+  assert.deepEqual([busy.result.error, busy.result.step, busy.result.draft, exitCode(busy.result)], ['busy', 'publish', 'left_in_console', 5]);
+  assert.match(busy.result.message, /没有提交.*同一编号/);
+  const refused = await failingSubmit(staged('github_unavailable', 'request'), { draft: { kind: 'list100', revision: 1 } });
+  assert.deepEqual([refused.result.error, refused.result.step, refused.result.ok], ['github_unavailable', 'publish', false]);
+  const conflict = await failingSubmit(staged('draft_conflict', 'request'));
+  assert.deepEqual([conflict.result.error, conflict.result.draft, exitCode(conflict.result)], ['draft_conflict', undefined, 4]);
+});
+
+test('once something was sent, a later failure never reads as a failed publish', async () => {
+  for (const error of [staged('login_required', 'session'), staged('not_owner', 'request'), new TypeError('boom')]) {
+    const { result } = await failingSubmit(staged('network', 'request'), { after: { error } });
+    assert.deepEqual([result.ok, result.pending, result.state], [false, true, 'unconfirmed']);
+    assert.equal(result.next, 'kosa-admin status list100 ' + id + ' --wait 90');
+    assert.match(result.message, /不要说已发布/);
+    assert.equal(exitCode(result), error.code === 'login_required' || error.code === 'not_owner' ? 3 : 5);
+  }
+  // A status query that cannot sign in says so, and that the publish's outcome is not known from it.
+  const result = await execute(['status', 'list100', id], null, async ({ op }) => {
+    if (op === 'receipt') return { status: 'unknown', items: [] };
+    throw staged('login_required', 'session');
+  });
+  assert.deepEqual([result.state, result.error, exitCode(result)], ['unconfirmed', 'login_required', 3]);
+});
+
+test('answers that do not have the expected shape are refused, never read as success', async () => {
+  const asked = async answers => (await execute(['publish', 'list100', id, '--wait', '0'], () => input,
+    async ({ op }) => answers[op]));
+  for (const bad of [{ status: 'done' }, [], 'committed', { commit_sha: sha }]) {
+    assert.equal((await asked({ receipt: bad })).error, 'bad_response');
+  }
+  assert.equal((await asked({ receipt: null, status: { ...status, head: undefined } })).error, 'bad_response');
+  // A committed record without a commit, or holding another item, is not live.
+  const without = await execute(['status', 'list100', id], null, async () => ({ ...receipt, commit_sha: null }));
+  assert.deepEqual([without.ok, without.error], [false, 'publish_inactive']);
+  const other = await execute(['status', 'list100', id], null, async () => ({ ...receipt, items: [{ ...change, kind: 'fact' }] }));
+  assert.equal(other.error, 'request_conflict');
+  const failed = await execute(['status', 'list100', id], null, async () => ({ id, status: 'failed', reason: 'conflict', items: [] }));
+  assert.deepEqual([failed.error, failed.reason, failed.step, exitCode(failed)], ['publish_failed', 'conflict', 'publish', 1]);
+});
+
+test('a video needs only its link and what YouTube cannot say, and a retry asks for the same content', async t => {
+  const picture = await (await import('sharp')).default({ create: { width: 480, height: 360, channels: 3, background: '#336699' } }).jpeg().toBuffer();
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async raw => {
+    const url = new URL(raw);
+    asked.push(url.hostname + url.pathname);
+    if (url.hostname === 'www.youtube.com') return Response.json({ title: '散步' });
+    return url.pathname.endsWith('/hqdefault.jpg') ? new Response(picture) : new Response('', { status: 404 });
+  });
+  const video = { item: { youtube: 'https://youtu.be/Fixture0001?si=x', duration: '1:55', zh: { tag: '随拍' }, en: { tag: 'Walk', title: 'Walking' } } };
+  const operations = [];
+  let submitted;
+  let cover;
+  const service = draft => async request => {
+    operations.push(request.op);
+    if (request.op === 'status') return status;
+    if (request.op === 'draftState') return draft;
+    if (request.op === 'upload') {
+      assert.match(request.path, /^covers\/Fixture0001-[0-9a-f]{12}\.webp$/);
+      cover = Buffer.from(request.bytes, 'base64');
+    }
+    if (request.op === 'submit') { submitted = request.data; return { status: 'unknown', items: [] }; }
+    if (request.op === 'settle') return { status: 'unknown', items: [] };
+    return null;
+  };
+  const first = await execute(['publish', 'video', id, '--wait', '0'], () => video, service(null));
+  assert.equal(first.state, 'unknown', JSON.stringify(first));
+  assert.equal(submitted.youtube, 'Fixture0001');
+  assert.equal(submitted.zh.title, '散步');
+  assert.match(submitted.date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(asked, ['www.youtube.com/oembed', 'i.ytimg.com/vi/Fixture0001/maxresdefault.jpg',
+    'i.ytimg.com/vi/Fixture0001/sddefault.jpg', 'i.ytimg.com/vi/Fixture0001/hqdefault.jpg']);
+  // The cover is cut to 16:9, as the console crops a 4:3 thumbnail, and never enlarged.
+  const size = await (await import('sharp')).default(cover).metadata();
+  assert.deepEqual([size.width, size.height], [480, 270]);
+  asked.length = 0;
+  const earlier = { ...submitted, date: '2026-01-02' };
+  const retry = await execute(['publish', 'video', id, '--wait', '0'], () => video, service({ kind: 'video', revision: 1, data: earlier }));
+  assert.equal(retry.state, 'unknown');
+  assert.deepEqual(submitted, earlier);
+  assert.deepEqual(asked, [], 'nothing is asked of YouTube again');
+  const short = await execute(['publish', 'video', id], () => ({ item: { ...video.item, duration: undefined } }), service(null));
+  assert.equal(short.error, 'missing_duration');
 });

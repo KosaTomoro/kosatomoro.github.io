@@ -1,13 +1,15 @@
 import {
-  checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, checkTagName,
+  charCount, checkCuriosities, checkLifeList, checkProfile, checkVideos, isPostSlug, checkTagName,
 } from '../../src/lib/content-schema.ts';
 import {
   articleProblems, englishTag, newZhFile, newEnFile, readArticle, setZhFields, setEnFields,
 } from '../../src/lib/article-files.ts';
 import { articleImages } from '../../supabase/functions/console-publish/articles.ts';
 import { stable } from '../../supabase/functions/console-publish/content.ts';
+import { site } from '../../src/config.ts';
 import { digest, imageFile } from './images.mjs';
 import { Failure, object, only, requireInput } from './result.mjs';
+import { youtubeId, youtubeThumbnail, youtubeTitle } from './youtube.mjs';
 
 const kinds = {
   list100: { field: 'list100', key: 'id', version: 2, check: checkLifeList },
@@ -21,6 +23,40 @@ export const knownKind = kind => kind === 'idea' || Object.hasOwn(kinds, kind);
 export const versionOf = item => digest(stable(item));
 export const keyOf = (kind, item) => kind === 'profile' ? 'profile' : String(item[kinds[kind].key]);
 export const same = (left, right) => stable(left) === stable(right);
+
+/** A video may be given by its link, as the console takes it. */
+export function withId(kind, input) {
+  if (kind !== 'video' || typeof input?.item?.youtube !== 'string') return input;
+  const youtube = youtubeId(input.item.youtube);
+  requireInput(youtube, 'invalid_youtube');
+  return { ...input, item: { ...input.item, youtube } };
+}
+
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: site.timezone, dateStyle: 'short' }).format(new Date());
+
+/**
+ * What the console fills in for a new item and the caller may leave out: the
+ * date, and for a video the Chinese title and the cover. An earlier attempt under
+ * the same id keeps what it filled in, so a retry asks for the same content even
+ * on another day or after YouTube changed the thumbnail.
+ */
+export async function filled(kind, input, base, earlier) {
+  if (base || !['video', 'fact'].includes(kind) || !object(input.item)) return { input };
+  const item = { ...input.item };
+  if (item.date === undefined) item.date = earlier?.date ?? today();
+  if (kind !== 'video') return { input: { ...input, item } };
+  if (object(item.zh) && item.zh.title === undefined) {
+    const title = earlier?.zh?.title ?? await youtubeTitle(item.youtube);
+    requireInput(title, 'youtube_no_title');
+    requireInput(charCount(title) <= 40, 'youtube_title_long');
+    item.zh = { ...item.zh, title };
+  }
+  // Asked for before YouTube is, so a missing field is not found out only afterwards.
+  requireInput(typeof item.duration === 'string' && item.duration, 'missing_duration');
+  if (input.image !== undefined) return { input: { ...input, item } };
+  if (earlier?.cover) return { input: { ...input, item: { ...item, cover: earlier.cover } }, keptCover: earlier.cover };
+  return { input: { ...input, item, image: await youtubeThumbnail(item.youtube) } };
+}
 
 export function itemKey(kind, item) {
   requireInput(object(item) && !Object.hasOwn(item, 'hidden'), 'invalid_item');
@@ -58,11 +94,16 @@ export async function mainItem(call, kind, key) {
   requireInput(status.version >= version && status.database >= version && status.kinds?.includes(kind),
     'unsupported_version', { required: version, database: status.database, function: status.version });
   requireInput(status[field] && (kind === 'profile' || Array.isArray(status[field])), 'main_invalid');
+  requireInput(typeof status.head === 'string', 'bad_response');
+  if (kind === 'video') requireInput(Array.isArray(status.covers), 'bad_response');
+  if (kind === 'profile') requireInput(Array.isArray(status.avatars), 'bad_response');
+  if (kind === 'article') requireInput(object(status.tags), 'bad_response');
   if (kind === 'article') {
     requireInput(isPostSlug(key), 'invalid_slug');
     const detail = await call({ op: 'article', slug: key });
     requireInput(detail.head === status.head, 'base_conflict');
     const { article } = detail;
+    requireInput(object(article) && article.slug === key && Array.isArray(detail.images), 'bad_response');
     const base = article.zh === null && article.en === null ? null : article;
     if (base) articleFields(base);
     return { status, base, images: detail.images };
@@ -156,11 +197,11 @@ async function prepareArticle(input, { status, base, images }, uploads) {
   return article;
 }
 
-async function prepareData(kind, input, { status, base }, uploads) {
+async function prepareData(kind, input, { status, base, keptCover }, uploads) {
   const value = { ...base, ...input.item };
   if (kind === 'video' || kind === 'profile') {
     const field = kind === 'video' ? 'cover' : 'avatar';
-    requireInput(value[field] === undefined || same(value[field], base?.[field]), 'invalid_image_path');
+    requireInput(value[field] === undefined || same(value[field], base?.[field]) || (field === 'cover' && value.cover === keptCover), 'invalid_image_path');
     if (input.image !== undefined) {
       const image = await imageFile(kind, keyOf(kind, value), input.image);
       if (kind === 'video') {

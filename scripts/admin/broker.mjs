@@ -1,25 +1,29 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { site } from '../../src/config.ts';
 import { Failure } from './result.mjs';
 
-const folder = join(import.meta.dirname, '../../.qa/admin');
-const executable = join(folder, 'kosa-admin');
+/** The one place the signed program and its lock live, whichever checkout or folder the command runs from. */
+export const installDirectory = (home = homedir()) => join(home, 'Library/Application Support/space.kosatomoro.admin');
+export const installedBinary = (home = homedir()) => join(installDirectory(home), 'bin/kosa-admin');
+export const swiftSources = ['Vault.swift', 'Session.swift', 'Console.swift'];
+export const targetSource = () => 'let siteOrigin = "' + site.url + '"\nlet callback = "' + callback.href + '"\n';
 export const callback = new URL('http://127.0.0.1:53682/callback');
 
-// Build explicitly. An unattended invocation never recompiles or changes the
-// identity that macOS trusts for the keychain item.
-export function build(directory = folder, fixtureSource) {
+// Only install (and the tests) build. An unattended invocation never recompiles
+// or changes the identity that macOS trusts for the keychain item.
+export function build(directory, fixtureSource) {
   if (process.platform !== 'darwin') throw new Failure('mac_required');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const work = mkdtempSync(join(directory, 'compile-'));
   const binary = join(work, 'kosa-admin');
   const target = join(work, 'Target.swift');
   try {
-    writeFileSync(target, 'let siteOrigin = "' + site.url + '"\nlet callback = "' + callback.href + '"\n');
-    const sources = ['Vault.swift', 'Session.swift', 'Console.swift'].map(name => join(import.meta.dirname, name));
+    writeFileSync(target, targetSource());
+    const sources = swiftSources.map(name => join(import.meta.dirname, name));
     const fixture = fixtureSource ? ['-D', 'ADMIN_FIXTURE', fixtureSource] : [];
     const options = { stdio: ['ignore', 'ignore', 'inherit'] };
     execFileSync('/usr/bin/xcrun', ['swiftc', '-parse-as-library', '-Xlinker', '-no_adhoc_codesign',
@@ -48,7 +52,8 @@ async function bindCallback() {
 
 // Never pass a project, session, verifier, code or document as an argument.
 // Only the login child gets a second line, after binding the exact redirect.
-export async function invoke(request, binary = executable, env = {}) {
+export async function invoke(request, binary = installedBinary(), env = {}) {
+  if (!existsSync(binary)) throw new Failure('install_required');
   const login = request.op === 'login';
   const server = login ? await bindCallback() : null;
   const child = spawn(binary, [], { stdio: ['pipe', 'pipe', 'ignore'], env });
@@ -57,11 +62,11 @@ export async function invoke(request, binary = executable, env = {}) {
     const answer = new Promise((resolve, reject) => {
       const chunks = [];
       child.stdout.on('data', chunk => chunks.push(chunk));
-      child.once('error', () => reject(new Failure('build_required')));
+      child.once('error', () => reject(new Failure('install_required')));
       child.once('close', code => {
         try {
           const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (result.error) reject(new Failure(result.error, result.detail));
+          if (result.error) reject(Object.assign(new Failure(result.error, result.detail), { stage: result.stage }));
           else if (code !== 0 || !Object.hasOwn(result, 'value')) reject(new Failure('broker_error'));
           else resolve(result.value);
         } catch {
