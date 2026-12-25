@@ -126,7 +126,7 @@ function inTheWay({ updated, fields }) {
 
 /** Adds what to tell the owner and, for anything unfinished, the command that checks on it. */
 export function describe(result) {
-  const { command, ...rest } = result;
+  const { command, note, ...rest } = result;
   const text = [];
   if (rest.ok) text.push(done[rest.state] && command === 'forget' ? done[rest.state] : done[command] ?? states[rest.state]);
   else {
@@ -135,6 +135,8 @@ export function describe(result) {
     else if (rest.error) text.push(errors[rest.error] ?? `出错：${rest.error}。`);
     if (rest.draft === 'left_in_console') text.push('控制台里留下了这次的草稿。');
   }
+  // Something to know about content that is otherwise fine; an error has its own message.
+  if (!rest.error) text.push(note);
   const message = text.filter(Boolean).join('');
   const target = rest.kind === 'idea' && rest.target ? ` --target ${rest.target}` : '';
   const next = rest.pending && rest.kind && rest.state !== 'draft_saved' ? `kosa-admin status ${rest.kind} ${rest.id}${target} --wait 90` : undefined;

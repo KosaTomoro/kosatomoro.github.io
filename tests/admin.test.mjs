@@ -114,6 +114,36 @@ test('the recovery command checks the requested idea translation even after a lo
   assert.equal(incomplete.next, 'kosa-admin status idea ' + id + ' --target ' + incomplete.target + ' --wait 90');
 });
 
+test('an idea without English stays valid and says what the English page will show', async () => {
+  const note = /没有英文，英文页会显示中文原文。/;
+  const row = { id, body: '灵感', body_en: null, revision: 1, published_at: '2026-12-20' };
+  const ask = (command, item, current = null, written = row) => execute([command, 'idea', id, ...command === 'publish' ? ['--wait', '0'] : []],
+    () => ({ item, ...current ? { version: current.revision } : {} }), async ({ op }) => {
+      if (op === 'idea') return current;
+      if (op === 'writeIdea') return { written: true };
+      return written;
+    });
+  for (const [result, state] of [
+    [await ask('check', { body: row.body }), 'valid'],
+    [await ask('publish', { body: row.body }), 'live'],
+    [await ask('check', { body: row.body }, row), 'already_published'],
+    [await ask('publish', { body: row.body }, row), 'live'],
+  ]) {
+    assert.deepEqual([result.ok, result.state, exitCode(result), result.note], [true, state, 0, undefined]);
+    assert.match(result.message, note);
+  }
+  const english = { ...row, body_en: 'Idea' };
+  for (const result of [
+    await ask('check', { body: row.body, body_en: 'Idea' }),
+    await ask('publish', { body: row.body, body_en: 'Idea' }, null, english),
+    // English added to a published idea, and an idea that already has it sent again without.
+    await ask('publish', { body: row.body, body_en: 'Idea' }, row, { ...english, revision: 2 }),
+    await ask('check', { body: row.body }, english),
+    // A refusal has its own message only.
+    await ask('publish', { body: '别的' }, { ...row, published_at: null }),
+  ]) assert.doesNotMatch(result.message, note);
+});
+
 test('an idea draft open in the console is never written over or published', async () => {
   const draft = { id, body: '草稿', body_en: null, revision: 3, published_at: null, updated_at: '2026-12-25T20:55:00Z' };
   for (const input of [{ item: { body: '别的' } }, { item: { body: '别的' }, version: 3 }, { item: { body: draft.body }, version: 3 }]) {
