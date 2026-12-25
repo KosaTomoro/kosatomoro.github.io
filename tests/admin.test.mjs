@@ -279,3 +279,26 @@ test('a goal marked done gets its date, and loses it when it moves back, as in t
   await ask({ id: 5, title: { zh: '改名', en: 'Renamed' } });
   assert.equal(sent.completed, '2026-02-03');
 });
+
+test('a source the raw host fails to serve is read through the API, and nothing else is taken for it', async t => {
+  const later = 'b'.repeat(40);
+  let api = 200;
+  t.mock.method(globalThis, 'fetch', async raw => {
+    const url = new URL(raw);
+    if (url.pathname.endsWith('/runs')) return Response.json({ workflow_runs: [] });
+    if (url.pathname.includes('/compare/')) return Response.json({ status: 'ahead', merge_base_commit: { sha } });
+    if (url.hostname === 'raw.githubusercontent.com') return new Response('', { status: 503 });
+    if (url.hostname === 'api.github.com') {
+      assert.equal(url.pathname, '/repos/' + repository + '/contents/src/data/list100.json');
+      assert.equal(url.searchParams.get('ref'), later);
+      return api === 200 ? Response.json([goal]) : new Response('', { status: api });
+    }
+    if (url.pathname === '/ideas/admin/index.html') return new Response('<div data-commit="' + later + '">');
+    const title = url.pathname.startsWith('/en/') ? 'Goal' : '目标';
+    return new Response('<li class="life-item" data-status="doing"><h2>' + title + '</h2></li>');
+  });
+  assert.equal((await tracker(receipt)()).state, 'live');
+  api = 403;
+  const refused = await tracker(receipt)();
+  assert.deepEqual([refused.ok, refused.state], [false, 'live_unconfirmed']);
+});

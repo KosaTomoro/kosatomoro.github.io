@@ -18,8 +18,8 @@ const visible = html => compact(html.replace(/<[^>]*>/g, '')
   .replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&lt;', '<')
   .replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
 
-async function read(url) {
-  const response = await fetch(url, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+async function read(url, headers) {
+  const response = await fetch(url, { headers, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error('public_read');
   return response;
 }
@@ -34,7 +34,10 @@ async function containsCommit(oid, live) {
 // A newer Pages build may have superseded this publish. Match the exact item,
 // not just a title that might still appear elsewhere on the page.
 async function matchSource(live, { kind, key, after }) {
-  const source = path => read('https://raw.githubusercontent.com/' + repository + '/' + live + '/' + path);
+  // The raw host can cache an error for one file for a while; GitHub's API then serves it, at one anonymous request.
+  const source = path => read('https://raw.githubusercontent.com/' + repository + '/' + live + '/' + path)
+    .catch(() => read('https://api.github.com/repos/' + repository + '/contents/' + path + '?ref=' + live,
+      { accept: 'application/vnd.github.raw+json' }));
   if (kind === 'article') {
     const paths = articlePaths(key);
     for (const lang of ['zh', 'en']) {
@@ -197,7 +200,9 @@ export function tracker(record) {
           checked = { sha: live, carries: await containsCommit(commit, live) };
         }
         if (checked?.sha === live && checked.carries) {
-          checked.source ??= await matchSource(live, item);
+          // The publish's own commit holds exactly what it published. A later one is read back, and so are the tag
+          // names an English article's page shows.
+          checked.source ??= live === commit && !(item.kind === 'article' && item.after.en) ? {} : await matchSource(live, item);
           if (!checked.source && live !== commit) return { ...details, ok: false, error: 'superseded' };
           const urls = checked.source && await pagesMatch(item, checked.source);
           if (urls) return { ...details, ok: true, state: 'live', urls };
