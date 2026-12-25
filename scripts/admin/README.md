@@ -7,8 +7,9 @@
 1. 文字内容只从标准输入传（用 `<<'JSON'`），不要写进命令参数。图片只写本机文件路径，写在 JSON 里。
 2. 每一项先 `kosa-admin id` 取一个编号。**重试时用同一个编号和同样的内容**，这样绝不会发两次。要改内容就换新编号。
 3. 只有结果里 `"ok":true,"state":"live"` 才能告诉主人“已发布”。其他情况照 `message` 如实说明，`next` 是接着查询的命令。
-4. 不要替主人编内容。缺少的字段（例如视频时长、英文标题）向主人要。
-5. 结果是一行 JSON：`ok`、`state` 或 `error`、`step`（出错的步骤）、`message`（中文说明）、`next`。
+4. 主人只给中文时，灵感、List100 目标、视频和小知识的英文由你翻译，中英文一起发布，不用先问，发布后告诉主人你用的英文。语气照主人以往灵感的口语风格：先 `kosa-admin get idea`，再用 `kosa-admin get idea KEY` 读几条。主人的中文一个字都不改。文章要不要英文版，先问主人。
+5. 别的缺失信息（例如视频时长）不要编，向主人要。
+6. 结果是一行 JSON：`ok`、`state` 或 `error`、`step`（出错的步骤）、`message`（中文说明）、`next`。
 
 发布一次大约要 5 到 8 分钟（网站要跑完检查和部署）。`publish` 默认等 90 秒后返回当前状态，之后反复运行：
 
@@ -31,7 +32,7 @@ kosa-admin status list100 "$ID" --wait 90
 
 失败后如果结果里有 `"draft":"left_in_console"`，控制台里留着这次的草稿。用同一编号重试会接着用它；放弃的话请主人在控制台丢弃，否则这一项会一直报 `draft_conflict`。主人在控制台“全部发布”时，这份草稿也会一起发出去。
 
-`draft_conflict` 会指出挡路的草稿：`detail.updated` 是它最后一次改动的时间，`detail.fields` 是和网站上不同的字段名（只有名字，不含内容；灵感没有这一项；网站上还没有的条目是 `null`）。时间能说明来历：主人说已经放弃、时间却在那之后，说明又有页面或设备存了一份。
+`draft_conflict` 会指出挡路的草稿：`detail.updated` 是它最后一次改动的时间，`detail.fields` 是和网站上不同的字段名（只有名字，不含内容；灵感没有这一项；网站上还没有的条目是 `null`）。时间能说明来历：主人说已经放弃、时间却在那之后，说明又有页面或设备存了一份。在控制台撤回一次发布后，撤回的改动会变回控制台里的草稿；主人放弃那份草稿之前，这一项在命令行会一直报 `draft_conflict`。
 
 如果结果是 `network` 或 `keychain_*`，而 agent 运行在沙盒里（例如 Codex 默认不让联网），需要允许这条命令联网、访问钥匙串和 `~/Library/Application Support/space.kosatomoro.admin`。
 
@@ -55,7 +56,7 @@ kosa-admin publish idea "$ID" <<'JSON'
 JSON
 ```
 
-`body_en` 可省略。已发布的灵感只能改英文：`{"version":1,"item":{"body":"原文不变","body_en":"…"}}`。
+主人只给中文时按规则 4 翻译成 `body_en`。不带 `body_en` 也能发布，但英文页会显示中文原文（`check` 和 `publish` 的 `message` 会提示）。英文以后可以补写或修改：先 `get idea ID` 取 `version`，中文原样带上，例如 `{"version":1,"item":{"body":"原文不变","body_en":"…"}}`。已发布的灵感只能改英文。
 灵感的多个译文共用同一编号。续查时直接运行返回的 `next`，或用 `kosa-admin status idea "$ID" --target "$TARGET"`，其中 `TARGET` 是本次 `check` 或 `publish` 返回的 `target`。仅按编号查询会核对当前版本。
 
 ### List100
@@ -68,11 +69,11 @@ kosa-admin publish list100 "$ID" <<'JSON'
 JSON
 ```
 
-新增：`{"item":{"id":22,"status":"todo","title":{"zh":"…","en":"…"}}}`。
+新增：`{"item":{"id":22,"status":"todo","title":{"zh":"…","en":"…"}}}`。主人只给中文时，`title.en`（有说明的话连 `description.en`）按规则 4 翻译。
 
 ### 视频
 
-只要链接、时长、中英文标签和英文标题。中文标题和封面按控制台的做法从 YouTube 取，日期默认今天。时长是播放器上显示的那个。
+向主人要链接、时长和中文标签；时长是播放器上显示的那个。中文标题和封面按控制台的做法从 YouTube 取，日期默认今天。`en.tag` 和 `en.title` 按规则 4 翻译。翻译标题前要先知道中文标题：主人没给的话，读 `https://www.youtube.com/oembed?format=json&url=https://youtu.be/XXXXXXXXXXX` 的 `title`，并原样写进 `zh.title`。
 
 ```sh
 kosa-admin publish video "$ID" <<'JSON'
@@ -80,11 +81,11 @@ kosa-admin publish video "$ID" <<'JSON'
 JSON
 ```
 
-要自己给封面就加 `"image":"/路径/封面.heic"`，会居中裁成 16:9。要自己给中文标题就写 `zh.title`。
+要自己给封面就加 `"image":"/路径/封面.heic"`，会居中裁成 16:9。
 
 ### 小知识
 
-`id` 取现有最大编号加一（`get fact` 可以看到，隐藏的也在内）。
+`id` 取现有最大编号加一（`get fact` 可以看到，隐藏的也在内）。主人只给中文时，`en` 的 `topic`、`title`、`body` 按规则 4 翻译，段落和中文一一对应。
 
 ```sh
 kosa-admin publish fact "$ID" <<'JSON'
@@ -94,7 +95,7 @@ JSON
 
 ### 文章
 
-正文是 Markdown（不能写 HTML，标题从 `##` 开始）。图片在正文里写 `![图里是什么](upload:别名)`，在 `images` 里给别名对应的文件。英文版可省略；写了就要和中文版的二、三级标题数量一样。中文标签需要在 `item.tags` 里给英文名和地址。分类是 `技术`、`生活`、`书评`。
+正文是 Markdown（不能写 HTML，标题从 `##` 开始）。图片在正文里写 `![图里是什么](upload:别名)`，在 `images` 里给别名对应的文件。英文版可省略，主人只给中文时先问要不要；写了就要和中文版的二、三级标题数量一样。中文标签需要在 `item.tags` 里给英文名和地址。分类是 `技术`、`生活`、`书评`。
 
 ```sh
 kosa-admin check article "$ID" <<'JSON'

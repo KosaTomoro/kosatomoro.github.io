@@ -124,6 +124,7 @@ async function startIdea(command, call, metadata, input, target, trace) {
   trace.step = 'check';
   const changes = ideaChanges(input, current);
   metadata.target = ideaTarget(changes ?? current);
+  if ((changes ?? current).body_en === null) metadata.note = '没有英文，英文页会显示中文原文。';
   if (command === 'check') return { ok: true, state: changes ? 'valid' : 'already_published' };
   if (!changes) return () => followIdea(call, id, current);
   await send(call, { op: 'writeIdea', id, ...changes }, trace);
