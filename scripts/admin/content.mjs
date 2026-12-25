@@ -94,6 +94,36 @@ function articleFields(base) {
   return value;
 }
 
+/**
+ * The names, never the text, of what a console draft changes from the item on the site: `motto`, `intro.zh`,
+ * `en.title`, an article's `zh.body`. null when the site does not have the item, or the draft cannot be read.
+ */
+export function changedFields(kind, draft, main) {
+  if (!object(draft) || !main) return null;
+  if (kind === 'article') {
+    const [mine, theirs] = [readArticle(draft), readArticle(main)];
+    if (!mine.ok || !theirs.ok) return null;
+    const parts = files => Object.fromEntries(['zh', 'en'].map(lang => [lang,
+      files.files[lang] ? { ...files.files[lang + 'Fields'], body: files.files[lang].body } : null]));
+    const names = differing(parts(mine), parts(theirs));
+    return Object.keys(draft.tags ?? {}).length ? [...names, 'tagNames'] : names;
+  }
+  return differing(draft, main);
+}
+
+// A field in two languages is named per language. Only plain names are said: a key is never the owner's text.
+function differing(mine, theirs) {
+  const names = [];
+  for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const [a, b] = [mine[key], theirs[key]];
+    if (same(a ?? null, b ?? null) || !/^[A-Za-z]+$/.test(key)) continue;
+    const bilingual = object(a) && object(b) && (key === 'zh' || key === 'en' || Object.keys({ ...a, ...b }).every(part => part === 'zh' || part === 'en'));
+    if (!bilingual) names.push(key);
+    else for (const part of Object.keys({ ...b, ...a })) if (/^[A-Za-z]+$/.test(part) && !same(a[part] ?? null, b[part] ?? null)) names.push(key + '.' + part);
+  }
+  return names;
+}
+
 export function editable(kind, base) {
   return { version: versionOf(base), item: kind === 'article' ? articleFields(base) : base };
 }

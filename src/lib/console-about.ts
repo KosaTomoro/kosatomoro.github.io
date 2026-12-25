@@ -7,7 +7,7 @@
 // preview shows the home page's real component and styles filled with what is on the screen, in either language, at
 // phone, tablet and desktop widths.
 import { aboutCopy as a, publishCopy as p } from './console-copy';
-import { about as concerns, sameGoal, type Draft, type Profile, type Publishing } from './console-publish';
+import { about as concerns, quiesce, sameGoal, type Draft, type Profile, type Publishing } from './console-publish';
 import {
   avatarFileName, dataAddress, decodeImage, encodeAvatar, previewUpload, retireUploads, startCropper, uploadImage,
 } from './console-covers';
@@ -34,6 +34,8 @@ export type AboutEditor = { pending: () => PendingChange[]; unsaved: () => boole
 type Session = {
   draftId: string; revision: number | null; base: Profile; working: Profile;
   dirty: boolean; saving: Promise<void> | null; again: boolean; failed: boolean; conflict: boolean;
+  /** A save of this draft was sent: it may be in the database even when no answer said so. */
+  sent: boolean;
   savedAt: number | null; timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -87,12 +89,13 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
   function renderNotice() {
     const setup = publishing.setup;
     const live = ready();
-    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.about.state === 'off') || (live && blocked()) ? 'warn' : '';
+    const stuck = !!live && publishing.stuckOf('profile');
+    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.about.state === 'off') || (live && blocked()) || stuck ? 'warn' : '';
     if (setup.state === 'checking') say(notice, p.checking);
     else if (setup.state === 'off') say(notice, `${p.paused.includes(setup.reason) ? p.pausedLead : p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
     else if (setup.about.state === 'off') {
       say(notice, `${setup.about.reason === 'main_invalid' ? a.mainInvalid : a.off(setup.about.steps.map((step) => a.steps[step]))}${a.offTail}`);
-    } else say(notice, blocked() ? p.bypass : a.readyNote);
+    } else say(notice, stuck ? p.stuck : blocked() ? p.bypass : a.readyNote);
     staticView.hidden = !!live;
     editorView.hidden = !live;
   }
@@ -220,7 +223,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
     const working = tidyProfile(draft?.data ?? main, main);
     session = {
       draftId: draft?.id ?? crypto.randomUUID(), revision: draft?.revision ?? null, base: draft ? draft.base ?? main : main,
-      working, dirty: false, saving: null, again: false, failed: false, conflict: false,
+      working, dirty: false, saving: null, again: false, failed: false, conflict: false, sent: false,
       savedAt: draft ? Date.parse(draft.updated_at) : null,
     };
     alertBox.hidden = true;
@@ -234,10 +237,13 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
     const latest = draftNow();
     const s = session;
     if (s && (s.dirty || s.saving || s.conflict || busy)) return;
-    if (latest && sameGoal(tidyProfile(latest.data, main), main) && !cleaning.has(latest.id)) {
-      cleaning.add(latest.id);
-      void publishing.remove(latest.id);
-      return;
+    // The screen waits while such a draft is dropped; one that will not go is shown, with 放弃修改.
+    if (latest && sameGoal(tidyProfile(latest.data, main), main)) {
+      if (!cleaning.has(latest.id)) {
+        cleaning.add(latest.id);
+        void publishing.tidyAway(latest.id);
+      }
+      if (!publishing.stuck(latest.id)) return;
     }
     const value = tidyProfile(latest ? latest.data : main, main);
     const same = s && (latest ? s.draftId === latest.id && s.revision === latest.revision : s.revision === null) && sameGoal(s.working, value);
@@ -340,6 +346,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
         if (s.revision !== null) {
           if (await publishing.remove(s.draftId)) {
             s.revision = null;
+            s.sent = false;
             s.draftId = crypto.randomUUID();
             s.savedAt = null;
             s.base = main;
@@ -350,6 +357,7 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
         }
         return;
       }
+      s.sent = true;
       const result = await publishing.save<Profile>({ id: s.draftId, kind: 'profile', key: 'profile', data, base: s.base, revision: s.revision });
       if (result.ok) {
         s.revision = result.draft.revision;
@@ -487,11 +495,17 @@ export function startAbout(root: HTMLElement, publishing: Publishing, options: O
     const main = lastMain;
     if (!s || !main) return;
     if (!(await options.confirm(a.discard, '放弃修改', '继续编辑'))) return;
-    clearTimeout(s.timer);
-    s.dirty = false;
-    await s.saving;
-    if (s.revision !== null && !(await publishing.remove(s.draftId))) return;
-    begin(null, main);
+    const unsaved = await quiesce(s);
+    const gone = await publishing.discard<Profile>({ id: s.draftId, sent: s.sent || s.revision !== null, kind: 'profile', key: 'profile' });
+    if (!gone.ok) {
+      // Nothing was given up: what was typed is still to be saved.
+      s.dirty ||= unsaved;
+      showAlert(p.discardFailed);
+      if (s.dirty) void save();
+      return;
+    }
+    begin(gone.left, lastMain ?? main);
+    if (gone.left) showAlert(p.discardLeft);
     renderState();
     options.changed();
   });

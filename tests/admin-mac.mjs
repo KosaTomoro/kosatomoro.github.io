@@ -209,7 +209,7 @@ function mockService(t, origin, state) {
     assert.equal(sha, github.head().oid);
     return new Response(github.head().tree.get(path.join('/')));
   });
-  return { route, github, db };
+  return { route, github, db, ideas };
 }
 
 function buildSite(directory, name, head) {
@@ -272,7 +272,7 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
   // What the stand-ins count, and the faults a test switches on.
   const state = { rotations: 0, revokes: 0, owner: false, publicReads: 0, redirect: false, revoked: false,
     refuseReadAfter: null, refuseReceipt: false };
-  const { route, github, db } = mockService(t, origin, state);
+  const { route, github, db, ideas } = mockService(t, origin, state);
   server.on('request', async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -324,6 +324,11 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
     assert.equal(listed.items[0].version, 2);
     assert.equal(state.publicReads, 4);
     assert.equal(github.commits.length, 1);
+    const open = randomUUID();
+    ideas.set(open, { id: open, body: '控制台里的草稿', body_en: null, revision: 1, published_at: null, updated_at: '2026-12-25T20:55:00Z' });
+    const refused = await publish('idea', open, { item: { body: '别的' } });
+    assert.deepEqual([refused.error, refused.detail], ['draft_conflict', { updated: '2026-12-25T20:55:00Z' }]);
+    ideas.delete(open);
   });
 
   const photo = await phonePhoto(directory);
@@ -390,6 +395,19 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
 
     const conflict = await publish('list100', randomUUID(), { item: { ...goal, id: 4 } });
     assert.deepEqual([conflict.error, conflict.step], ['draft_conflict', 'check']);
+    // The program says which draft is in the way: when it changed and which fields, never their text.
+    assert.equal(conflict.detail.fields, null, JSON.stringify(conflict));
+    assert.match(conflict.message, /最后改于北京时间 .*网站上还没有这一项/);
+    const onMain = JSON.parse(github.head().tree.get('src/data/profile.json'));
+    const left = randomUUID();
+    db.rpc('save_console_draft', { p_id: left, p_kind: 'profile', p_key: 'profile', p_base: onMain, p_revision: null,
+      p_data: { ...onMain, motto: '草稿里的私人文字', intro: { ...onMain.intro, zh: ['也是私人文字'] } } });
+    const mine = await run(['get', 'profile']);
+    const blocked = await run(['check', 'profile', randomUUID()], { version: mine.version, item: { motto: 'Another one.' } });
+    assert.deepEqual([blocked.error, blocked.detail.fields], ['draft_conflict', ['intro.zh', 'motto']], JSON.stringify(blocked));
+    assert.equal(blocked.detail.updated, db.drafts.find(row => row.id === left).updated_at);
+    assert.ok(!JSON.stringify(blocked).includes('私人文字'));
+    db.rpc('delete_console_draft', { p_id: left });
     const edit = await run(['get', 'list100', '5']);
     const updated = randomUUID();
     assert.ok((await publish('list100', updated, { version: edit.version, item: { id: 5, title: goal.title } })).error === 'no_changes');

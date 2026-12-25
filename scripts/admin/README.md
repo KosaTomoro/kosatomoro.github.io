@@ -26,10 +26,12 @@ kosa-admin status list100 "$ID" --wait 90
 | 1 | 发布或服务失败 | 看 `error`、`step`、`reason`；是暂时故障就用同一编号重试 |
 | 2 | 输入或环境不对 | 改输入，或按 `message` 处理 |
 | 3 | 登录问题 | 请主人处理，不要自己删钥匙串 |
-| 4 | 冲突 | 线上内容变了就重新 `get`；控制台里有草稿就请主人处理 |
+| 4 | 冲突 | 线上内容变了就重新 `get`；控制台里有草稿（`draft_conflict`）就把 `message` 转告主人，请主人处理 |
 | 5 | 还没完成 | 用 `next` 查询；`busy` 则过一两分钟用同一编号重新 `publish` |
 
 失败后如果结果里有 `"draft":"left_in_console"`，控制台里留着这次的草稿。用同一编号重试会接着用它；放弃的话请主人在控制台丢弃，否则这一项会一直报 `draft_conflict`。主人在控制台“全部发布”时，这份草稿也会一起发出去。
+
+`draft_conflict` 会指出挡路的草稿：`detail.updated` 是它最后一次改动的时间，`detail.fields` 是和网站上不同的字段名（只有名字，不含内容；灵感没有这一项；网站上还没有的条目是 `null`）。时间能说明来历：主人说已经放弃、时间却在那之后，说明又有页面或设备存了一份。
 
 如果结果是 `network` 或 `keychain_*`，而 agent 运行在沙盒里（例如 Codex 默认不让联网），需要允许这条命令联网、访问钥匙串和 `~/Library/Application Support/space.kosatomoro.admin`。
 
@@ -120,4 +122,5 @@ JSON
 
 - 安装或更新（在仓库目录里，先 `npm ci`）：`./admin install`。它把程序和命令行装到 `~/Library/Application Support/space.kosatomoro.admin`，之后删掉仓库或换分支都不影响。控制台相关代码更新后要重新安装。
 - 登录：`kosa-admin login`，浏览器里用 GitHub 授权。会话存在这台 Mac 的登录钥匙串里，自动续期。`kosa-admin whoami` 核对，`kosa-admin logout` 撤销。
+- 更新 `draft_conflict` 说明这一版时，钥匙串程序也变了，要依次运行：`kosa-admin logout`，仓库里 `git pull`、`npm ci`、`./admin install`，然后 `kosa-admin login`。
 - 程序本身有变化时，安装会要求先 `logout`（新编译的程序读不了旧的钥匙串条目）。万一遇到 `session_other_build`：先在控制台点「退出所有设备」，再 `kosa-admin forget`，然后重新登录。

@@ -10,7 +10,7 @@
 // article, read anonymously from GitHub, and restores one as a draft. Taking an article offline, putting it back, and
 // deleting one that is offline are publishes like any other, from the same checklist.
 import { articleCopy as t, publishCopy as p } from './console-copy';
-import { about as concerns, type ArticleData, type ArticleSummary, type Draft, type Publishing } from './console-publish';
+import { about as concerns, type ArticleData, type ArticleSummary, type Draft, type Publishing, quiesce } from './console-publish';
 import { renderMarkdown } from './console-rules/article-markdown.ts';
 import {
   articleProblems, astroBody, englishTag, enFields, newEnFile, newZhFile, readFile, setEnFields, setZhFields,
@@ -55,6 +55,8 @@ type Session = {
   draftId: string; revision: number | null; base: MainArticle | null; working: ArticleData;
   dirty: boolean; saving: Promise<void> | null; failed: boolean; conflict: boolean; savedAt: number | null;
   timer?: ReturnType<typeof setTimeout>;
+  /** A save of this draft was sent: it may be in the database even when no answer said so. */
+  sent: boolean;
   /** The typing pause ran out while a save was under way: what was typed is saved once that one ends. */
   due: boolean;
   /** The problems the last check found (null before the first), which keep 发布这一项… off until they are gone. */
@@ -260,12 +262,13 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   function renderNotice() {
     const setup = publishing.setup;
     const live = ready();
-    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.articles.state === 'off') || (live && blocked()) ? 'warn' : '';
+    const stuck = !!live && publishing.stuckOf('article');
+    notice.dataset.tone = setup.state === 'off' || (setup.state === 'ready' && setup.articles.state === 'off') || (live && blocked()) || stuck ? 'warn' : '';
     if (setup.state === 'checking') say(notice, p.checking);
     else if (setup.state === 'off') say(notice, `${p.paused.includes(setup.reason) ? p.pausedLead : p.offLead}${p.off[setup.reason] ?? p.off.unknown}${p.offTail}`);
     else if (setup.articles.state === 'off') {
       say(notice, `${setup.articles.reason === 'main_invalid' ? t.mainInvalid : t.off(setup.articles.steps.map((step) => t.steps[step]))}${t.offTail}`);
-    } else say(notice, blocked() ? p.bypass : t.readyNote);
+    } else say(notice, stuck ? p.stuck : blocked() ? p.bypass : t.readyNote);
     staticView.hidden = !!live;
     editorView.hidden = !live;
   }
@@ -348,6 +351,12 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     alertText.textContent = text;
     alertActions.hidden = !actions;
     alertBox.hidden = false;
+  }
+  /** A discard that failed: said in the sheet, or, when that was closed meanwhile, on the section. */
+  function sayFailed(s: Session) {
+    if (session === s && sheet.open) return showAlert(p.discardFailed);
+    notice.dataset.tone = 'warn';
+    notice.textContent = p.discardFailed;
   }
   const radios = (group: HTMLElement) => [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   const syncTabs = rove(tabs, (value) => chooseTab(value));
@@ -486,7 +495,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     session = {
       slug, main, mainImages: input.mainImages, draftId: draft?.id ?? crypto.randomUUID(), revision: draft?.revision ?? null,
       base: draft ? draft.base ?? null : main, working, dirty: false, saving: null, failed: false, conflict: false,
-      savedAt: draft ? Date.parse(draft.updated_at) : null, due: false, problems: null,
+      savedAt: draft ? Date.parse(draft.updated_at) : null, due: false, problems: null, sent: false,
     };
     if (draft && deleting(draft.data)) showAlert('这篇文章已经放进发布清单等待删除。要取消，点「放弃修改」。');
     form.hidden = false;
@@ -772,6 +781,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         if (s.revision !== null) {
           if (await publishing.remove(s.draftId)) {
             s.revision = null;
+            s.sent = false;
             s.draftId = crypto.randomUUID();
             s.savedAt = null;
             s.base = s.main;
@@ -782,6 +792,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         }
         return;
       }
+      s.sent = true;
       const result = await publishing.save<ArticleData>({ id: s.draftId, kind: 'article', key: s.slug, data, base: s.revision === null ? s.base : null, revision: s.revision });
       if (result.ok) {
         s.revision = result.draft.revision;
@@ -1132,11 +1143,15 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     if (!s) return;
     const title = titleOf(s.working.zh ? s.working : s.main, summaryOf(s.slug));
     if (!(await options.confirm(s.main ? t.discard(title) : t.discardNew(title), s.main ? '放弃修改' : '删除草稿', '继续编辑'))) return;
-    clearTimeout(s.timer);
-    s.dirty = false;
-    s.due = false;
-    await s.saving;
-    if (s.revision !== null && !(await publishing.remove(s.draftId))) return;
+    const unsaved = await quiesce(s);
+    const gone = await publishing.discard<ArticleData>({ id: s.draftId, sent: s.sent || s.revision !== null, kind: 'article', key: s.slug });
+    if (!gone.ok) {
+      // Nothing was given up: what was typed is still to be saved.
+      s.dirty ||= unsaved;
+      sayFailed(s);
+      if (s.dirty) void save(s);
+      return;
+    }
     // Discarded: nothing of it is kept or saved again.
     clearTimeout(s.timer);
     s.dirty = false;
@@ -1146,14 +1161,15 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       render();
       return;
     }
-    if (!s.main) {
+    if (!s.main && !gone.left) {
       session = null;
       sheet.close();
       options.changed();
       return;
     }
     alertBox.hidden = true;
-    begin({ slug: s.slug, main: s.main, mainImages: s.mainImages, draft: null });
+    begin({ slug: s.slug, main: s.main, mainImages: s.mainImages, draft: gone.left });
+    if (gone.left) showAlert(p.discardLeft);
     options.changed();
   });
   publishButton.addEventListener('click', async () => {
@@ -1459,7 +1475,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       if (cleaning.has(draft.id) || session?.draftId === draft.id || [...parked].some((s) => s.draftId === draft.id)) continue;
       if (draft.base && !deleting(draft.data) && core(draft.data) === core(draft.base)) {
         cleaning.add(draft.id);
-        void publishing.remove(draft.id);
+        void publishing.tidyAway(draft.id);
       }
     }
     renderList();

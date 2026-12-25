@@ -16,6 +16,8 @@ import {
 } from '../tests/browser-kit.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
 import { freshPage, lossChecks } from '../tests/article-loss-checks.mjs';
+import { clockScript } from '../tests/browser-clock.mjs';
+import { discardChecks } from '../tests/editor-discard-checks.mjs';
 import { flushChecks } from '../tests/editor-flush-checks.mjs';
 
 if (!chromePath) {
@@ -107,7 +109,7 @@ try {
     const url = new URL(request.url);
     if (request.url.startsWith(supabase.url)) {
       const hold = request.method !== 'OPTIONS' && holds.find((item) => item.match(url.pathname, request.postData ?? ''));
-      if (hold?.fail) return void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' });
+      if (hold?.fail) return void setTimeout(() => void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }), hold.ms ?? 0);
       return void setTimeout(() => void send('Fetch.continueRequest', { requestId }), hold ? hold.ms : 0);
     }
     if (url.hostname === 'api.github.com') github.reads.push(url.pathname + url.search);
@@ -501,7 +503,13 @@ try {
     await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
   }
 
-  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing; and in List100, 没用的小玩意 and 关于 as well, the newest text published right after typing during a slow save (and a List100 status switched in its row just before), and a save that failed never published as an older version.');
+  // 12. 放弃修改 and the console's own clean-up, in every editor (tests/editor-discard-checks.mjs), each on a fresh page.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: clockScript(Date.now()) });
+  for (const [label, check] of discardChecks) {
+    await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
+  }
+
+  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing; and in List100, 没用的小玩意 and 关于 as well, the newest text published right after typing during a slow save (and a List100 status switched in its row just before), and a save that failed never published as an older version; and in every editor a draft gone when the console says so: a discard or an automatic clean-up that failed said, a draft whose save was never answered removed with the discard, another device\'s shown rather than left behind, and a discarded one never saved again.');
 } finally {
   await chrome?.close();
   supabase.close();

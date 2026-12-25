@@ -146,6 +146,27 @@ function articlesOf(answer: Record<string, unknown>, database: number | null): A
   return { state: 'ready', list: answer.articles as ArticleSummary[], tags: answer.tags as Record<string, TagName>, images };
 }
 
+/**
+ * Lets an editor's saves end with none to follow and drops the retry a failed one set, so that nothing writes again
+ * what is about to be given up. True when something typed had not been saved.
+ */
+export async function quiesce(session: {
+  dirty: boolean; again?: boolean; due?: boolean; saving: Promise<void> | null; timer?: ReturnType<typeof setTimeout>;
+}) {
+  clearTimeout(session.timer);
+  let unsaved = session.dirty;
+  do {
+    session.dirty = false;
+    session.again = false;
+    session.due = false;
+    await session.saving;
+    unsaved ||= session.dirty;
+  } while (session.saving);
+  clearTimeout(session.timer);
+  session.dirty = false;
+  return unsaved;
+}
+
 export type Publishing = ReturnType<typeof startPublishing>;
 
 export function startPublishing(ideasClient: IdeasClient) {
@@ -327,14 +348,40 @@ export function startPublishing(ideasClient: IdeasClient) {
     return { ok: true, draft };
   }
 
+  // Drafts the console dropped on its own, as holding what main has, and could not: the editors say so.
+  const stuck = new Set<string>();
+
+  /** True once the draft is gone. */
   async function remove(id: string) {
     writes += 1;
     const { error } = await client.rpc('delete_console_draft', { p_id: id }).abortSignal(limit());
-    if (error) return false;
-    await readDrafts();
+    writes += 1;
+    // A delete that got no answer may still have happened: the drafts, read again, say whether the draft is there.
+    const read = await readDrafts();
+    if (error && (read !== 'ok' || drafts.some((draft) => draft.id === id && !draft.deleted_at))) return false;
+    stuck.delete(id);
     post({ type: 'changed', tab });
     emit();
     return true;
+  }
+
+  /** Drops a draft that holds what main has. One that will not go is said (stuckOf), not left unseen. */
+  async function tidyAway(id: string) {
+    if (await remove(id)) return;
+    stuck.add(id);
+    emit();
+  }
+
+  /**
+   * Gives up what one editor has of an item (放弃修改, 删除草稿). `id` is the editor's own draft, removed when a save of it
+   * was ever `sent`, since one whose answer was lost or that was refused may be in the database all the same. ok false:
+   * it is still there. Otherwise `left` is the item's draft that another tab or device saved, which this editor never
+   * showed and so does not remove.
+   */
+  async function discard<T>(input: { id: string; sent: boolean; kind: Kind; key: string | null }): Promise<{ ok: false } | { ok: true; left: Draft<T> | null }> {
+    if (input.sent && !(await remove(input.id))) return { ok: false };
+    const left = drafts.find((draft) => !draft.deleted_at && draft.kind === input.kind && draft.item_key === input.key);
+    return { ok: true, left: (left ?? null) as unknown as Draft<T> | null };
   }
 
   async function restore(id: string) {
@@ -387,6 +434,11 @@ export function startPublishing(ideasClient: IdeasClient) {
     article: (slug: string) => call({ action: 'article', slug }),
     save,
     remove,
+    tidyAway,
+    discard,
+    /** Whether a draft of these kinds that the console tried to drop by itself is still there. */
+    stuckOf: (...kinds: Kind[]) => drafts.some((draft) => !draft.deleted_at && stuck.has(draft.id) && kinds.includes(draft.kind)),
+    stuck: (id: string) => stuck.has(id),
     restore,
     publish: (publishId: string, selection: Draft[]) =>
       call({ action: 'publish', publishId, drafts: selection.map((draft) => ({ id: draft.id, revision: draft.revision })) }).then(settled),

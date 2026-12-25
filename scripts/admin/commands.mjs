@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { site } from '../../src/config.ts';
 import { charCount } from '../../src/lib/content-schema.ts';
-import { editable, filled, itemKey, keyOf, knownKind, mainItem, prepare, same, versionOf, withId } from './content.mjs';
+import { changedFields, editable, filled, itemKey, keyOf, knownKind, mainItem, prepare, same, versionOf, withId } from './content.mjs';
 import { describe, Failure, lost, object, only, requireInput, uncertain } from './result.mjs';
 import { tracker } from './track.mjs';
 
@@ -23,6 +23,14 @@ function receiptItem(record, kind) {
   requireInput(record.items?.length === 1 && change?.kind === kind && change.after &&
     change.key === itemKey(kind, change.after), 'request_conflict');
   return change;
+}
+
+/** Stops with draft_conflict, saying which draft is in the way, when the item has one that is not this publish's own. */
+async function checkDraft(call, id, item, main) {
+  const answer = await call({ op: 'checkDraft', id, ...item });
+  if (answer?.available === true) return;
+  requireInput(answer?.available === false, 'bad_response');
+  throw new Failure('draft_conflict', { updated: answer.updated, fields: changedFields(item.kind, answer.data, main) });
 }
 
 /** Sends a request that changes something. An answer that never came leaves the outcome to be read back. */
@@ -81,7 +89,7 @@ function ideaChanges(input, current) {
   requireInput(valid(body) && (body_en === null || valid(body_en)), 'invalid_idea');
   const revision = input.version ?? null;
   if (current?.published_at && current.body === body && current.body_en === body_en) return null;
-  requireInput(!current || current.published_at, 'draft_conflict', 'console_draft');
+  requireInput(!current || current.published_at, 'draft_conflict', { updated: current?.updated_at });
   requireInput(current ? revision === current.revision : revision === null, 'base_conflict');
   if (current) requireInput(current.body === body && valid(body_en), 'published_original_locked');
   return { body, body_en, revision, translate: !!current };
@@ -143,6 +151,7 @@ async function startPublish(command, call, kind, id, raw, trace) {
     const key = itemKey(kind, input.item);
     trace.step = 'read';
     const context = await mainItem(call, kind, key);
+    const onSite = context.base;
     const original = record?.items?.length ? receiptItem(record, kind) : null;
     if (original) {
       requireInput(original.key === key, 'request_conflict');
@@ -155,7 +164,7 @@ async function startPublish(command, call, kind, id, raw, trace) {
     expected = item.data;
     if (original) requireInput(same(original.after, expected), 'request_conflict');
     const unsent = !record || record.status === 'failed';
-    if (unsent) await call({ op: 'checkDraft', id, ...item });
+    if (unsent) await checkDraft(call, id, item, onSite);
     if (command === 'check') return { ok: true, state: 'valid', key, uploads: uploads.length };
     if (unsent) {
       trace.step = 'upload';
@@ -170,6 +179,10 @@ async function startPublish(command, call, kind, id, raw, trace) {
         if (error.stage !== 'session') {
           const draft = await call({ op: 'draftState', id }).catch(() => null);
           if (draft) error.draft = 'left_in_console';
+          // A draft saved between the check and the submit: name it too.
+          else if (error.code === 'draft_conflict') {
+            await checkDraft(call, id, item, onSite).catch(found => { if (found.code === 'draft_conflict') error.detail = found.detail; });
+          }
         }
         throw error;
       }
