@@ -456,6 +456,10 @@ export function createGitHubStandIn({ repository, appId, publicKey, files, now =
         const bytes = Buffer.from(file.contents, 'base64');
         return [file.path, binary(file.path) ? bytes : bytes.toString('utf8')];
       }));
+      // GitHub refuses the whole commit when a path to delete is not there.
+      if ((input.fileChanges.deletions ?? []).some((file) => !head().tree.has(file.path))) {
+        return json(200, { data: { createCommitOnBranch: null }, errors: [{ type: 'NOT_FOUND', message: `A path was requested for deletion which does not exist as of commit oid \`${head().oid}\`` }] });
+      }
       for (const file of input.fileChanges.deletions ?? []) changes[file.path] = null;
       const message = `${input.message.headline}${input.message.body ? `\n\n${input.message.body}` : ''}`;
       if (state.lateCommit) {
