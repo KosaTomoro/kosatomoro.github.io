@@ -244,6 +244,18 @@ Supabase 的免费项目一周没有数据库活动就会被自动暂停，暂�
 
 绕过名单上的其他应用也受同一道守卫约束。它们直接推送到 `main` 时，推送本身会成功，但那次运行不会部署控制台文件以外的改动，之后机器人发起的运行也会被拦下。在 GitHub 上看过那些提交、确认可以上线后，到 Actions 页面对 `main` 运行一次「Check and deploy blog」（Run workflow），网站就恢复正常部署；不想要的改动，用 Pull Request 撤销（revert），合并后同样会部署。这些应用通过 Pull Request、由你合并进来的改动不受影响。守卫依靠的是这些应用都没有 Workflows 权限：有这个权限的应用可以连守卫一起改掉。
 
+## 命令行控制台
+
+在自己的 Mac 上，也可以让 agent（Orca、Codex、Antigravity）用命令行新增、修改、发布和查询灵感、List100、视频、小知识、文章和「关于」，走的是和网页控制台同一套草稿和发布函数。第一版不能删除、撤回或下线。
+
+一次性准备（需要 Node.js 24 和 Xcode 命令行工具）：
+
+1. 在 Supabase 的 Authentication → URL Configuration → Redirect URLs 里加上 `http://127.0.0.1:53682/callback`。
+2. 在仓库目录里运行 `npm ci`，再运行 `./admin install`。
+3. 运行 `~/.local/bin/kosa-admin login`，在浏览器里用 GitHub 授权。
+
+用法、退出码和各类内容的示例见 [`scripts/admin/README.md`](scripts/admin/README.md)。在 Mac 上改过 `scripts/admin/` 之后运行 `node --test tests/admin-mac.mjs`（不在 `npm run verify` 里）。
+
 ## 发布到 GitHub Pages
 
 仓库 **Settings → Pages → Build and deployment → Source** 应选择 **GitHub Actions**。改动通过 Pull Request 合并进 `main`（控制台的内容发布例外：它由控制台的 GitHub App 直接提交到 `main`，只能改发布函数允许的文件；绕过名单上的其他应用直接推送到 `main` 时，机器人发起的运行不会部署控制台文件以外的改动，要你本人运行一次部署，见「内容控制台」）；合并即推送到 `main`，之后 `Check and deploy blog` 工作流会检查、构建并部署，部署后再由 `sign-in-check` 任务核对 Supabase 的登录设置；Pull Request 只检查，不发布。`main` 上已经开始的运行不会被新的推送取消，正在进行的部署不会被中途打断；排在它后面的旧运行会被更新的推送替换，最终部署的总是最新的提交。
