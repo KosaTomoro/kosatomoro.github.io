@@ -148,7 +148,7 @@ export const publishCopy = {
   paused: ['github_unavailable', 'github_refused', 'main_invalid', 'session', 'unknown'] as readonly string[],
   offTail: '下面是网站上现在的内容，只能查看。',
   bypass: 'GitHub App 还不在 protect-main 的绕过名单里，提交会被 GitHub 拒绝。把它加进绕过名单（模式「始终」）以后再发布。',
-  readyNote: '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 2 分钟后上线。',
+  readyNote: '改动会自动存成私人草稿，只有你能看到。点右上角的「发布」，约 5 分钟后上线。',
   status: { todo: '想做', doing: '进行中', done: '已完成' } as Record<string, string>,
   marks: { draft: '草稿', changed: '有未发布的修改', offline: '已下线', going: '上线中', checking: '结果核对中' },
   saved: (time: string) => `已自动保存 ${time}`,
@@ -216,6 +216,20 @@ export const publishCopy = {
   steps: ['提交到仓库', '检查与构建', '部署', '已上线'],
   liveNote: '访客的浏览器最多会缓存 10 分钟，「查看页面」会绕过缓存。',
   closeAnytime: '关掉这个窗口也没关系，进度记在发布记录里。',
+  // While GitHub cannot be read (its hourly allowance used up, or no answer): the publish goes on, and the console looks
+  // at the site itself, which says when it is live.
+  unseen: {
+    lede: '发布本身照常进行，不受影响。控制台在直接查看网站，网站换成这次的版本时，这里马上显示已上线。',
+    undoLede: '撤回本身照常进行，不受影响。控制台在直接查看网站，网站换成撤回后的版本时，这里马上会显示。',
+    limited: (time: string) => `GitHub 的匿名查询次数（每小时 60 次）用完了${time ? `，${time} 恢复` : ''}，这之前看不到检查和部署的进度。`,
+    offline: '暂时连不上 GitHub，看不到检查和部署的进度。',
+    http: (status: number) => `GitHub 暂时没有回应（HTTP ${status}），看不到检查和部署的进度。`,
+    siteDown: '网站也暂时读不到，恢复后接着看。',
+    other: (sha: string) => `网站已经换成 ${sha}，它是否包含这次的改动，要等能查询 GitHub 时再核对。`,
+    low: (count: number) => `本小时还能匿名查询 GitHub ${count} 次，步骤会更新得慢一些；上线与否直接看网站。`,
+    step: '看不到进度',
+    watching: '直接查看网站',
+  },
   buildFailed: '检查没有通过，网站还是上一版',
   superseded: (sha: string) => `随 ${sha} 一起上线`,
   // While the outcome is not known: the console reads the record and has the function look on main.

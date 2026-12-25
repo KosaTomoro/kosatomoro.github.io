@@ -3,7 +3,9 @@
 // while a publish runs. The sheet is a checklist of the changes (List100's goals, 没用的小玩意's videos and facts and 关于,
 // in one commit), each with its checks and ticked by default; once the
 // publish function has committed, it follows the commit through GitHub Actions (src/lib/console-github.ts's
-// readProgress, anonymous like the overview) step by step: committed, checked and built, deployed, live. A failed
+// readProgress, anonymous like the overview) step by step: committed, checked and built, deployed, live. Whether it is
+// live it also sees on the site itself (readLive), which costs none of GitHub's hourly allowance, so a publish is seen
+// to go live even when GitHub cannot be read; meanwhile the sheet says why the steps are not shown. A failed
 // check offers its log, one rerun and undoing the commit; a refusal before any commit marks the goals it concerns.
 // When the outcome is not known (the function's answer was lost, or GitHub's answer to the function was), the sheet
 // says so and checks: it reads the record and has the function look for the commit on main, and only says nothing was
@@ -11,7 +13,7 @@
 // deploy, which carries the change. Closing the sheet changes nothing: the button and 发布记录 show where things are.
 import { duration, publishCopy as p } from './console-copy';
 import { describe } from './console-goals';
-import { deployed, readProgress, type Job, type ReadError, type Run } from './console-github';
+import { blockedUntil, carrier, deployed, ended, later, readLive, readProgress, type Job, type ReadError, type Run } from './console-github';
 import type { Answer, Kind, Publish, Publishing } from './console-publish';
 import type { List100 } from './console-list100';
 import { pageOf, type CuriositiesEditor, type PendingChange } from './console-curiosities';
@@ -19,13 +21,28 @@ import type { AboutEditor } from './console-about';
 import { sameGoal } from './console-publish';
 import { commitLink, el, external, formatter } from './console-dom';
 
-/** checking: the outcome is not known yet; blocked: the guard held the run back. Both are followed further. */
-export type Outcome = 'publishing' | 'checking' | 'waiting' | 'running' | 'blocked' | 'live' | 'failed' | 'cancelled' | 'silent';
+/**
+ * checking: the outcome is not known yet; blocked: the guard held the run back. Both are followed further. unseen is
+ * only reported (outcome()): under way while GitHub cannot be read.
+ */
+export type Outcome = 'publishing' | 'checking' | 'waiting' | 'running' | 'blocked' | 'live' | 'failed' | 'cancelled' | 'silent' | 'unseen';
 type Track = {
   publishId: string; sha: string; kind: 'publish' | 'undo'; started: number; committed: number;
   run: Run | null; outcome: Outcome; note: string; until: number; checks: number; timer?: ReturnType<typeof setTimeout>;
   /** The commit's own run was held back by the console guard: a later run, the owner's deploy, is followed. */
   held?: boolean;
+  /** The latest runs on main as last read, which tell whether a commit the site serves carries this one. */
+  runs?: Run[];
+  /** When GitHub and the site are next due, and when GitHub was last read and the site last looked at. */
+  githubNext: number; siteNext: number; readAt?: number; siteAt?: number;
+  /** The commit the site served at the last look and at the first (null: the page named none), and whether it could be read. */
+  site?: string | null; siteFirst?: string | null; siteDown?: boolean;
+  /** The site's commit the runs list was last read for. */
+  asked?: string;
+  /** Why GitHub cannot be read now, so the steps are not shown; null once it can. */
+  blind?: ReadError | null;
+  /** The look under way, numbered, and when it began. */
+  looking?: number; turns?: number; lookedAt?: number;
 };
 type Options = {
   list100: List100;
@@ -36,8 +53,12 @@ type Options = {
   confirm: (question: string, action: string, cancel: string) => Promise<boolean>;
   repo: string;
   timeZone?: string;
+  /** The site's address of this page (data-live), where the live commit is read. */
+  live?: string;
   /** The records or a publish's state changed: 发布记录 and List100's marks follow. */
   changed: () => void;
+  /** A followed publish or undo ended: live, failed, cancelled or given up on. */
+  ended?: () => void;
 };
 export type PublishSheet = ReturnType<typeof startPublishSheet>;
 
@@ -62,6 +83,19 @@ export function failureText(error: string, detail: string | undefined, keys: str
 }
 // How long a check of an unknown outcome waits before the next one.
 const checkWaits = [1500, 3000, 6000, 10_000, 20_000, 30_000];
+// How a commit is followed, and only while the page shows (on return, at once): the site, which says when it is live and
+// costs none of GitHub's allowance, every 15 seconds; GitHub, for the steps and for a check that fails, one request a
+// minute while the run is under way, every 20 seconds until the run appears, every two minutes while the guard holds it
+// back, and every three when the hour's allowance is nearly used up. A run takes 5 minutes or so, so a publish costs
+// about six requests, where it took 35 at two every 20 seconds.
+const firstLook = 6000;
+const siteEvery = 15_000;
+const githubEvery = 60_000;
+const findEvery = 20_000;
+const heldEvery = 120_000;
+const lowEvery = 180_000;
+// A look still under way after this long has hung past every time limit (each request has its own): it is dropped.
+const stuckAfter = 45_000;
 
 /** The commit message the publish function will write (content.ts's commitMessage), shown before publishing. */
 function messageFor(chosen: PendingChange[]) {
@@ -86,7 +120,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   const progressNote = $(sheet, 'data-publish-progress-note');
   const actions = $(sheet, 'data-publish-actions');
   const { clock } = formatter(options.timeZone);
-  const { list100, curiosities, about, repo } = options;
+  const { list100, curiosities, about, repo, live } = options;
 
   let selection = new Set<string>();
   let marked: { keys: string[]; text: string; retry: boolean } | null = null;
@@ -96,6 +130,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   let view: 'list' | 'progress' = 'list';
   let tick: ReturnType<typeof setInterval> | undefined;
   let stopped = false;
+  let checking = false;
   const outcomes = new Map<string, Outcome>();
   const resumed = new Set<string>();
 
@@ -169,7 +204,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const items = pending();
     for (const key of selection) if (!items.some((item) => keyOf(item) === key)) selection.delete(key);
     title.textContent = '发布到网站';
-    lede.textContent = items.length ? '勾选这次要上线的改动。提交后约 2 分钟上线；检查没有通过时，网站保持原样。' : '没有等待发布的改动。';
+    lede.textContent = items.length ? '勾选这次要上线的改动。提交后约 5 分钟上线；检查没有通过时，网站保持原样。' : '没有等待发布的改动。';
     itemList.replaceChildren(...items.map((item) => {
       // A goal's box keeps the id the Phase 2 console gave it; a video's or fact's says its kind.
       const id = item.kind === 'list100' ? `console-publish-${item.key}` : `console-publish-${item.kind}-${item.key}`;
@@ -228,7 +263,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const publishId = attempt?.signature === signature ? attempt.id : crypto.randomUUID();
     attempt = { id: publishId, signature };
     const started = Date.now();
-    track = { publishId, sha: '', kind: 'publish', started, committed: 0, run: null, outcome: 'publishing', note: '', until: 0, checks: 0 };
+    track = { publishId, sha: '', kind: 'publish', started, committed: 0, run: null, outcome: 'publishing', note: '', until: 0, checks: 0, githubNext: 0, siteNext: 0 };
     renderProgress();
     const answer = await publishing.publish(publishId, chosen.map((item) => item.draft as Parameters<Publishing['publish']>[1][number]));
     sending = false;
@@ -252,7 +287,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   // --- Not known yet ------------------------------------------------------------------------------------------------
   function checkOutcome(publishId: string, kind: Track['kind'], started: number) {
     clearTimeout(track?.timer);
-    track = { publishId, sha: '', kind, started, committed: 0, run: null, outcome: 'checking', note: '', until: Date.now() + 20 * 60_000, checks: 0 };
+    track = { publishId, sha: '', kind, started, committed: 0, run: null, outcome: 'checking', note: '', until: Date.now() + 20 * 60_000, checks: 0, githubNext: 0, siteNext: 0 };
     renderProgress();
     track.timer = setTimeout(() => void checkOnce(), checkWaits[0]);
   }
@@ -260,33 +295,38 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   /** Reads the record, has the function settle it from main when it is unknown or stalled, and acts on what it says. */
   async function checkOnce() {
     const t = track;
-    if (!t || t.outcome !== 'checking' || stopped) return;
-    clearTimeout(t.timer);
-    t.checks += 1;
-    t.note = '';
-    await publishing.reload();
-    if (track !== t) return;
-    let record = publishing.publishes.find((item) => item.id === t.publishId);
-    const stale = (value: Publish) => Date.now() - Date.parse(value.updated_at) > 3 * 60_000;
-    if (record && (record.status === 'unknown' || record.status === 'undo_unknown'
-      || ((record.status === 'publishing' || record.status === 'reverting') && stale(record)))) {
-      const answer = await publishing.settleOne(t.publishId);
+    if (!t || t.outcome !== 'checking' || stopped || checking) return;
+    checking = true;
+    try {
+      clearTimeout(t.timer);
+      t.checks += 1;
+      t.note = '';
+      await publishing.reload();
       if (track !== t) return;
-      if (!answer.ok) t.note = '这次没能读到 main，稍后会再核对。';
-      record = publishing.publishes.find((item) => item.id === t.publishId);
+      let record = publishing.publishes.find((item) => item.id === t.publishId);
+      const stale = (value: Publish) => Date.now() - Date.parse(value.updated_at) > 3 * 60_000;
+      if (record && (record.status === 'unknown' || record.status === 'undo_unknown'
+        || ((record.status === 'publishing' || record.status === 'reverting') && stale(record)))) {
+        const answer = await publishing.settleOne(t.publishId);
+        if (track !== t) return;
+        if (!answer.ok) t.note = '这次没能读到 main，稍后会再核对。';
+        record = publishing.publishes.find((item) => item.id === t.publishId);
+      }
+      if (settleTrack(t, record)) {
+        updateButton();
+        options.changed();
+        return;
+      }
+      if (Date.now() > t.until) {
+        t.outcome = 'silent';
+        t.note = '很久没有核对出结果。发布记录里会继续显示「结果还不确定」，重新打开控制台时会再核对。';
+      } else {
+        t.timer = setTimeout(() => void checkOnce(), checkWaits[t.checks] ?? 60_000);
+      }
+      if (sheet.open && view === 'progress') renderProgress();
+    } finally {
+      checking = false;
     }
-    if (settleTrack(t, record)) {
-      updateButton();
-      options.changed();
-      return;
-    }
-    if (Date.now() > t.until) {
-      t.outcome = 'silent';
-      t.note = '很久没有核对出结果。发布记录里会继续显示「结果还不确定」，重新打开控制台时会再核对。';
-    } else {
-      t.timer = setTimeout(() => void checkOnce(), checkWaits[t.checks] ?? 60_000);
-    }
-    if (sheet.open && view === 'progress') renderProgress();
   }
 
   /** Whether the record now says how the publish or undo ended; if so, carries on from there. */
@@ -327,12 +367,127 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   }
 
   // --- Progress -----------------------------------------------------------------------------------------------------
-  function follow(publishId: string, sha: string, kind: Track['kind'], started = Date.now(), note = '', delay = 6000) {
+  function follow(publishId: string, sha: string, kind: Track['kind'], started = Date.now(), note = '', delay = firstLook) {
     clearTimeout(track?.timer);
-    track = { publishId, sha, kind, started, committed: Date.now(), run: null, outcome: 'waiting', note, until: Date.now() + 20 * 60_000, checks: 0 };
+    const first = Date.now() + delay;
+    const t: Track = { publishId, sha, kind, started, committed: Date.now(), run: null, outcome: 'waiting', note, until: Date.now() + 20 * 60_000, checks: 0, githubNext: first, siteNext: first };
+    track = t;
     outcomes.set(sha, 'waiting');
     renderProgress();
-    track.timer = setTimeout(() => void poll(), delay);
+    t.timer = setTimeout(() => void look(t), delay);
+  }
+
+  const following = (t: Track) => !final(t.outcome) && t.outcome !== 'publishing' && t.outcome !== 'checking';
+  /** The site serves a commit that the runs read so far place neither before nor after this one: the runs list may. */
+  const unexplained = (t: Track) => !!t.site && t.site !== t.sha && t.site !== t.run?.sha && t.site !== t.asked
+    && !!t.runs && !later(t.runs, t.sha, t.site) && !later(t.runs, t.site, t.sha);
+
+  /**
+   * One look: at the site when it is due, then at GitHub when it is due (or as soon as the site serves a commit the runs
+   * list may place), and what the two say together. Only while the page shows: a hidden page looks again once it shows.
+   * One look at a time. `waking` (the page shown again, restored, or back online) looks at once: at the site unless it
+   * was looked at in the last 5 seconds, at GitHub unless it was read in the last 30 and answered (a GitHub that could
+   * not be reached is asked again at once; one that refused for the hour, only once the hour is over).
+   */
+  async function look(t: Track, waking = false) {
+    if (track !== t || stopped || !following(t) || (t.looking && Date.now() - (t.lookedAt ?? 0) < stuckAfter)) return;
+    clearTimeout(t.timer);
+    if (document.visibilityState === 'hidden') return;
+    const turn = t.looking = (t.turns ?? 0) + 1;
+    t.turns = turn;
+    t.lookedAt = Date.now();
+    // Should anything in this look never end, the next look starts anyway, and this one is dropped when it does.
+    t.timer = setTimeout(() => void look(t), stuckAfter);
+    const current = () => track === t && t.looking === turn;
+    try {
+      if (live && Date.now() >= (waking ? (t.siteAt ?? 0) + 5000 : t.siteNext)) {
+        t.siteAt = Date.now();
+        t.siteNext = t.siteAt + siteEvery;
+        let site: string | null | undefined;
+        try {
+          site = await readLive(live);
+        } catch {
+          site = undefined;
+        }
+        if (!current()) return;
+        t.siteDown = site === undefined;
+        if (site !== undefined) {
+          t.site = site;
+          t.siteFirst ??= site;
+        }
+        decide(t);
+      }
+      const due = waking ? Math.min(t.githubNext, t.blind && t.blind.kind !== 'rate-limited' ? 0 : (t.readAt ?? 0) + 30_000) : t.githubNext;
+      if (following(t) && (Date.now() >= due || (unexplained(t) && !t.blind && Date.now() >= (t.readAt ?? 0) + 30_000))) {
+        const blocked = blockedUntil();
+        if (Date.now() < blocked) {
+          // Another tab, or the overview, was told the hour's allowance is used up: nothing is asked until it resets.
+          t.blind = { kind: 'rate-limited', reset: blocked };
+          t.githubNext = blocked + 5000;
+        } else await readRun(t, current);
+        if (!current()) return;
+        decide(t);
+      }
+    } finally {
+      if (t.looking === turn) t.looking = 0;
+    }
+    if (track !== t) return;
+    clearTimeout(t.timer);
+    if (!final(t.outcome) && Date.now() > t.until) t.outcome = 'silent';
+    outcomes.set(t.sha, t.outcome);
+    if (view === 'progress' && sheet.open) renderProgress();
+    updateButton();
+    options.changed();
+    if (final(t.outcome)) options.ended?.();
+    else t.timer = setTimeout(() => void look(t), Math.max(1000, Math.min(live ? t.siteNext : Infinity, t.githubNext) - Date.now()));
+  }
+
+  /** One request to GitHub as a rule: the followed run's jobs while it is under way, otherwise the runs list. */
+  async function readRun(t: Track, current: () => boolean) {
+    t.readAt = Date.now();
+    const list = !t.run || t.run.status !== 'in_progress' || (!!t.held && t.run.sha === t.sha) || unexplained(t);
+    try {
+      const reading = await readProgress(repo, t.sha, { held: t.held, known: list ? null : t.run });
+      if (!current()) return;
+      t.blind = null;
+      if (reading.runs) {
+        t.runs = reading.runs;
+        if (t.site) t.asked = t.site;
+      }
+      let run = reading.run;
+      // The console guard held this commit's run back: a person's deploy of main will carry it, so keep watching. The
+      // first time it is found held (on a reload, the later run may have deployed long ago), the runs just read may
+      // already hold that later run.
+      if (run && run.sha === t.sha && ended(run) && !deployed(run) && run.jobs?.some((job) => job.name === 'build' && job.failedStep === p.guardStep)) {
+        if (!t.held && reading.runs) run = carrier(reading.runs, t.sha, true) ?? run;
+        t.held = true;
+      }
+      t.run = run;
+      if (t.note && !t.note.startsWith(p.failed.record_failed)) t.note = '';
+      const low = reading.remaining !== null && reading.remaining <= 10;
+      t.githubNext = Date.now() + (low ? lowEvery : !run ? findEvery : t.held && run.sha === t.sha ? heldEvery : githubEvery);
+      if (low) t.note = p.unseen.low(reading.remaining!);
+    } catch (error) {
+      if (!current()) return;
+      const failure: ReadError = (error as ReadError)?.kind ? error as ReadError : { kind: 'offline' };
+      t.blind = failure;
+      // Refused for the hour: asked again once it is over. Unreachable: in a minute, or at once when the page comes back.
+      t.githubNext = failure.kind === 'rate-limited' ? (failure.reset ?? Date.now() + githubEvery) + 5000 : Date.now() + githubEvery;
+    }
+  }
+
+  /**
+   * What the site and GitHub say together. Live when the site serves this commit, or a commit known to carry it (the
+   * run followed, or one main's runs place after it), or when GitHub says the run that carries it deployed: the sign-in
+   * check after the deploy is not waited for.
+   */
+  function decide(t: Track) {
+    const { run, site } = t;
+    if ((site && (site === t.sha || site === run?.sha || (!!t.runs && later(t.runs, t.sha, site)))) || (run && deployed(run))) t.outcome = 'live';
+    else if (!run) t.outcome = 'waiting';
+    else if (!ended(run)) t.outcome = 'running';
+    else if (t.held && run.sha === t.sha) t.outcome = 'blocked';
+    else t.outcome = (run.conclusion ?? (run.jobs?.some((job) => job.conclusion === 'cancelled') ? 'cancelled' : 'failure')) === 'cancelled' ? 'cancelled' : 'failed';
   }
 
   function jobStep(job: Job | undefined, label: string, waitingText: string) {
@@ -341,6 +496,15 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     if (job.conclusion === 'success') return { tone: 'ok', label, detail: job.startedAt && job.completedAt ? duration(Date.parse(job.completedAt) - Date.parse(job.startedAt)) : '完成' };
     if (job.conclusion === 'skipped' || job.conclusion === 'cancelled') return { tone: 'off', label, detail: '没有进行' };
     return { tone: 'bad', label, detail: job.failedStep ? `没有通过 · ${job.failedStep}` : '没有通过' };
+  }
+
+  /** Why the steps are not shown while GitHub cannot be read, and what the site says meanwhile. */
+  function unseenNote(t: Track, failure: ReadError) {
+    const why = failure.kind === 'rate-limited' ? p.unseen.limited(failure.reset ? clock(failure.reset) : '')
+      : failure.kind === 'http' ? p.unseen.http(failure.status) : p.unseen.offline;
+    // A commit the site took on since this one was followed, which nothing places before this one yet.
+    const other = !!t.site && t.site !== t.sha && t.site !== t.siteFirst && !(t.runs && later(t.runs, t.site, t.sha));
+    return why + (t.siteDown ? p.unseen.siteDown : other ? p.unseen.other(t.site!.slice(0, 7)) : '');
   }
 
   function renderProgress() {
@@ -354,23 +518,45 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     const run = t.run;
     const build = run?.jobs?.find((job) => job.name === 'build');
     const deploy = run?.jobs?.find((job) => job.name === 'deploy');
-    const queued = run && run.status !== 'completed' && !run.jobs ? '排队中' : '等 GitHub 开始检查';
     const before = t.outcome === 'publishing' || t.outcome === 'checking';
+    const isLive = t.outcome === 'live';
+    // While GitHub cannot be read, and once given up on, nothing is drawn as under way: what was last seen of a step may
+    // be long over. Once live, every step is done, whether GitHub said so or the site did.
+    const blind = !final(t.outcome) && t.blind ? t.blind : null;
+    let unseen = !!blind;
+    const settled = (step: { tone: string; label: string; detail: string }) => {
+      if (isLive && step.tone !== 'ok') return { ...step, tone: 'ok', detail: '完成' };
+      if ((blind || t.outcome === 'silent') && (step.tone === 'busy' || step.tone === 'wait')) {
+        const detail = unseen ? p.unseen.step : '';
+        unseen = false;
+        return { ...step, tone: 'wait', detail };
+      }
+      return step;
+    };
+    const buildStep = t.outcome === 'blocked' ? { tone: 'bad', label: p.steps[1], detail: p.blocked.step }
+      : build ? jobStep(build, p.steps[1], '')
+        : run?.status === 'in_progress' ? { tone: 'busy', label: p.steps[1], detail: '进行中' }
+          : run && ended(run) ? { tone: 'off', label: p.steps[1], detail: '没有进行' }
+            : { tone: 'wait', label: p.steps[1], detail: run ? '排队中' : '等 GitHub 开始检查' };
     const rows = [
       t.outcome === 'publishing' ? { tone: 'busy', label: p.steps[0], detail: '正在提交…' }
         : t.outcome === 'checking' ? { tone: 'busy', label: p.steps[0], detail: p.unsure.step }
           : { tone: 'ok', label: p.steps[0], detail: t.sha },
-      before ? { tone: 'wait', label: p.steps[1], detail: '' }
-        : t.outcome === 'blocked' ? { tone: 'bad', label: p.steps[1], detail: p.blocked.step } : jobStep(build, p.steps[1], queued),
-      before ? { tone: 'wait', label: p.steps[2], detail: '' } : jobStep(deploy, p.steps[2], ''),
-      t.outcome === 'live' ? { tone: 'ok', label: p.steps[3], detail: '' }
-        : t.outcome === 'failed' || t.outcome === 'cancelled' ? { tone: 'off', label: p.steps[3], detail: '没有上线' } : { tone: 'wait', label: p.steps[3], detail: '' },
+      before ? { tone: 'wait', label: p.steps[1], detail: '' } : settled(buildStep),
+      before ? { tone: 'wait', label: p.steps[2], detail: '' } : settled(jobStep(deploy, p.steps[2], '')),
+      isLive ? { tone: 'ok', label: p.steps[3], detail: '' }
+        : t.outcome === 'failed' || t.outcome === 'cancelled' ? { tone: 'off', label: p.steps[3], detail: '没有上线' }
+          : { tone: 'wait', label: p.steps[3], detail: blind ? p.unseen.watching : '' },
     ];
     steps.replaceChildren(...rows.map((step, index) => el('li', { 'data-tone': step.tone },
       el('span', { class: 'console-step-mark', 'aria-hidden': 'true' }),
       el('span', { class: 'console-step-label' }, step.label),
       el('span', { class: 'console-step-detail' }, index === 0 && !before ? commitLink(repo, t.sha) : step.detail))));
-    const superseded = run && run.sha !== t.sha ? p.superseded(run.sha.slice(0, 7)) : '';
+    // The later commit that carries this one: the one the site serves, or the run followed.
+    const carried = isLive
+      ? (t.site === t.sha || (run?.sha === t.sha && deployed(run)) ? null : t.site && t.site !== t.sha ? t.site : run && run.sha !== t.sha ? run.sha : null)
+      : run && run.sha !== t.sha ? run.sha : null;
+    const superseded = carried ? p.superseded(carried.slice(0, 7)) : '';
     switch (t.outcome) {
       case 'publishing':
         title.textContent = undoing ? '正在撤回' : '正在发布';
@@ -401,16 +587,16 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
         lede.textContent = 'GitHub 很久没有给出结果，请到发布记录或 GitHub 上查看。';
         break;
       default:
-        title.textContent = undoing ? '正在撤回' : superseded ? p.superseded(run!.sha.slice(0, 7)) : '正在上线';
-        lede.textContent = p.closeAnytime;
+        title.textContent = undoing ? '正在撤回' : superseded || '正在上线';
+        lede.textContent = blind ? (undoing ? p.unseen.undoLede : p.unseen.lede) : p.closeAnytime;
     }
-    progressNote.textContent = t.note;
+    progressNote.textContent = blind ? unseenNote(t, blind) : t.note;
     const record = publishing.publishes.find((item) => item.id === t.publishId);
     const log = run && (t.outcome === 'failed' || t.outcome === 'cancelled' || t.outcome === 'blocked') ? link(run.url, '查看日志') : null;
     // 关于 is the home page; otherwise the page of the first kind that is not List100's.
     const shows = record?.items.some((item) => item.kind === 'profile') ? pageOf.profile
       : record?.items.some((item) => item.kind === 'video' || item.kind === 'fact') ? pageOf.video : pageOf.list100;
-    const page = t.outcome === 'live' ? link(`${shows}?v=${(run?.sha ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
+    const page = isLive ? link(`${shows}?v=${(carried ?? t.sha).slice(0, 7)}`, '查看页面', 'btn-prominent') : null;
     const canRerun = t.outcome === 'failed' && t.kind === 'publish' && run?.sha === t.sha && record?.status === 'committed' && !record.rerun_at;
     const canUndo = (t.outcome === 'failed' || t.outcome === 'cancelled') && t.kind === 'publish' && record?.status === 'committed';
     setActions(
@@ -421,47 +607,6 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       canUndo ? action('撤回这次提交', () => void undo(t.publishId), 'btn-fill console-danger') : null,
       page,
     );
-  }
-
-  async function poll() {
-    const t = track;
-    if (!t || stopped || final(t.outcome) || t.outcome === 'checking') return;
-    let wait = 20_000;
-    try {
-      const { run, remaining } = await readProgress(repo, t.sha, t.held);
-      if (track !== t) return;
-      t.run = run;
-      // The console guard held this commit's run back: a person's deploy of main will carry it, so keep watching.
-      const held = !!run && run.sha === t.sha && run.status === 'completed' && !deployed(run)
-        && !!run.jobs?.some((job) => job.name === 'build' && job.failedStep === p.guardStep);
-      // Only a read made knowing the run was held looks for a later run of main that carries the commit. The first
-      // time it is found held (on a reload, the later run may have deployed long ago), read again at once.
-      const heldNow = held && !t.held;
-      if (held) t.held = true;
-      t.outcome = !run ? 'waiting' : run.status !== 'completed' ? 'running' : deployed(run) ? 'live'
-        : held ? 'blocked' : run.conclusion === 'cancelled' ? 'cancelled' : 'failed';
-      if (t.note && !t.note.startsWith(p.failed.record_failed)) t.note = '';
-      if (held) wait = heldNow ? 0 : 30_000;
-      if (remaining !== null && remaining <= 10) {
-        wait = 60_000;
-        t.note = `本小时还能匿名查询 GitHub ${remaining} 次，查看进度会放慢。`;
-      }
-    } catch (error) {
-      const failure = error as ReadError;
-      if (failure.kind === 'rate-limited') {
-        t.note = `GitHub 的匿名查询次数用完了${failure.reset ? `，${clock(failure.reset)} 后` : '，稍后'}再看进度。发布本身不受影响。`;
-        wait = Math.max(60_000, (failure.reset ?? 0) - Date.now() + 5000);
-      } else {
-        t.note = '暂时连不上 GitHub，稍后自动再看进度。';
-        wait = 60_000;
-      }
-    }
-    if (Date.now() > t.until && !final(t.outcome)) t.outcome = 'silent';
-    outcomes.set(t.sha, t.outcome);
-    if (view === 'progress' && sheet.open) renderProgress();
-    updateButton();
-    options.changed();
-    if (!final(t.outcome)) t.timer = setTimeout(() => void poll(), wait);
   }
 
   async function rerun(t: Track) {
@@ -490,7 +635,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     if (!sheet.open) sheet.showModal();
     clearTimeout(track?.timer);
     const started = Date.now();
-    track = { publishId, sha: '', kind: 'undo', started, committed: 0, run: null, outcome: 'publishing', note: '', until: 0, checks: 0 };
+    track = { publishId, sha: '', kind: 'undo', started, committed: 0, run: null, outcome: 'publishing', note: '', until: 0, checks: 0, githubNext: 0, siteNext: 0 };
     sending = true;
     renderProgress();
     updateButton();
@@ -554,11 +699,27 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   });
   updateButton();
 
+  // Back on the page (shown again, restored from the back/forward cache, or online again), a followed publish looks
+  // again at once rather than at its next turn, and an unknown outcome is checked again. A look under way is not doubled.
+  function wake() {
+    const t = track;
+    if (!t || stopped || final(t.outcome)) return;
+    if (t.outcome === 'checking') void checkOnce();
+    else if (t.outcome !== 'publishing') void look(t, true);
+  }
+  const shown = () => { if (document.visibilityState === 'visible') wake(); };
+  const restored = (event: PageTransitionEvent) => { if (event.persisted) wake(); };
+  document.addEventListener('visibilitychange', shown);
+  addEventListener('pageshow', restored);
+  addEventListener('online', wake);
+
   return {
     open,
     undo,
-    /** How a publish's commit ended, as far as this tab followed it. */
-    outcome: (sha: string | null) => (sha ? outcomes.get(sha) : undefined),
+    /** How a publish's commit ended, as far as this tab followed it; unseen while it is under way and GitHub cannot be read. */
+    outcome: (sha: string | null) => (!sha ? undefined : track?.sha === sha && track.blind && !final(track.outcome) ? 'unseen' : outcomes.get(sha)),
+    /** Whether a publish or undo is being followed (the overview then leaves GitHub to it). */
+    following: () => !!track && !final(track.outcome),
     /** What an editor says beside an item a publish is taking live, or whose outcome is being checked. */
     mark(kind: Kind, key: string): string | null {
       const holds = (record: Publish | undefined) => !!record?.items.some((item) => (item.kind ?? 'list100') === kind && item.key === key);
@@ -577,6 +738,9 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     stop() {
       stopped = true;
       unsubscribe();
+      document.removeEventListener('visibilitychange', shown);
+      removeEventListener('pageshow', restored);
+      removeEventListener('online', wake);
       clearTimeout(track?.timer);
       clearInterval(tick);
       track = null;
