@@ -316,3 +316,32 @@ test('a failed attempt is not mistaken for the answer to a retry that got none',
   const again = await retry({ record: { ...old, updated_at: '2026-12-25T00:01:00Z' } });
   assert.deepEqual([again.error, again.reason], ['publish_failed', 'github_unavailable']);
 });
+
+test('the failure of whichever run would deploy the commit is reported with its step', async t => {
+  const newer = 'b'.repeat(40);
+  const cancelled = { id: 1, head_sha: sha, status: 'completed', conclusion: 'cancelled' };
+  let runs;
+  t.mock.method(globalThis, 'fetch', async raw => {
+    const url = new URL(raw);
+    if (url.pathname.endsWith('/runs')) return Response.json({ workflow_runs: runs });
+    if (url.pathname.endsWith('/jobs')) return Response.json({ jobs: [{ name: 'build', status: 'completed', conclusion: 'failure',
+      steps: [{ name: 'Run npm run verify', conclusion: 'failure' }] }] });
+    if (url.pathname.includes('/compare/')) return Response.json({ status: 'behind' });
+    return new Response('<div data-commit="' + 'c'.repeat(40) + '">');
+  });
+  // Replaced in the queue by a newer push, whose run then failed.
+  runs = [{ id: 2, head_sha: newer, status: 'completed', conclusion: 'failure' }, cancelled];
+  const replaced = await tracker(receipt)();
+  assert.deepEqual([replaced.error, replaced.job, replaced.step], ['deployment_failed', 'build', 'Run npm run verify']);
+  runs = [cancelled];
+  const stopped = await tracker(receipt)();
+  assert.deepEqual([stopped.error, stopped.job, stopped.step], ['deployment_failed', 'workflow', 'cancelled']);
+});
+
+test('text never comes from the command line', async () => {
+  const never = () => assert.fail('nothing is read or sent');
+  for (const args of [['publish', 'idea', id, '一句话'], ['publish', 'idea', id, '--body', '一句话'], ['get', 'idea', id, '一句话']]) {
+    const result = await execute(args, never, never);
+    assert.deepEqual([result.error, exitCode(result)], ['usage', 2]);
+  }
+});

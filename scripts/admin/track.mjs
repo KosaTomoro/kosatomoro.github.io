@@ -162,7 +162,8 @@ function failureOf(run) {
   if (!run) return null;
   const failed = run.jobs?.find(job => ['failure', 'timed_out', 'startup_failure'].includes(job.conclusion));
   if (failed) return { job: failed.name, step: failed.failedStep ?? failed.conclusion };
-  if (['failure', 'timed_out', 'startup_failure'].includes(run.conclusion)) return { job: 'workflow', step: run.conclusion };
+  // The run that carries the commit: cancelled here means no newer run took it over.
+  if (['failure', 'timed_out', 'startup_failure', 'cancelled'].includes(run.conclusion)) return { job: 'workflow', step: run.conclusion };
   return null;
 }
 
@@ -212,7 +213,8 @@ export function tracker(record) {
     } catch {
       state = 'live_unconfirmed';
     }
-    if (failed && failed.job !== 'sign-in-check' && run.sha === commit && !deployed(run)) {
+    // Also a newer run that took over a replaced one: it is what would have deployed this commit.
+    if (failed && failed.job !== 'sign-in-check' && !deployed(run)) {
       return { ...details, ok: false, error: 'deployment_failed', ...failed };
     }
     return { ...details, ok: false, pending: true, state, failed: failed ?? undefined };
