@@ -202,7 +202,16 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     });
   }
 
-  async function setStatus(key: string, status: Goal['status']) {
+  // A status switched in a row is saved at once, outside any sheet. flush() waits for these saves too, so a publish
+  // pressed right after one takes it, as 文章's flush() waits for 标记为内容更新.
+  let switching: Promise<unknown> = Promise.resolve();
+  function setStatus(key: string, status: Goal['status']) {
+    const run = saveStatus(key, status);
+    switching = Promise.all([switching, run]).then(() => {}, () => {});
+    return run;
+  }
+
+  async function saveStatus(key: string, status: Goal['status']) {
     const item = current.find((entry) => entry.key === key);
     if (!item || item.goal.status === status) return;
     if (session?.key === key) {
@@ -554,6 +563,7 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
     posts: slugs,
     unsaved: () => !!(session && (session.dirty || session.saving)) || !!(leftover && (leftover.dirty || leftover.saving)),
     flush: async () => {
+      await switching;
       await flush(session);
       await flush(leftover);
     },

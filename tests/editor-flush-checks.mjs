@@ -1,5 +1,6 @@
-// Publishing right after typing in List100, 没用的小玩意 and 关于: the publish waits until everything typed is saved,
-// and text whose save failed or was refused is never published as an older version. Each check runs on a fresh page
+// Publishing right after typing in List100, 没用的小玩意 and 关于: the publish waits until everything typed is saved
+// (in List100, a status switched in a row too), and text whose save failed or was refused is never published as an
+// older version. Each check runs on a fresh page
 // with no drafts. scripts/test-browser-articles.mjs runs them after its own steps; `c` is that group's page and
 // stand-ins, and `c.holds` delays or fails the console's requests to Supabase: { match(path, body), ms } or
 // { match, fail: true }.
@@ -94,6 +95,27 @@ export const flushChecks = [
     assert.equal(item.published(c), last, 'the text on the screen, not an older save');
     await closeList(c);
   }]),
+
+  ['List100: publishing right after switching a status in a row sends the new status', async (c) => {
+    const [goal] = items;
+    const statusOnMain = () => onMain(c, 'list100.json').find((item) => item.id === 2).status;
+    await fresh(c, goal);
+    await edit(c, goal, `${goal.words}，行内切换之前`);
+    await close(c, goal);
+    await c.until(goal.saved, 'a draft to begin with', 10_000);
+    // The switch is saved outside any sheet; its save is still on its way when the list is published.
+    const next = statusOnMain() === 'doing' ? 'todo' : 'doing';
+    let held = 0;
+    c.holds.push({ match: (path) => saving(path) && ++held > 0, ms: 2000 });
+    await c.click(`[data-goal-key="2"] [role="radio"][value="${next}"]`);
+    await c.waitFor(() => held > 0, 'the switch\'s save under way', 5000);
+    const before = c.appGitHub.commits.length;
+    await openList(c, 1);
+    await publishChosen(c);
+    await c.waitFor(() => c.appGitHub.commits.length > before, 'published', 20_000);
+    assert.equal(statusOnMain(), next, 'the status switched just before, not the draft before it');
+    await closeList(c);
+  }],
 
   ['a save that failed is not published as an older version, in each editor', async (c) => {
     const [goal, fact, profile] = items;
