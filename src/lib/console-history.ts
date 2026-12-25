@@ -63,6 +63,8 @@ export function startHistory(root: HTMLElement, publishing: Publishing, sheet: P
     const followed = sheet.outcome(record.commit_sha);
     if ((own && deployed(own)) || followed === 'live') return { tone: 'ok', text: '已上线' };
     if (carried) return { tone: 'ok', text: `已随 ${carried.sha.slice(0, 7)} 一起上线` };
+    // Under way while GitHub cannot be read: nothing to show as moving.
+    if (followed === 'unseen') return { tone: 'wait', text: '正在上线' };
     if (followed === 'waiting' || followed === 'running' || (own && own.status !== 'completed')) return { tone: 'busy', text: '正在上线' };
     if (followed === 'failed' || followed === 'cancelled' || (own && own.status === 'completed')) {
       return { tone: 'bad', text: own?.conclusion === 'cancelled' || followed === 'cancelled' ? '运行被取消，没有上线' : p.buildFailed };

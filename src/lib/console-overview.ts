@@ -107,10 +107,14 @@ function errorText(error: ReadError) {
   }
 }
 
-export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void; publishesChanged: () => void };
+export type Overview = { shown: () => void; stop: () => void; countsChanged: () => void; publishesChanged: () => void; publishEnded: () => void };
 
-/** consoleCommits: the commits the console's publish records name, once they are read. */
-export function startOverview(root: HTMLElement, client: IdeasClient, consoleCommits: () => ReadonlySet<string> | null = () => new Set()): Overview {
+/**
+ * consoleCommits: the commits the console's publish records name, once they are read. following: whether the publish
+ * sheet is following a publish or undo, which reads GitHub itself; meanwhile the overview reads only when it is opened
+ * or refreshed, and once the publish has ended (publishEnded).
+ */
+export function startOverview(root: HTMLElement, client: IdeasClient, consoleCommits: () => ReadonlySet<string> | null = () => new Set(), following = () => false): Overview {
   const repo = root.dataset.repo ?? '';
   const commit = root.dataset.commit;
   const timeZone = root.dataset.timezone;
@@ -318,8 +322,9 @@ export function startOverview(root: HTMLElement, client: IdeasClient, consoleCom
     clearTimeout(timer);
     const busy = !lastError && snapshot?.runs[0] && snapshot.runs[0].status !== 'completed';
     const allowance = snapshot?.remaining == null || snapshot.remaining > 10;
-    // While a run is under way, read again once a minute, a few times at most, and only while the overview shows.
-    if (!stopped && busy && allowance && autoReads < 8 && visible()) {
+    // While a run is under way, read again once a minute, a few times at most, and only while the overview shows and
+    // no publish is being followed: that one the sheet follows.
+    if (!stopped && busy && allowance && autoReads < 8 && visible() && !following()) {
       timer = setTimeout(() => { autoReads += 1; void read(true); }, freshFor);
     }
   }
@@ -408,6 +413,13 @@ export function startOverview(root: HTMLElement, client: IdeasClient, consoleCom
     publishesChanged() {
       if (stopped || !snapshot || lastError) return;
       showWarning(snapshot);
+    },
+    publishEnded() {
+      if (stopped) return;
+      autoReads = 0;
+      // A reading from the last half minute stands, and is read again in a minute if its run is still under way.
+      if (visible() && !reading && (!snapshot || Date.now() - snapshot.at > 30_000)) void read(true);
+      else schedule();
     },
     countsChanged() {
       if (stopped) return;

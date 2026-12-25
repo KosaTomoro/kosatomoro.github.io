@@ -6,3 +6,4 @@
 /* The frame is as tall as the part it shows and scrolls nowhere: the console sizes and scales it. */
 html, body { overflow: hidden; }
 body { min-height: 0; }
+.article-sidebar { position: static; max-height: none; }

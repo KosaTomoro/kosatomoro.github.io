@@ -4,7 +4,9 @@
 // latest commits on main (the first is the one main points at; the overview checks where each came from), the jobs of
 // the runs that decide what is live, and the keep-alive's latest run, which is read again only every ten minutes. A reading is kept for a minute in localStorage, so reloads and other tabs reuse
 // it, and src/lib/console-overview.ts reads again only on load, on Refresh, and while a run is under way. A publish
-// follows its own commit with the runs list and that run's jobs only (src/lib/console-sheet.ts).
+// follows its own commit with one request a look, the runs list or that run's jobs (readProgress, for
+// src/lib/console-sheet.ts), and sees which commit is live from the site itself, which costs none of the allowance
+// (readLive). Every request has a time limit.
 // Requests carry no custom header, so the browser sends them without a preflight.
 
 export type Job = {
@@ -55,6 +57,8 @@ const keepAliveFreshFor = 10 * 60_000;
 const runCount = 5;
 const jobReads = 3;
 const commitCount = 10;
+/** How long a request may take before it counts as unanswered. */
+const timeLimit = 15_000;
 
 export function cachedSnapshot(repo: string): Snapshot | null {
   try {
@@ -79,7 +83,8 @@ type Limits = { remaining: number | null; reset: number | null };
 async function get(path: string, limits: Limits, accept = 'application/vnd.github+json') {
   let response: Response;
   try {
-    response = await fetch(`${api}${path}`, { headers: { accept }, cache: 'no-store' });
+    // The time limit covers the body too, which the caller reads.
+    response = await fetch(`${api}${path}`, { headers: { accept }, cache: 'no-store', signal: AbortSignal.timeout(timeLimit) });
   } catch {
     throw { kind: 'offline' } satisfies ReadError;
   }
@@ -178,28 +183,79 @@ async function readKeepAlive(repo: string, limits: Limits): Promise<KeepAlive> {
   }
 }
 
+/** Whether a run has ended: GitHub says so, or every job it lists has. */
+export const ended = (run: Run) => run.status === 'completed' || (!!run.jobs?.length && run.jobs.every((job) => job.status === 'completed'));
+
 /**
- * What a publish needs to follow its commit: the latest runs on main (one request) and, once the run for the commit is
- * under way or done, its jobs (one more). Throws a ReadError as readGitHub does, and honours the same block.
+ * The run that carries a commit to the site: the newest run of that commit (a rerun, or one a person started on it,
+ * comes first). When it was cancelled for a newer push, or (held) the console guard held it back until the owner deploys
+ * main, the newest run after it is followed instead: it is for a later commit, which carries this one too. A run that
+ * simply failed is not passed over.
  */
-export async function readProgress(repo: string, sha: string, held = false): Promise<{ runs: Run[]; run: Run | null; remaining: number | null; reset: number | null }> {
-  const blocked = blockedUntil();
-  if (Date.now() < blocked) throw { kind: 'rate-limited', reset: blocked } satisfies ReadError;
-  const limits: Limits = { remaining: null, reset: null };
-  const response = await get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=main&per_page=${runCount}&exclude_pull_requests=true`, limits);
-  const runs = (await response.json() as { workflow_runs: RawRun[] }).workflow_runs.map(toRun);
-  // The newest run of this commit (a rerun, or one a person started on it, comes first). When it was cancelled for a
-  // newer push, or (held) the console guard held it back until the owner deploys main, the newest run after it is
-  // followed instead: it is for a later commit, which carries this one too. A run that simply failed is not passed
-  // over: a later run there could be someone running an older commit again.
+export function carrier(runs: Run[], sha: string, held = false): Run | null {
   const own = runs.find((run) => run.sha === sha) ?? null;
   const index = own ? runs.indexOf(own) : runs.length;
   const newer = runs.slice(0, index).find((run) => run.status !== 'completed' || run.conclusion !== 'cancelled') ?? null;
   const passed = own?.status === 'completed' && (own.conclusion === 'cancelled' || (held && own.conclusion !== 'success'));
-  const followed = own && passed && newer ? newer : own;
-  if (followed && followed.status !== 'queued' && followed.status !== 'waiting' && followed.status !== 'pending') followed.jobs = await jobsOf(repo, followed, limits);
-  try { localStorage.removeItem(blockKey); } catch {}
-  return { runs, run: followed, remaining: limits.remaining, reset: limits.reset };
+  return own && passed && newer ? newer : own;
+}
+
+/**
+ * Whether `other` is a later commit on main than `sha`, which carries it, as far as the runs list tells: GitHub numbers
+ * runs in order, and a run on main (a push, or a person's run of the workflow) is for main as it was when the run began,
+ * so a commit whose first run came after `sha`'s first run is later. A rerun keeps its run's number. Unknown (false)
+ * when the list holds no run of either.
+ */
+export function later(runs: Run[], sha: string, other: string) {
+  const first = (commit: string) => Math.min(...runs.filter((run) => run.sha === commit).map((run) => run.id));
+  const mine = first(sha);
+  const theirs = first(other);
+  return Number.isFinite(mine) && Number.isFinite(theirs) && theirs > mine;
+}
+
+/**
+ * One look at how a commit is getting to the site, in one request as a rule. While the run followed last time (`known`)
+ * is under way, its jobs; otherwise the latest runs on main, and the followed run's jobs too when it ended without
+ * succeeding (to tell a failed check from a run the guard held back, and a deploy whose sign-in check failed). Jobs that
+ * show the known run ended without deploying, or none to see, lead to the runs list as well. `runs` is null when the
+ * list was not read. Throws a ReadError as readGitHub does, and honours the same block.
+ */
+export async function readProgress(repo: string, sha: string, { held = false, known = null }: { held?: boolean; known?: Run | null } = {}): Promise<{ runs: Run[] | null; run: Run | null; remaining: number | null; reset: number | null }> {
+  const blocked = blockedUntil();
+  if (Date.now() < blocked) throw { kind: 'rate-limited', reset: blocked } satisfies ReadError;
+  const limits: Limits = { remaining: null, reset: null };
+  const done = (runs: Run[] | null, run: Run | null) => {
+    try { localStorage.removeItem(blockKey); } catch {}
+    return { runs, run, remaining: limits.remaining, reset: limits.reset };
+  };
+  let seen: Job[] | null = null;
+  if (known) {
+    const run = { ...known, jobs: seen = await jobsOf(repo, known, limits) };
+    if (deployed(run) || (run.jobs.length && !ended(run))) return done(null, run);
+  }
+  const response = await get(`/repos/${repo}/actions/workflows/deploy.yml/runs?branch=main&per_page=${runCount}&exclude_pull_requests=true`, limits);
+  const runs = (await response.json() as { workflow_runs: RawRun[] }).workflow_runs.map(toRun);
+  const run = carrier(runs, sha, held);
+  if (run?.status === 'completed' && run.conclusion !== 'success' && run.conclusion !== 'cancelled') {
+    run.jobs = run.id === known?.id && seen?.length ? seen : await jobsOf(repo, run, limits);
+  }
+  return done(runs, run);
+}
+
+/**
+ * The commit the live site was built from, which the console's own page there carries in data-commit (`url` is that
+ * page's address). It comes from the site, not from GitHub's API, so it costs none of the anonymous allowance. GitHub
+ * Pages' cache may keep the previous page for a while after a deploy, so the answer can come late, never early. Null
+ * when the page names no commit; throws a ReadError when the site cannot be read.
+ */
+export async function readLive(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(`${url}?live=${Date.now()}`, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeLimit) });
+    if (!response.ok) throw { kind: 'http', status: response.status } satisfies ReadError;
+    return (await response.text()).match(/\sdata-commit="([0-9a-f]{40})"/)?.[1] ?? null;
+  } catch (error) {
+    throw (error as ReadError)?.kind ? error : { kind: 'offline' } satisfies ReadError;
+  }
 }
 
 /** A commit that changed a file, as an article's history lists it. */

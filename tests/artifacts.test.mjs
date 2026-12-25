@@ -117,8 +117,9 @@ test('Ideas navigation, page configuration and indexing agree', () => {
 
 // The owner's console replaced the editor at /ideas/admin/. It is the only page with a Content-Security-Policy: scripts
 // and styles from the site itself plus exactly its own inline ones (by hash), requests only to the Supabase project,
-// GitHub's API and the two YouTube addresses a video's title and cover are fetched from (never a script, a player or
-// a frame). Its markup keeps every hook the Ideas editor and scripts/test-browser.mjs use.
+// GitHub's API, this page on the live site (which names the live commit) and the two YouTube addresses a video's title
+// and cover are fetched from (never a script, a player or a frame). Its markup keeps every hook the Ideas editor and
+// scripts/test-browser.mjs use.
 test('the console keeps one address, its policy and the editor hooks', () => {
   const html = read('ideas/admin/index.html');
   const policies = pages.filter((file) => /http-equiv="Content-Security-Policy"/.test(readFileSync(file, 'utf8')));
@@ -132,8 +133,10 @@ test('the console keeps one address, its policy and the editor hooks', () => {
   assert.deepEqual(directives.get('script-src'), ["'self'", ...scripts], 'scripts: the site and exactly the page\'s own inline ones');
   assert.deepEqual(directives.get('style-src'), ["'self'", ...styles], 'styles: the site and exactly the page\'s own inline ones');
   const supabase = html.match(/\sdata-url="([^"]+)"/)?.[1];
-  assert.deepEqual(directives.get('connect-src'), [...(supabase ? [supabase] : []), 'https://api.github.com', 'https://www.youtube.com/oembed', 'https://i.ytimg.com/vi/'],
-    'requests go to Supabase, GitHub, and exactly YouTube\'s oEmbed answer and its thumbnails');
+  const live = `${site.url}/ideas/admin/index.html`;
+  assert.deepEqual(directives.get('connect-src'), [...(supabase ? [supabase] : []), 'https://api.github.com', live, 'https://www.youtube.com/oembed', 'https://i.ytimg.com/vi/'],
+    'requests go to Supabase, GitHub, exactly this page on the live site, and exactly YouTube\'s oEmbed answer and its thumbnails');
+  assert.ok(html.includes(` data-live="${live}"`), 'the script reads the live commit from the address the policy allows');
   for (const [name, sources] of [['default-src', "'none'"], ['frame-src', "'none'"], ['object-src', "'none'"], ['base-uri', "'none'"], ['img-src', "'self' data:"]]) {
     assert.deepEqual(directives.get(name), sources.split(' '), `${name} ${sources}`);
   }

@@ -129,7 +129,9 @@ export function startConsole(root: HTMLElement) {
     if (editor) {
       // The overview names commits from neither a pull request nor the console once it knows the console's own.
       // While a publish or undo is unresolved, its commit may be on main before its record says so: wait for it.
-      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()));
+      // While the publish sheet follows a publish or undo, GitHub is read by the sheet alone.
+      overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()),
+        () => !!sheet?.following());
       startPublishingFor(editor);
     }
     show(section ?? 'overview');
@@ -162,8 +164,9 @@ export function startConsole(root: HTMLElement) {
       mark: (slug) => sheet?.mark('article', slug) ?? null,
     });
     sheet = startPublishSheet(root, live, {
-      list100, curiosities, about: aboutEditor, articles, confirm, repo, timeZone,
+      list100, curiosities, about: aboutEditor, articles, confirm, repo, timeZone, live: root.dataset.live,
       changed: () => { records?.render(); list100?.render(); curiosities?.render(); aboutEditor?.render(); articles?.render(); },
+      ended: () => overview?.publishEnded(),
       // Deleting needs a sign-in within twelve hours: GitHub sends the owner back to 文章.
       reauth: () => {
         try { sessionStorage.setItem(returnKey, 'articles'); } catch {}

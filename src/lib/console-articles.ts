@@ -283,6 +283,8 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     const all = rows();
     const published = live.list.filter((item) => item.zh?.draft === false);
     say(summary, t.summary(published.length, published.filter((item) => item.en?.draft === false).length));
+    const active = document.activeElement;
+    const refocus = active && list.contains(active) ? active.closest<HTMLElement>('[data-article-key]')?.dataset.articleKey : null;
     if (!all.length) {
       list.replaceChildren(el('li', { class: 'console-empty-row' }, t.noArticles));
     } else {
@@ -304,6 +306,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
             el('p', { class: 'console-meta console-slug', lang: 'en' }, `/blog/${row.slug}/`)));
       }));
     }
+    if (refocus) list.querySelector<HTMLElement>(`[data-article-key="${CSS.escape(refocus)}"] .console-item-open`)?.focus({ preventScroll: true });
     const deleted = publishing.deletedOf<ArticleData>('article').filter((draft) => !draftOf(draft.item_key));
     deletedWrap.hidden = !deleted.length;
     deletedList.replaceChildren(...deleted.map((draft) => {
@@ -1115,6 +1118,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         listElement.append(copy);
       }
       aside.querySelector('.article-progress')?.removeAttribute('hidden');
+      // As the page does on a phone, where its own script closes the contents before they are seen.
+      const contents = aside.querySelector<HTMLDetailsElement>('.article-toc');
+      if (contents) contents.open = !doc.defaultView?.matchMedia('(max-width: 620px)').matches;
     }
     // Tags, as links to their pages in this language.
     const tagItem = main.querySelector<HTMLElement>('[data-preview="tag"]');
