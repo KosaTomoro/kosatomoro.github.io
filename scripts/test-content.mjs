@@ -1,11 +1,11 @@
 // Exercise the actual static routes using an isolated copy; never mutate real posts or data.
 import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { resolve, join, relative, dirname } from 'node:path';
 import { generateKeyPairSync } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { checkLinks } from '../tests/links.mjs';
 import { avatarName, createConsoleDatabase, createGitHubStandIn, gif, jpeg, postImageName, webp } from '../tests/console-stand-ins.mjs';
@@ -13,14 +13,21 @@ import { fixtureBody } from '../tests/article-fixture.mjs';
 import { linkNodeModules } from './link-node-modules.mjs';
 
 const root = resolve('.');
-const work = mkdtempSync(join(tmpdir(), 'kosa-content-test-'));
+// The fixture site. The refusal builds below point it at their own copies while they apply their change.
+let work = mkdtempSync(join(tmpdir(), 'kosa-content-test-'));
 const rowCount = (html) => (html.match(/class="post-row"/g) ?? []).length;
 const env = { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' };
 // The project's own build script, so a step dropped from it (article check, image sizing, search index) fails here.
 const npm = process.env.npm_execpath;
 const siteBuild = () => spawnSync(npm ? process.execPath : 'npm', [...(npm ? [npm] : []), 'run', 'build'], { cwd: work, encoding: 'utf8', env });
 // Content the build refuses stops Astro itself, so the refusal checks skip the steps after it.
-const astroBuild = () => spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], { cwd: work, encoding: 'utf8', env });
+const nodeIn = (cwd, args) => new Promise((done) => {
+  const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const output = { stdout: '', stderr: '' };
+  child.stdout.on('data', (chunk) => { output.stdout += chunk; });
+  child.stderr.on('data', (chunk) => { output.stderr += chunk; });
+  child.on('close', (status) => done({ status, ...output }));
+});
 // The artifact tests again, on this fixture site: they read what to expect from the content, so they must pass
 // whatever the content is, an empty site included. The publish function's and the console guard's tests read no
 // content, and this copy holds neither the function nor the workflow; the article rules' tests read the real article
@@ -265,17 +272,44 @@ try {
   assert.match(read('en/curiosities/index.html'), /Fixture fact/, 'the visible fixture fact is shown');
   artifactTests('the fixture site');
 
-  // Content the build must refuse, each with a message that says what to fix.
-  const refuses = (label, change, message, check = false) => {
-    const undo = change();
+  // Content the build must refuse, each with a message that says what to fix. The builds take most of this script's
+  // time, and verify makes the owner wait for it, so they run side by side, each in a copy of the site of its own
+  // (with caches of its own, as compare-dist's two builds have).
+  const refusals = [];
+  const refuses = (label, change, message, check = false) => refusals.push({ label, change, message, check });
+  async function runRefusals() {
+    const site = work;
+    const copies = refusals.map((refusal) => {
+      const copy = mkdtempSync(join(tmpdir(), 'kosa-refusal-'));
+      for (const file of ['src', 'public', 'scripts', 'package.json', 'astro.config.mjs', 'tsconfig.json']) cpSync(join(site, file), join(copy, file), { recursive: true });
+      linkNodeModules(root, copy);
+      work = copy;
+      try { refusal.change(); } finally { work = site; }
+      return { ...refusal, copy };
+    });
+    const results = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < copies.length) {
+        const index = next++;
+        const { copy, check } = copies[index];
+        let result = await nodeIn(copy, ['node_modules/astro/bin/astro.mjs', 'build']);
+        // The article check runs on Astro's output, so it needs a build that succeeded first.
+        if (check && result.status === 0) result = await nodeIn(copy, ['scripts/check-article-html.mjs', 'dist']);
+        results[index] = result;
+      }
+    };
     try {
-      let result = astroBuild();
-      // The article check runs on Astro's output, so it needs a build that succeeded first.
-      if (check && result.status === 0) result = spawnSync(process.execPath, ['scripts/check-article-html.mjs', 'dist'], { cwd: work, encoding: 'utf8', env });
-      assert.notEqual(result.status, 0, `${label} should stop the build`);
-      for (const expected of [message].flat()) assert.match(result.stdout + result.stderr, expected, `${label}: unexpected error output`);
-    } finally { undo(); }
-  };
+      await Promise.all(Array.from({ length: Math.min(copies.length, availableParallelism()) }, worker));
+      copies.forEach(({ label, message }, index) => {
+        const result = results[index];
+        assert.notEqual(result.status, 0, `${label} should stop the build`);
+        for (const expected of [message].flat()) assert.match(result.stdout + result.stderr, expected, `${label}: unexpected error output`);
+      });
+    } finally {
+      for (const { copy } of copies) rmSync(copy, { recursive: true, force: true });
+    }
+  }
   const blogPath = (path) => join(work, 'src/content/blog', path);
   refuses('A tag containing #', () => {
     post('fixture-bad-tag', '技术', false, '2026-02-01', '"C#"');
@@ -322,6 +356,7 @@ try {
     /The tag "C\+\+" needs an English name and URL slug/);
   refuses('Two tags that share an English address', () => translatedPost('fixture-shared-tag', 'Fixture Tag'),
     /share the English address \/en\/tags\/fixture-tag\//);
+  await runRefusals();
 
   // Six jobs, the most the rules allow, for the builds below.
   editJson(dataFile('profile'), (profile) => ({ ...profile, experience: Array.from({ length: 6 }, (_, index) => job(index)) }));
