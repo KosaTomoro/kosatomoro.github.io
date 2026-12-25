@@ -12,11 +12,12 @@ import { digest } from './images.mjs';
 const sha = /^[a-f0-9]{40}$/;
 const page = '/ideas/admin/index.html';
 const compact = text => text.replace(/\s+/g, ' ').trim();
-const visible = html => compact(html.replace(/<[^>]*>/g, '')
+const decodeText = text => text
   .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
   .replace(/&#(\d+);/g, (_, digits) => String.fromCodePoint(Number(digits)))
   .replaceAll('&quot;', '"').replaceAll('&apos;', "'").replaceAll('&lt;', '<')
-  .replaceAll('&gt;', '>').replaceAll('&amp;', '&'));
+  .replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+const visible = html => compact(decodeText(html.replace(/<[^>]*>/g, '')));
 
 async function read(url, headers) {
   const response = await fetch(url, { headers, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15_000) });
@@ -96,6 +97,24 @@ function profileMatches(item, lang, html) {
     && one(/<meta name="description" content="([^"]*)"/g) === compact(item.description[lang]);
 }
 
+// The build adds syntax-colouring spans and changes whitespace between blocks.
+// Keep the Markdown structure, checkbox states, word breaks and code indentation.
+function bodyParts(html) {
+  const parts = [];
+  let pre = false;
+  const plain = html.replace(/<\/?span\b[^>]*>/g, '');
+  for (const [part, tag] of plain.matchAll(/<(\/?\w+)\b[^>]*>|[^<]+/g)) {
+    if (tag) {
+      if (tag === 'pre' || tag === '/pre') pre = tag === 'pre';
+      parts.push(tag === 'input' && /\schecked\b/.test(part) ? 'checked' : tag);
+    } else {
+      const text = pre ? decodeText(part) : visible(part);
+      if (text) parts.push([text]);
+    }
+  }
+  return parts;
+}
+
 function postMatches(item, lang, html, images, names) {
   const { files } = readArticle(item);
   const rendered = renderMarkdown(files[lang].body, { slug: item.slug });
@@ -108,8 +127,9 @@ function postMatches(item, lang, html, images, names) {
   const dates = Array.from(header.matchAll(/<time datetime="([^"]+)"/g), match => match[1]);
   const title = header.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '';
   const description = header.match(/<p class="article-description"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
+  const label = header.match(/<p class="eyebrow"[^>]*>([^<]*)<\/p>/)?.[1] ?? '';
   if (visible(title) !== compact(fields.title) || visible(description) !== compact(fields.description)
-    || !visible(header).includes(category) || !same(dates, [meta.date, meta.updated].filter(Boolean))) return false;
+    || visible(label) !== category || !same(dates, [meta.date, meta.updated].filter(Boolean))) return false;
   const tags = Array.from(html.matchAll(/<a href="([^"]+)"><span class="tag-hash">#<\/span>([^<]*)<\/a>/g),
     match => [visible(match[1]), visible(match[2])]);
   if (!same(tags, meta.tags.map(tag => {
@@ -124,7 +144,7 @@ function postMatches(item, lang, html, images, names) {
   for (const { src } of rendered.images) images.add(src);
   const links = source => Array.from(source.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g), match => visible(match[1]));
   if (!same(links(rendered.html), links(body))) return false;
-  return visible(body).replace(/\s/g, '') === visible(rendered.html).replace(/\s/g, '');
+  return same(bodyParts(body), bodyParts(rendered.html));
 }
 
 async function pagesMatch({ kind, key, after }, { names }) {

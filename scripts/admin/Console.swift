@@ -123,7 +123,9 @@ struct Console {
         else { throw Failure("draft_conflict") }
         let selection: [Object] = [["id": id, "revision": 1]]
         _ = try await function(["action": "publish", "publishId": id, "drafts": selection])
-        guard let record = try await receipt(id) else { throw Failure("outcome_unknown") }
+        // The function already accepted the publish. Even a rejected token on
+        // this last read means we must recover the receipt, never resubmit.
+        guard let record = try? await receipt(id) else { throw Failure("outcome_unknown") }
         return record
     }
 

@@ -94,6 +94,24 @@ test('ideas use public readback, observe revision conflicts and keep published o
   assert.equal((await run({ item: { body: row.body, body_en: 'Idea' }, version: 2 }, async () => row)).error, 'base_conflict');
 });
 
+test('the recovery command checks the requested idea translation even after a lost answer', async () => {
+  const before = { id, body: '灵感', body_en: 'Old', revision: 1, published_at: '2026-12-20' };
+  const edit = { version: 1, item: { body: before.body, body_en: 'New' } };
+  const result = await execute(['publish', 'idea', id, '--wait', '0'], () => edit, async ({ op }) => {
+    if (op === 'writeIdea') throw new Failure('network');
+    return before;
+  });
+  assert.equal(result.state, 'idea_unconfirmed');
+  const resume = row => execute(result.next.split(' ').slice(1), null, async () => row);
+  const stale = await resume(before);
+  assert.deepEqual([stale.error, stale.target, exitCode(stale)], ['idea_conflict', result.target, 4]);
+  assert.equal((await resume({ ...before, ...edit.item, revision: 2 })).state, 'live');
+  const incomplete = await execute(['status', 'idea', id], null,
+    async ({ op }) => op === 'publicIdea' ? { ...before, revision: undefined } : before);
+  assert.equal(incomplete.ok, false);
+  assert.equal(incomplete.next, 'kosa-admin status idea ' + id + ' --target ' + incomplete.target + ' --wait 90');
+});
+
 test('an idea draft open in the console is never written over or published', async () => {
   const draft = { id, body: '草稿', body_en: null, revision: 3, published_at: null };
   for (const input of [{ item: { body: '别的' } }, { item: { body: '别的' }, version: 3 }, { item: { body: draft.body }, version: 3 }]) {
@@ -192,6 +210,9 @@ test('once something was sent, a later failure never reads as a failed publish',
     throw staged('login_required', 'session');
   });
   assert.deepEqual([result.state, result.error, exitCode(result)], ['unconfirmed', 'login_required', 3]);
+  const saved = await failingSubmit(staged('network', 'request'), { draft: { kind: 'list100', revision: 1 } });
+  assert.equal(saved.result.state, 'outcome_unknown');
+  assert.equal(saved.result.next, 'kosa-admin status list100 ' + id + ' --wait 90');
 });
 
 test('answers that do not have the expected shape are refused, never read as success', async () => {
@@ -205,7 +226,9 @@ test('answers that do not have the expected shape are refused, never read as suc
   const without = await execute(['status', 'list100', id], null, async () => ({ ...receipt, commit_sha: null }));
   assert.deepEqual([without.ok, without.error], [false, 'publish_inactive']);
   const other = await execute(['status', 'list100', id], null, async () => ({ ...receipt, items: [{ ...change, kind: 'fact' }] }));
-  assert.equal(other.error, 'request_conflict');
+  assert.deepEqual([other.error, exitCode(other), other.next], ['request_conflict', 4, undefined]);
+  const reverted = await execute(['status', 'list100', id], null, async () => ({ ...receipt, status: 'reverted' }));
+  assert.deepEqual([reverted.error, exitCode(reverted), reverted.next], ['publish_inactive', 1, undefined]);
   const failed = await execute(['status', 'list100', id], null, async () => ({ id, status: 'failed', reason: 'conflict', items: [] }));
   assert.deepEqual([failed.error, failed.reason, failed.step, exitCode(failed)], ['publish_failed', 'conflict', 'publish', 1]);
 });

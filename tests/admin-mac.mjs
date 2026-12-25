@@ -158,7 +158,14 @@ function mockService(t, origin, state) {
         state.dropAnswer = false;
         return response({}, 502);
       }
+      if (body.action === 'publish' && answer.ok && body.publishId === state.refuseReadAfter) {
+        state.refuseReceipt = true;
+      }
       return answer;
+    }
+    if (path === '/rest/v1/console_publishes' && state.refuseReceipt) {
+      state.refuseReceipt = false;
+      return refused(401, 'session_expired');
     }
     if (path.startsWith('/storage/v1/')) {
       const result = db.storage(init.method ?? 'GET', path, { owner: true, type: headers.get('content-type'),
@@ -263,7 +270,8 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
   // What the stand-ins count, and the faults a test switches on.
-  const state = { rotations: 0, revokes: 0, owner: false, publicReads: 0, redirect: false, revoked: false };
+  const state = { rotations: 0, revokes: 0, owner: false, publicReads: 0, redirect: false, revoked: false,
+    refuseReadAfter: null, refuseReceipt: false };
   const { route, github, db } = mockService(t, origin, state);
   server.on('request', async (req, res) => {
     const chunks = [];
@@ -357,6 +365,8 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
     for (const [kind, input] of Object.entries(samples)) {
       const id = randomUUID();
       ids.set(kind, id);
+      // The function succeeded, but reading its receipt with the same session failed.
+      if (kind === 'list100') state.refuseReadAfter = id;
       const result = await publish(kind, id, input);
       assert.equal(result.pending, true, JSON.stringify(result));
       assert.equal(result.commit, github.head().oid, JSON.stringify(result));
@@ -394,6 +404,25 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
       const result = await run(['status', kind, id]);
       assert.equal(result.state, 'live', kind + ' ' + JSON.stringify(result));
       assert.equal(result.urls.length, kind === 'profile' ? 3 : 2);
+    }
+  });
+
+  await t.test('a cached article must also match task states, formatting and word breaks', async () => {
+    const page = join(firstSite, 'en/blog/notice/index.html');
+    const content = readFileSync(page, 'utf8');
+    try {
+      for (const stale of [
+        content.replace(/(<input\b[^>]*?) checked\b/, '$1'),
+        content.replace('<strong>bold</strong>', '<del>bold</del>'),
+        content.replace('first paragraph', 'firstparagraph'),
+      ]) {
+        assert.ok(stale !== content);
+        writeFileSync(page, stale);
+        const result = await run(['status', 'article', ids.get('article')]);
+        assert.equal(result.state, 'content_unconfirmed', JSON.stringify(result));
+      }
+    } finally {
+      writeFileSync(page, content);
     }
   });
 

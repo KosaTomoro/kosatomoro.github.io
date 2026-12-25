@@ -54,6 +54,7 @@ JSON
 ```
 
 `body_en` 可省略。已发布的灵感只能改英文：`{"version":1,"item":{"body":"原文不变","body_en":"…"}}`。
+灵感的多个译文共用同一编号。续查时直接运行返回的 `next`，或用 `kosa-admin status idea "$ID" --target "$TARGET"`，其中 `TARGET` 是本次 `check` 或 `publish` 返回的 `target`。仅按编号查询会核对当前版本。
 
 ### List100
 

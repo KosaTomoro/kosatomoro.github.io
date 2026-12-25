@@ -96,7 +96,7 @@ const errors = {
 };
 const states = {
   valid: '检查通过，还没有发布。', already_published: '这条已经发布过，内容一致。',
-  draft_saved: '只存成了控制台里的草稿，没有发布。用同一编号、同样内容再运行 publish。',
+  draft_saved: '目前只查到草稿。可用同一编号、同样内容再运行 publish。',
   publishing: '正在提交，还没上线。', unknown: '提交结果还不确定。', outcome_unknown: '提交结果还不确定。',
   unconfirmed: '请求可能已经发出，但现在核对不了结果。不要说已发布，也不要说失败。',
   read_unconfirmed: '暂时读不到发布状态。', idea_unconfirmed: '还没在公开页面读到这条灵感。',
@@ -121,6 +121,7 @@ export function describe(result) {
     if (rest.draft === 'left_in_console') text.push('控制台里留下了这次的草稿。');
   }
   const message = text.filter(Boolean).join('');
-  const next = rest.pending && rest.kind && rest.state !== 'draft_saved' ? `kosa-admin status ${rest.kind} ${rest.id} --wait 90` : undefined;
+  const target = rest.kind === 'idea' && rest.target ? ` --target ${rest.target}` : '';
+  const next = rest.pending && rest.kind && rest.state !== 'draft_saved' ? `kosa-admin status ${rest.kind} ${rest.id}${target} --wait 90` : undefined;
   return { ...rest, ...(message ? { message } : {}), ...(next ? { next } : {}) };
 }

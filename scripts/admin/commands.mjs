@@ -91,7 +91,7 @@ const ideaTarget = ({ body, body_en }) => versionOf({ body, body_en });
 
 async function followIdea(call, id, expected) {
   const row = await call({ op: 'publicIdea', id });
-  if (!row?.published_at || row.revision < expected.revision) return phase('idea_unconfirmed');
+  if (!row?.published_at || !Number.isSafeInteger(row.revision) || row.revision < expected.revision) return phase('idea_unconfirmed');
   if (row.id !== id || row.body !== expected.body || row.body_en !== expected.body_en) {
     return { ok: false, error: 'idea_conflict', step: 'verify' };
   }
@@ -102,11 +102,14 @@ async function startIdea(command, call, metadata, input, target, trace) {
   const { id } = metadata;
   trace.step = 'read';
   const current = await call({ op: 'idea', id });
+  requireInput(current === null || (current?.id === id && Number.isSafeInteger(current.revision) && current.revision > 0
+    && typeof current.body === 'string' && (current.body_en === null || typeof current.body_en === 'string')), 'bad_response');
   if (command === 'status') {
     requireInput(current, 'not_found');
-    if (!current.published_at) return { state: 'draft_saved', pending: true, ok: false };
-    metadata.target = ideaTarget(current);
-    requireInput(!target || target === metadata.target, 'idea_conflict');
+    requireInput(current.published_at, 'draft_conflict', 'console_draft');
+    const actual = ideaTarget(current);
+    metadata.target = target ?? actual;
+    requireInput(metadata.target === actual, 'idea_conflict');
     trace.sent = true;
     return () => followIdea(call, id, current);
   }
@@ -177,8 +180,9 @@ async function startPublish(command, call, kind, id, raw, trace) {
     if (inspect) return inspect();
     if (!record || record.status === 'publishing') record = receipt(await call({ op: 'receipt', id }));
     if (!record) {
+      // A draft can be visible before the function starts its publish record.
       const draft = await call({ op: 'draftState', id });
-      return draft?.kind === kind ? { ...phase('draft_saved'), draft: 'left_in_console' } : phase('outcome_unknown');
+      return { ...phase('outcome_unknown'), draft: draft?.kind === kind ? 'left_in_console' : undefined };
     }
     if (record.status === 'failed' && stale && record.updated_at === stale) {
       record = null;
@@ -209,13 +213,14 @@ async function waitFor(inspect, seconds, trace) {
       result = await inspect();
     } catch (error) {
       const code = error instanceof Failure ? error.code : 'unexpected_failure';
+      if (code === 'request_conflict' || code === 'publish_inactive') return { ok: false, error: code, step: trace.step };
       if (uncertain.has(code)) result = { ...phase('read_unconfirmed'), error: code };
       // Something was sent, so this is not a failed publish: it could not be checked.
       else if (trace.sent) return { ...phase('unconfirmed'), error: code, detail: error.detail };
       else throw error;
     }
     const left = until - performance.now();
-    if (!result.pending || left <= 0 || result.state === 'draft_saved') return result;
+    if (!result.pending || left <= 0) return result;
     await pause(Math.min(delay, left));
     delay = Math.min(delay * 2, 30_000);
   }
