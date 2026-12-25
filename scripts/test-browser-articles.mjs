@@ -406,8 +406,10 @@ try {
   assert.equal(appGitHub.commits.length, commitsBeforeDelete, 'nothing committed');
   assert.equal(await evaluate("document.querySelectorAll('[data-publish-items] .console-check-flag').length"), 0, 'said once, above the list');
   session.signedInHoursAgo = 0;
+  // The page leaves for GitHub and comes back: wait for the new one, or the next click could land on the old one.
+  await evaluate('window.leaving = true');
   await press('[data-publish-actions]', '重新登录');
-  await until(`location.hash === '#articles' && ${shown('[data-articles-editor]')}`, 'back in 文章 after signing in again', 15_000);
+  await until(`window.leaving !== true && location.hash === '#articles' && ${shown('[data-articles-editor]')}`, 'back in 文章 after signing in again', 15_000);
   await click('[data-publish-open]');
   await until(publishSheetOpen + ' && ' + checklist + ".length === 3 && document.querySelector('[data-publish-updated=\"browser-fixture\"]')?.checked", 'the three changes still waiting, the box still ticked');
   const publishedZh = articleDraft('console-new').data.zh;
