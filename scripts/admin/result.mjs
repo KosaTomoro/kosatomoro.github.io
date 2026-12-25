@@ -1,3 +1,5 @@
+import { site } from '../../src/config.ts';
+
 export class Failure extends Error {
   constructor(code, detail) {
     super(code);
@@ -110,6 +112,18 @@ const done = {
   nothing_to_forget: '本机没有读不了的旧登录。',
 };
 
+// Which console draft is in the way: when it was last changed, and the names of the fields it changes.
+function inTheWay({ updated, fields }) {
+  const at = Date.parse(updated);
+  const when = Number.isNaN(at) ? '' : `最后改于北京时间 ${new Intl.DateTimeFormat('sv-SE', { timeZone: site.timezone, dateStyle: 'short', timeStyle: 'medium' }).format(at)}`;
+  let what = '';
+  if (fields === null) what = '网站上还没有这一项';
+  else if (fields && fields.length) what = `和网站上不同的字段：${fields.join('、')}`;
+  else if (fields) what = '内容和网站上一样，在控制台打开这一页会自动清掉';
+  const about = [when, what].filter(Boolean).join('，');
+  return `控制台里已经有这一项的草稿${about ? `（${about}）` : ''}，命令行不会覆盖或代发。请主人在控制台发布或放弃那份草稿后再试。`;
+}
+
 /** Adds what to tell the owner and, for anything unfinished, the command that checks on it. */
 export function describe(result) {
   const { command, ...rest } = result;
@@ -117,7 +131,8 @@ export function describe(result) {
   if (rest.ok) text.push(done[rest.state] && command === 'forget' ? done[rest.state] : done[command] ?? states[rest.state]);
   else {
     if (rest.pending) text.push(states[rest.state]);
-    if (rest.error) text.push(errors[rest.error] ?? `出错：${rest.error}。`);
+    if (rest.error === 'draft_conflict' && typeof rest.detail === 'object') text.push(inTheWay(rest.detail));
+    else if (rest.error) text.push(errors[rest.error] ?? `出错：${rest.error}。`);
     if (rest.draft === 'left_in_console') text.push('控制台里留下了这次的草稿。');
   }
   const message = text.filter(Boolean).join('');

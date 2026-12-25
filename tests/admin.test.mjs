@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { execute } from '../scripts/admin/commands.mjs';
-import { editable, prepare } from '../scripts/admin/content.mjs';
+import { changedFields, editable, prepare } from '../scripts/admin/content.mjs';
 import { exitCode, Failure } from '../scripts/admin/result.mjs';
 import { tracker } from '../scripts/admin/track.mjs';
 import { repository, site } from '../src/config.ts';
@@ -55,6 +55,7 @@ test('refuses privileged operations, unsupported backends and conflicting drafts
       if (request.op === 'receipt') return null;
       if (request.op === 'status') return expected === 'unsupported_version' ? { ...status, database: 1 } : status;
       assert.equal(request.op, 'checkDraft');
+      if (expected === 'draft_conflict') return { available: false, updated: '2026-12-25T20:55:00+00:00', data: goal };
       throw new Failure(expected);
     });
     assert.equal(result.error, expected);
@@ -67,6 +68,7 @@ test('lost reply settles under the original request, without a second submit or 
   const result = await execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
     operations.push(request.op);
     if (request.op === 'status') return status;
+    if (request.op === 'checkDraft') return { available: true };
     assert.equal(request.id, id);
     if (request.op === 'receipt') return operations.includes('submit') ? { status: 'unknown' } : null;
     if (request.op === 'submit') throw new Failure('network');
@@ -113,13 +115,14 @@ test('the recovery command checks the requested idea translation even after a lo
 });
 
 test('an idea draft open in the console is never written over or published', async () => {
-  const draft = { id, body: '草稿', body_en: null, revision: 3, published_at: null };
+  const draft = { id, body: '草稿', body_en: null, revision: 3, published_at: null, updated_at: '2026-12-25T20:55:00Z' };
   for (const input of [{ item: { body: '别的' } }, { item: { body: '别的' }, version: 3 }, { item: { body: draft.body }, version: 3 }]) {
     const result = await execute(['publish', 'idea', id], () => input, async ({ op }) => {
       assert.equal(op, 'idea', 'nothing is written');
       return draft;
     });
-    assert.deepEqual([result.error, result.detail, exitCode(result)], ['draft_conflict', 'console_draft', 4]);
+    assert.deepEqual([result.error, result.detail, exitCode(result)], ['draft_conflict', { updated: draft.updated_at }, 4]);
+    assert.match(result.message, /最后改于北京时间 2026-12-26 04:55:00/);
   }
 });
 
@@ -168,6 +171,7 @@ async function failingSubmit(failure, { after = {}, draft = null } = {}) {
   const result = await execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
     operations.push(request.op);
     if (request.op === 'status') return status;
+    if (request.op === 'checkDraft') return { available: true };
     if (request.op === 'submit') throw failure;
     if (request.op === 'draftState') return draft;
     if (request.op === 'receipt' && operations.includes('submit')) {
@@ -217,7 +221,7 @@ test('once something was sent, a later failure never reads as a failed publish',
 
 test('answers that do not have the expected shape are refused, never read as success', async () => {
   const asked = async answers => (await execute(['publish', 'list100', id, '--wait', '0'], () => input,
-    async ({ op }) => answers[op]));
+    async ({ op }) => op === 'checkDraft' ? { available: true } : answers[op]));
   for (const bad of [{ status: 'done' }, [], 'committed', { commit_sha: sha }]) {
     assert.equal((await asked({ receipt: bad })).error, 'bad_response');
   }
@@ -249,6 +253,7 @@ test('a video needs only its link and what YouTube cannot say, and a retry asks 
   const service = draft => async request => {
     operations.push(request.op);
     if (request.op === 'status') return status;
+    if (request.op === 'checkDraft') return { available: true };
     if (request.op === 'draftState') return draft;
     if (request.op === 'upload') {
       assert.match(request.path, /^covers\/Fixture0001-[0-9a-f]{12}\.webp$/);
@@ -284,6 +289,7 @@ test('a goal marked done gets its date, and loses it when it moves back, as in t
   let sent;
   const service = draft => async request => {
     if (request.op === 'status') return { ...status, list100: [held] };
+    if (request.op === 'checkDraft') return { available: true };
     if (request.op === 'draftState') return draft;
     if (request.op === 'submit') { sent = request.data; throw staged('network', 'request'); }
     if (request.op === 'settle') return null;
@@ -330,6 +336,7 @@ test('a failed attempt is not mistaken for the answer to a retry that got none',
   const old = { id, status: 'failed', reason: 'github_unavailable', items: [], updated_at: '2026-12-25T00:00:00Z' };
   const retry = later => execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
     if (request.op === 'status') return status;
+    if (request.op === 'checkDraft') return { available: true };
     if (request.op === 'receipt') return later.sent ? later.record : old;
     if (request.op === 'submit') { later.sent = true; throw staged('network', 'request'); }
     return null;
@@ -367,4 +374,47 @@ test('text never comes from the command line', async () => {
     const result = await execute(args, never, never);
     assert.deepEqual([result.error, exitCode(result)], ['usage', 2]);
   }
+});
+
+test('a console draft in the way is named by when it changed and which fields it changes, never by its text', async () => {
+  const base = { id: 5, status: 'doing', title: { zh: '目标', en: 'Goal' } };
+  const secret = '草稿里的私人文字';
+  const ask = async (answer, items = [base]) => execute(['check', 'list100', id], () => ({ version: items.length ? editable('list100', base).version : undefined,
+    item: { id: 5, status: 'done', ...(items.length ? {} : { title: base.title }) } }), async ({ op }) => {
+    if (op === 'receipt' || op === 'draftState') return null;
+    if (op === 'status') return { ...status, list100: items };
+    assert.equal(op, 'checkDraft');
+    return answer;
+  });
+  const updated = '2026-12-25T20:55:07.5+00:00';
+  const changed = await ask({ available: false, updated, data: { ...base, status: 'todo', title: { zh: secret, en: 'Goal' }, description: { zh: secret, en: secret }, [secret]: 1 } });
+  assert.deepEqual([changed.error, changed.step, exitCode(changed)], ['draft_conflict', 'check', 4]);
+  assert.deepEqual(changed.detail, { updated, fields: ['status', 'title.zh', 'description'] });
+  assert.match(changed.message, /最后改于北京时间 2026-12-26 04:55:07，和网站上不同的字段：status、title\.zh、description）/);
+  assert.ok(!JSON.stringify(changed).includes(secret));
+  assert.match((await ask({ available: false, updated, data: base })).message, /内容和网站上一样/);
+  assert.match((await ask({ available: false, updated, data: base }, [])).message, /网站上还没有这一项/);
+  // Anything but a plain yes or no is not taken as a yes.
+  assert.equal((await ask({})).error, 'bad_response');
+});
+
+test('an article draft is named by the fields of each language', () => {
+  const zh = (title, body) => '---\ntitle: "' + title + '"\ndescription: "简介"\ndate: "2026-12-25"\ncategory: 技术\ntags: [AI]\ndraft: false\n---\n\n' + body + '\n';
+  const main = { slug: 'a', zh: zh('文章', '正文'), en: null };
+  const draft = { slug: 'a', zh: zh('改过', '改过的正文'), en: '---\ntitle: "Post"\ndescription: "Summary"\ndraft: false\n---\n\nBody\n' };
+  assert.deepEqual(changedFields('article', draft, main), ['zh.title', 'zh.body', 'en']);
+  assert.deepEqual(changedFields('article', { slug: 'a', zh: null, en: null }, main), ['zh']);
+  assert.equal(changedFields('article', draft, null), null);
+});
+
+test('a draft saved between the check and the submit is named too', async () => {
+  const operations = [];
+  const result = await execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
+    operations.push(request.op);
+    if (request.op === 'status') return status;
+    if (request.op === 'submit') throw staged('draft_conflict', 'request');
+    if (request.op === 'checkDraft') return operations.includes('submit') ? { available: false, updated: '2026-12-25T20:55:00Z', data: goal } : { available: true };
+    return null;
+  });
+  assert.deepEqual([result.error, result.step, result.detail], ['draft_conflict', 'publish', { updated: '2026-12-25T20:55:00Z', fields: null }]);
 });

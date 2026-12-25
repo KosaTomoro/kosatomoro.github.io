@@ -149,7 +149,7 @@ struct Console {
         }
         switch op {
         case "idea", "publicIdea":
-            let fields = "id,body,body_en,revision,published_at"
+            let fields = "id,body,body_en,revision,published_at,updated_at"
             let items = try await rows("ideas?select=\(fields)&id=eq.\(id)", anonymous: op == "publicIdea")
             return items.first as Any? ?? NSNull()
         case "writeIdea": return try await writeIdea(input, id: id)
@@ -160,12 +160,15 @@ struct Console {
                   let data = input["data"] as? Object, let base = input["base"] else {
                 throw Failure("invalid_item")
             }
-            let active = try await rows("console_drafts?select=id,revision,data,base&kind=eq.\(kind)&item_key=eq.\(key)&deleted_at=is.null")
+            let active = try await rows("console_drafts?select=id,revision,data,base,updated_at&kind=eq.\(kind)&item_key=eq.\(key)&deleted_at=is.null")
             if let draft = active.first {
                 guard draft["id"] as? String == id, draft["revision"] as? Int == 1,
                       let saved = draft["data"], let savedBase = draft["base"],
                       try encode(saved) == encode(data), try encode(savedBase) == encode(base)
-                else { throw Failure("draft_conflict") }
+                else {
+                    // Which draft is in the way, for the message: only its field names are ever said.
+                    return ["available": false, "updated": draft["updated_at"] ?? NSNull(), "data": draft["data"] ?? NSNull()]
+                }
             }
             return ["available": true]
         case "draftState":
