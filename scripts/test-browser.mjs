@@ -1268,7 +1268,8 @@ try {
   const publishSheetOpen = "document.querySelector('[data-publish-sheet]').open";
   const goalRows = "[...document.querySelectorAll('[data-goal-list] li[data-goal-key]')].map((row) => row.dataset.goalKey).join()";
   const rowMeta = (key) => "(document.querySelector('[data-goal-key=\"" + key + "\"] .console-meta')?.textContent ?? '')";
-  const checklist = "[...document.querySelectorAll('[data-publish-items] li label')].map((label) => label.firstChild.textContent)";
+  // Each change's own label (an article's 更新于 box has a label of its own, below it).
+  const checklist = "[...document.querySelectorAll('[data-publish-items] li > label')].map((label) => label.firstChild.textContent)";
   const stepTones = "[...document.querySelectorAll('[data-publish-steps] li')].map((step) => step.dataset.tone)";
   const draftOf = (key) => consoleDatabase.drafts.find((draft) => draft.item_key === key && !draft.deleted_at);
   const consoleWrites = () => requests.filter((entry) => /^\/rest\/v1\/rpc\/\w+_console_/.test(entry.path)).length;
@@ -2444,76 +2445,35 @@ try {
   await until("!document.querySelector('[data-article-preview-sheet]').open && document.querySelector('[data-article-sheet]').open && document.activeElement === document.querySelector('[data-article-preview]')", 'Escape closes the preview alone, the focus back on 预览');
   assert.deepEqual(await evaluate('window.violations'), [], 'nothing refused by the page\'s policy');
 
-  // 56. Publishing the new article: one commit with both files, the image and the tag's English name; followed to live;
-  //     the upload leaves the bucket.
-  await until(articleSaved + ' && ' + articlePublishable, 'ready to publish', 8_000);
-  await click('[data-article-publish]');
-  await until(publishSheetOpen + ' && ' + checklist + '.length === 1', 'the checklist');
-  assert.deepEqual(await evaluate(checklist), ['新文章《控制台新文章》']);
-  assert.equal(await evaluate("document.querySelector('[data-publish-items] small').textContent"), '✓ 中文和英文都已写好 · 新图片随这次发布一起提交 · 新标签的英文名写进 tags.json');
-  assert.ok(await evaluate("document.querySelector('#console-publish-article-console-new').checked"));
-  assert.match(await evaluate(text('[data-publish-message]')), /^Publish from console: 1 change\n\n- Article console-new: add\n\nConsole-Publish: <发布编号>$/);
-  const publishedZh = articleDraft('console-new').data.zh;
-  runPlan.next = 'success';
-  await press('[data-publish-actions]', '发布 1 项');
-  await until(publishTitle + " === '已上线'", 'the new article live', 30_000);
-  const articleCommit = appGitHub.head();
-  assert.deepEqual(articleCommit.paths.toSorted(), [`public/images/posts/console-new/${imageName}`, 'src/content/blog/console-new.md', 'src/content/en/console-new.md', 'src/data/tags.json'].toSorted());
-  assert.equal(articleCommit.tree.get('src/content/blog/console-new.md'), publishedZh, 'the file as the draft held it');
-  assert.deepEqual(JSON.parse(articleCommit.tree.get('src/data/tags.json')), { 新标签: { name: 'New tag', slug: 'new-tag' } });
-  assert.ok(!imageUpload(), 'the upload left the bucket once on main');
-  assert.match(await evaluate("document.querySelector('[data-publish-actions] a.btn-prominent').getAttribute('href')"), /^\/blog\/console-new\/\?v=[0-9a-f]{7}$/);
-  await click('[data-publish-close]');
-
-  // 57. Editing a live article: one word changed rewrites only that line; ticking 更新于 in the checklist adds today's
-  //     date and nothing else; the publish carries just that file.
-  await open('/ideas/admin/#articles');
-  await until(shown('[data-articles-editor]') + " && !!document.querySelector('[data-article-key=\"console-new\"][data-article-status=\"live\"]')", 'the new article live in the list');
-  await click('[data-article-key="console-new"] .console-item-open');
-  await until(articleSheetOpen + " && document.querySelector('#article-title-zh').value === '控制台新文章' && document.querySelector('#article-slug').readOnly", 'the live article, its address locked');
-  assert.match(await evaluate(articleState), /^已上线 · 和网站上一致/);
-  const before = appGitHub.head().tree.get('src/content/blog/console-new.md');
-  await type('#article-body-zh', (await value('#article-body-zh')).replace('第一段', '改过的第一段'));
-  await until(articleSaved, 'the edit saved', 8_000);
-  // Lines the draft has that main's file lacks, and the other way round.
-  const added = () => articleDraft('console-new').data.zh.split('\n').filter((line) => !before.split('\n').includes(line));
-  const dropped = () => before.split('\n').filter((line) => !articleDraft('console-new').data.zh.split('\n').includes(line));
-  assert.deepEqual([added(), dropped()], [['改过的第一段，有**粗体**。'], ['第一段，有**粗体**。']], 'one word, one line');
-  await click('[data-article-publish]');
-  await until(publishSheetOpen + " && !!document.querySelector('[data-publish-updated=\"console-new\"]')", 'the 更新于 box for a live article published again');
-  assert.equal(await evaluate("document.querySelector('[data-publish-updated=\"console-new\"]').checked"), false, 'off by default');
-  await click('[data-publish-updated="console-new"]');
-  await waitFor(() => /^updated: "\d{4}-\d{2}-\d{2}"$/m.test(articleDraft('console-new')?.data.zh ?? ''), 'today\'s date in the draft');
-  assert.equal(added().length, 2, 'the date line added, besides the word');
-  assert.match(added()[0], /^updated: "\d{4}-\d{2}-\d{2}"$/);
-  assert.equal(articleDraft('console-new').data.zh.split('\n').indexOf(added()[0]), before.split('\n').findIndex((line) => line.startsWith('date:')) + 1, 'right after the date');
-  await until(publishSheetOpen + " && document.querySelector('[data-publish-updated=\"console-new\"]')?.checked", 'the box ticked');
-  await press('[data-publish-actions]', '发布 1 项');
-  await until(publishTitle + " === '已上线'", 'the edit live', 30_000);
-  assert.deepEqual(appGitHub.head().paths, ['src/content/blog/console-new.md'], 'only the file that changed');
-  assert.match(appGitHub.head().message, /- Article console-new: edit/);
-  assert.match(appGitHub.head().tree.get('src/content/blog/console-new.md'), /^updated: "\d{4}-\d{2}-\d{2}"$/m);
-  await click('[data-publish-close]');
-
-  // 58. Undo of the edit, from 发布记录: main goes back to the file before, and the edit comes back as a draft.
-  await undoNewest('the article edit\'s undo');
-  await until(publishTitle + " === '已撤回，网站已更新'", 'the undo live', 30_000);
-  assert.equal(appGitHub.head().tree.get('src/content/blog/console-new.md'), before, 'the file before the edit, byte for byte');
-  await waitFor(() => articleDraft('console-new')?.data.zh.includes('改过的第一段'), 'the edit back as a draft');
-  await click('[data-publish-close]');
-  await open('/ideas/admin/#articles');
-  await until("!!document.querySelector('[data-article-key=\"console-new\"][data-article-status=\"changed\"]')", 'the article marked as changed');
-  await click('[data-article-key="console-new"] .console-item-open');
-  await until(articleSheetOpen + ' && ' + shown('[data-article-discard]'), 'its draft');
-  await click('[data-article-discard]');
-  await answer('yes', 'dropping the edit');
-  await waitFor(() => !articleDraft('console-new'), 'the draft dropped');
+  // 56. History and restore: an article's commits read anonymously from GitHub, one read for each file; a version
+  //     shown, then restored as a draft whose base stays main's file, so the publish still checks main; only the line
+  //     the version changes differs.
+  await click('[data-article-close]');
+  await click('[data-article-key="browser-fixture"] .console-item-open');
+  await until(articleSheetOpen + ' && ' + shown('[data-article-history]') + " && document.querySelector('#article-title-zh').value === 'Browser fixture'", 'a live article with its history');
+  const historyReads = github.reads.length;
+  const historyRequests = () => github.reads.slice(historyReads).filter((read) => read.includes('/commits?') && read.includes('path='));
+  await click('[data-article-history]');
+  await until("document.querySelector('[data-article-history-sheet]').open && document.querySelectorAll('[data-article-history-list] li').length === 2", 'its two commits');
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-article-history-list] li h3')].map((item) => item.textContent)"), ['Edit the browser fixture (#2)', 'Start the fixture site (#1)']);
+  assert.deepEqual(historyRequests().map((read) => decodeURIComponent(read.split('path=')[1])), ['src/content/blog/browser-fixture.md', 'src/content/en/browser-fixture.md'], 'one anonymous read for each file');
+  await evaluate("document.querySelectorAll('[data-article-history-list] li')[1].querySelector('button').click()");
+  await until(shown('[data-article-version]') + " && document.querySelector('[data-article-version-files] pre')?.textContent.includes('description: \"Browser test fixture\"')", 'the older version shown');
+  await click('[data-article-restore]');
+  await until("!document.querySelector('[data-article-history-sheet]').open && " + text('[data-article-alert-text]') + " === '已经恢复成这个版本，存成了草稿；看过没问题再发布。'", 'restored as a draft');
+  await waitFor(() => articleDraft('browser-fixture')?.data.zh.includes('description: "Browser test fixture"'), 'the draft holds the older version');
+  const fixtureBefore = appGitHub.head().tree.get('src/content/blog/browser-fixture.md');
+  assert.equal(articleDraft('browser-fixture').base.zh, fixtureBefore, 'its base is main\'s file');
+  // Lines a draft has that a file lacks, and the other way round.
+  const linesAdded = (draft, file) => draft.split('\n').filter((line) => !file.split('\n').includes(line));
+  assert.deepEqual([linesAdded(articleDraft('browser-fixture').data.zh, fixtureBefore), linesAdded(fixtureBefore, articleDraft('browser-fixture').data.zh)], [['description: "Browser test fixture"'], ['description: "The browser test fixture"']], 'the one line the version changes');
   await click('[data-article-close]');
 
-  // 59. Deleting an article taken offline: it goes through the checklist, needs a sign-in within twelve hours (a stale
-  //     one is refused before any commit and the sheet offers 重新登录), and takes the article's image folder as a whole.
-  await open('/ideas/admin/#articles');
-  await until("!!document.querySelector('[data-article-key=\"offline-fixture\"][data-article-status=\"offline\"]')", 'the article taken offline');
+  // 57. Deleting an article taken offline, in one publish with the new article and the restored version: the question
+  //     says what goes; the deletion needs a sign-in within twelve hours (a stale one is refused before any commit and
+  //     the sheet offers 重新登录); ticking 更新于 for the live article adds today's date and nothing else; one commit
+  //     carries the new article's files, its image and its tag's English name, the edited file, and the other article
+  //     deleted with its whole image folder; followed to live; the upload leaves the bucket.
   await click('[data-article-key="offline-fixture"] .console-item-open');
   await until(articleSheetOpen + ' && ' + shown('[data-article-delete]') + ' && ' + shown('[data-article-visibility]'), 'delete offered for an article offline');
   assert.equal(await evaluate(text('[data-article-visibility]')), '重新上线');
@@ -2529,55 +2489,86 @@ try {
   await click('[data-login]');
   await until(shown('[data-articles-editor]'), 'signed in thirteen hours ago, as far as the session says', 15_000);
   await click('[data-publish-open]');
-  await until(publishSheetOpen + ' && ' + checklist + ".includes('删除文章《Offline fixture》')", 'the deletion in the checklist');
-  assert.match(await evaluate("[...document.querySelectorAll('[data-publish-items] li')].find((item) => item.textContent.includes('删除文章')).querySelector('small').textContent"), /删除需要最近 12 小时内登录过/);
+  await until(publishSheetOpen + ' && ' + checklist + '.length === 3', 'the three changes in the checklist');
+  assert.deepEqual(await evaluate(checklist), ['修改文章《Browser fixture》', '新文章《控制台新文章》', '删除文章《Offline fixture》'], 'by address');
+  const smallOf = (label) => evaluate(`[...document.querySelectorAll('[data-publish-items] li')].find((item) => item.textContent.includes(${JSON.stringify(label)})).querySelector('small').textContent`);
+  assert.equal(await smallOf('新文章'), '✓ 中文和英文都已写好 · 新图片随这次发布一起提交 · 新标签的英文名写进 tags.json');
+  assert.match(await smallOf('删除文章'), /删除需要最近 12 小时内登录过/);
+  assert.equal(await evaluate("document.querySelector('[data-publish-updated=\"browser-fixture\"]')?.checked"), false, 'the 更新于 box for a live article published again, off by default');
+  assert.equal(await evaluate("document.querySelector('[data-publish-updated=\"console-new\"]')"), null, 'none for an article not live yet');
+  await click('[data-publish-updated="browser-fixture"]');
+  await waitFor(() => /^updated: "\d{4}-\d{2}-\d{2}"$/m.test(articleDraft('browser-fixture')?.data.zh ?? ''), 'today\'s date in the draft');
+  const fixtureAdded = linesAdded(articleDraft('browser-fixture').data.zh, fixtureBefore);
+  assert.equal(fixtureAdded.length, 2, 'the date line added, besides the restored line');
+  assert.equal(articleDraft('browser-fixture').data.zh.split('\n').indexOf(fixtureAdded.find((line) => line.startsWith('updated:'))), fixtureBefore.split('\n').findIndex((line) => line.startsWith('date:')) + 1, 'right after the date');
+  await until(publishSheetOpen + " && document.querySelector('[data-publish-updated=\"browser-fixture\"]')?.checked", 'the box ticked');
   const commitsBeforeDelete = appGitHub.commits.length;
-  await press('[data-publish-actions]', '发布 1 项');
+  await press('[data-publish-actions]', '发布 3 项');
   await until(text('[data-publish-alert]') + " === '删除文章需要最近 12 小时内登录过：请点「重新登录」，回来后再发布。没有提交。'", 'refused for a stale sign-in', 15_000);
   assert.equal(appGitHub.commits.length, commitsBeforeDelete, 'nothing committed');
   auth.signedInHoursAgo = 0;
   await press('[data-publish-actions]', '重新登录');
   await until(`location.hash === '#articles' && ${shown('[data-articles-editor]')}`, 'back in 文章 after signing in again', 15_000);
   await click('[data-publish-open]');
-  await until(publishSheetOpen + ' && ' + checklist + ".includes('删除文章《Offline fixture》')", 'the deletion still waiting');
+  await until(publishSheetOpen + ' && ' + checklist + ".length === 3 && document.querySelector('[data-publish-updated=\"browser-fixture\"]')?.checked", 'the three changes still waiting, the box still ticked');
+  const publishedZh = articleDraft('console-new').data.zh;
+  const publishedFixture = articleDraft('browser-fixture').data.zh;
   const figureBefore = Buffer.from(appGitHub.head().tree.get('public/images/posts/offline-fixture/figure.png'));
-  await press('[data-publish-actions]', '发布 1 项');
-  await until(publishTitle + " === '已上线'", 'the deletion live', 30_000);
-  assert.deepEqual(appGitHub.head().paths.toSorted(), ['public/images/posts/offline-fixture/figure.png', 'src/content/blog/offline-fixture.md']);
-  assert.ok(![...appGitHub.head().tree.keys()].some((path) => path.includes('offline-fixture')), 'the article and its whole folder are gone');
+  runPlan.next = 'success';
+  await press('[data-publish-actions]', '发布 3 项');
+  await until(publishTitle + " === '已上线'", 'the publish live', 30_000);
+  const articleCommit = appGitHub.head();
+  assert.deepEqual(articleCommit.paths.toSorted(), [
+    'public/images/posts/console-new/' + imageName, 'public/images/posts/offline-fixture/figure.png', 'src/content/blog/browser-fixture.md',
+    'src/content/blog/console-new.md', 'src/content/blog/offline-fixture.md', 'src/content/en/console-new.md', 'src/data/tags.json',
+  ].toSorted());
+  assert.match(articleCommit.message, /^Publish from console: 3 changes\n\n- Article browser-fixture: edit\n- Article console-new: add\n- Article offline-fixture: delete\n\nConsole-Publish: /);
+  assert.equal(articleCommit.tree.get('src/content/blog/console-new.md'), publishedZh, 'the new file as the draft held it');
+  assert.equal(articleCommit.tree.get('src/content/blog/browser-fixture.md'), publishedFixture, 'the edited file as the draft held it');
+  assert.deepEqual(JSON.parse(articleCommit.tree.get('src/data/tags.json')), { 新标签: { name: 'New tag', slug: 'new-tag' } });
+  assert.ok(![...articleCommit.tree.keys()].some((path) => path.includes('offline-fixture')), 'the deleted article and its whole folder are gone');
+  assert.ok(!imageUpload(), 'the upload left the bucket once on main');
   await click('[data-publish-close]');
 
-  // 60. Undo of the deletion brings the article back, offline as it was, with its image byte for byte.
-  await undoNewest('the deletion\'s undo');
-  await until(publishTitle + " === '已撤回，网站已更新'", 'the deletion undone', 30_000);
-  assert.ok(Buffer.from(appGitHub.head().tree.get('public/images/posts/offline-fixture/figure.png')).equals(figureBefore), 'the image, the same bytes');
-  assert.match(appGitHub.head().tree.get('src/content/blog/offline-fixture.md'), /^draft: true$/m, 'offline as it was');
-  assert.equal(articleDraft('offline-fixture'), undefined, 'a deletion does not come back as a draft');
-  await click('[data-publish-close]');
-
-  // 61. History and restore: an article's commits read anonymously from GitHub; a version shown, then restored as a
-  //     draft whose base stays main's file, so the publish still checks main.
+  // 58. Editing a live article: one word changed rewrites only that line; 放弃修改 drops the draft.
   await open('/ideas/admin/#articles');
-  await until(shown('[data-articles-editor]'), '文章');
-  await click('[data-article-key="browser-fixture"] .console-item-open');
-  await until(articleSheetOpen + ' && ' + shown('[data-article-history]'), 'a live article with its history');
-  const historyReads = github.reads.length;
-  const historyRequests = () => github.reads.slice(historyReads).filter((read) => read.includes('/commits?') && read.includes('path='));
-  await click('[data-article-history]');
-  await until("document.querySelector('[data-article-history-sheet]').open && document.querySelectorAll('[data-article-history-list] li').length === 2", 'its two commits');
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-article-history-list] li h3')].map((item) => item.textContent)"), ['Edit the browser fixture (#2)', 'Start the fixture site (#1)']);
-  assert.deepEqual(historyRequests().map((read) => decodeURIComponent(read.split('path=')[1])), ['src/content/blog/browser-fixture.md', 'src/content/en/browser-fixture.md'], 'one anonymous read for each file');
-  await evaluate("document.querySelectorAll('[data-article-history-list] li')[1].querySelector('button').click()");
-  await until(shown('[data-article-version]') + " && document.querySelector('[data-article-version-files] pre')?.textContent.includes('description: \"Browser test fixture\"')", 'the older version shown');
-  await click('[data-article-restore]');
-  await until("!document.querySelector('[data-article-history-sheet]').open && " + text('[data-article-alert-text]') + " === '已经恢复成这个版本，存成了草稿；看过没问题再发布。'", 'restored as a draft');
-  await waitFor(() => articleDraft('browser-fixture')?.data.zh.includes('description: "Browser test fixture"'), 'the draft holds the older version');
-  assert.equal(articleDraft('browser-fixture').base.zh, appGitHub.head().tree.get('src/content/blog/browser-fixture.md'), 'its base is main\'s file');
+  await until(shown('[data-articles-editor]') + " && !!document.querySelector('[data-article-key=\"console-new\"][data-article-status=\"live\"]')", 'the new article live in the list');
+  await click('[data-article-key="console-new"] .console-item-open');
+  await until(articleSheetOpen + " && document.querySelector('#article-title-zh').value === '控制台新文章' && document.querySelector('#article-slug').readOnly", 'the live article, its address locked');
+  assert.match(await evaluate(articleState), /^已上线 · 和网站上一致/);
+  await type('#article-body-zh', (await value('#article-body-zh')).replace('第一段', '改过的第一段'));
+  await until(articleSaved, 'the edit saved', 8_000);
+  assert.deepEqual([linesAdded(articleDraft('console-new').data.zh, publishedZh), linesAdded(publishedZh, articleDraft('console-new').data.zh)], [['改过的第一段，有**粗体**。'], ['第一段，有**粗体**。']], 'one word, one line');
   await click('[data-article-discard]');
-  await answer('yes', 'dropping the restored version');
+  await answer('yes', 'dropping the edit');
+  await waitFor(() => !articleDraft('console-new'), 'the draft dropped');
   await click('[data-article-close]');
 
-  // 62. Article images no draft names leave the private bucket once they are an hour old; a recent one stays.
+  // 59. Undo of the publish, from 发布记录: the edited file back byte for byte, the new article gone with its image
+  //     folder, the deleted one back, offline as it was, its image byte for byte; the edit and the new article come back
+  //     as drafts, the deletion does not.
+  await undoNewest('the article publish\'s undo');
+  await until(publishTitle + " === '已撤回，网站已更新'", 'the undo live', 30_000);
+  const undone = appGitHub.head();
+  assert.equal(undone.tree.get('src/content/blog/browser-fixture.md'), fixtureBefore, 'the file before the edit, byte for byte');
+  assert.ok(![...undone.tree.keys()].some((path) => path.includes('console-new')), 'the new article and its image folder gone');
+  assert.ok(Buffer.from(undone.tree.get('public/images/posts/offline-fixture/figure.png')).equals(figureBefore), 'the deleted article\'s image back, the same bytes');
+  assert.match(undone.tree.get('src/content/blog/offline-fixture.md'), /^draft: true$/m, 'offline as it was');
+  await waitFor(() => articleDraft('browser-fixture')?.data.zh === publishedFixture && articleDraft('console-new')?.data.zh === publishedZh, 'the edit and the new article back as drafts');
+  assert.equal(articleDraft('offline-fixture'), undefined, 'a deletion does not come back as a draft');
+  await click('[data-publish-close]');
+  await open('/ideas/admin/#articles');
+  await until("!!document.querySelector('[data-article-key=\"browser-fixture\"][data-article-status=\"changed\"]') && !!document.querySelector('[data-article-key=\"console-new\"][data-article-status=\"draft\"]')", 'the article marked as changed, the new one as a draft');
+  for (const key of ['browser-fixture', 'console-new']) {
+    await click(`[data-article-key="${key}"] .console-item-open`);
+    await until(articleSheetOpen + ' && ' + shown('[data-article-discard]'), `the draft of ${key}`);
+    await click('[data-article-discard]');
+    await answer('yes', `dropping the draft of ${key}`);
+    await waitFor(() => !articleDraft(key), `the draft of ${key} dropped`);
+    await click('[data-article-close]');
+  }
+
+  // 60. Article images no draft names leave the private bucket once they are an hour old; a recent one stays.
   const orphanPost = (name, age) => consoleDatabase.uploads.set(name, { bytes: Buffer.from(fixtureCover), type: 'image/webp', id: crypto.randomUUID(), created: hoursAgo(age) });
   orphanPost('posts/console-new/aaaaaaaaaaaa.webp', 2);
   orphanPost('posts/console-new/bbbbbbbbbbbb.webp', 0.1);
@@ -2591,7 +2582,7 @@ try {
   assert.deepEqual(youtube.unexpected, [], 'no request to YouTube beyond the two the console may make, both answered here');
   assert.equal(await evaluate("document.querySelectorAll('iframe, script[src*=\"youtube\"]').length"), 0);
 
-  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, uploads no draft names swept from the private bucket once they are an hour old, 用 YouTube 缩略图 changing the cover only (a published title and an edited draft title kept, YouTube asked only for the thumbnail), and a replaced upload removed only once the draft naming the new cover is saved (kept after a refused save, and while a recently deleted draft names it); 关于: which update it waits for with each function and database, editing with autosave, a language left empty, paragraphs and jobs, another device and another tab, the preview in both languages and at each width, a new avatar cropped with the keyboard and encoded in both formats, a refused save keeping its uploads and a replaced pair removed, 换回现在的头像, a publish followed to live, its undo, 放弃修改 and 恢复, a conflict with main, and orphaned avatar uploads swept.');
+  console.log('Browser scripts passed: search Retry focus and copy confirmations; Curiosities videos playing in place, one at a time, with the focus and keys in the player; the Ideas timeline reading with the publishable key, retrying a failed read, and falling back to originals across pages without the English column; editor sign-in with the PKCE code exchange, the old English editor address forwarding to the one editor while signed in, sign-out with its question over unsaved text, cancelled and failed sign-in, an account without access, failed loads, saving, switching and deleting drafts, and publishing, translating and deleting published ideas; the console: moving between sections on the sidebar and the phone tab bar, unsaved idea text kept across sections and guarded when leaving the page, the overview\'s live, failed, offline and rate-limited states from a stand-in for GitHub without polling, nothing read before sign-in or for an account without access, the policy refusing injected scripts, refusing to run framed, and signing out everywhere; publishing: List100 read-only before the setup, editing with autosave, two tabs and another device, a publish followed to live, a failed check undone and run again, a conflict with main, the warning about a commit from elsewhere, outcomes not known (answers lost on either side, with a commit and without) settled from main after a reload, a push the guard holds back followed to the owner\'s own deploy (Run workflow, or a merge), a failed publish never counted as carried by an earlier deploy, the List100 counts from main (and the build\'s while main cannot be read), and Escape giving the focus back to the goal; 没用的小玩意: the update it waits for with no function, with the Phase 2 function and with the Phase 2 database, its counts from main, a new fact saved as a draft and held back without English, a video from its YouTube link with its title and cover filled in by stand-ins (no request reaching YouTube), a cover of the owner\'s own cropped with the keyboard, one publish carrying a List100 change, a video with its cover and a fact, the undo of a cover change leaving the new file, a commit GitHub finished after the first look followed to live, uploads no draft names swept from the private bucket once they are an hour old, 用 YouTube 缩略图 changing the cover only (a published title and an edited draft title kept, YouTube asked only for the thumbnail), and a replaced upload removed only once the draft naming the new cover is saved (kept after a refused save, and while a recently deleted draft names it); 关于: which update it waits for with each function and database, editing with autosave, a language left empty, paragraphs and jobs, another device and another tab, the preview in both languages and at each width, a new avatar cropped with the keyboard and encoded in both formats, a refused save keeping its uploads and a replaced pair removed, 换回现在的头像, a publish followed to live, its undo, 放弃修改 and 恢复, a conflict with main, and orphaned avatar uploads swept; 文章: which update it waits for with each function and database, a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags with completion and an English name for a new one, headings matched across the languages, a new image encoded and kept in the private bucket through a refused save, the preview in both languages and at a phone\'s width with nothing the policy refuses and Escape closing it alone, the history read anonymously and a version restored as a draft, one publish carrying a new article with its image and tag name, a live article marked as updated and an offline article deleted with its image folder once a stale sign-in was refused and the owner signed in again, one line edited and dropped, the undo bringing all of it back, and orphaned article images swept.');
   if (skipped.length) {
     console.log(`Not checked here: ${skipped.join('; ')}.`);
     // Chrome decides for itself whether to keep a page in the back/forward cache. Make a skip

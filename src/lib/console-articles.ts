@@ -126,6 +126,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   const visibilityButton = $<HTMLButtonElement>(sheet, 'data-article-visibility');
   const deleteButton = $<HTMLButtonElement>(sheet, 'data-article-delete');
   const publishButton = $<HTMLButtonElement>(sheet, 'data-article-publish');
+  const actions = $(sheet, 'data-article-actions');
   const { at, clock } = formatter(options.timeZone);
 
   let session: Session | null = null;
@@ -365,7 +366,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       return;
     }
     sheetTitle.textContent = t.sheet.edit;
+    // While main's files load there is nothing to act on: the buttons wait with the form.
     form.hidden = true;
+    actions.hidden = true;
     loading.hidden = false;
     say(loading, t.sheet.loading);
     const onMain = !!summaryOf(slug);
@@ -393,6 +396,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     };
     if (draft && deleting(draft.data)) showAlert('这篇文章已经放进发布清单等待删除。要取消，点「放弃修改」。');
     form.hidden = false;
+    actions.hidden = false;
     loading.hidden = true;
     fill(session);
     renderState();
