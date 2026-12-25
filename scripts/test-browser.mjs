@@ -2348,7 +2348,7 @@ try {
   await until(articleSaved, 'the autosave', 8_000);
   assert.deepEqual([articleDraft('console-new').base, articleDraft('console-new').data.en], [null, null], 'a new article: no base, no English');
   assert.match(articleDraft('console-new').data.zh, /^---\ntitle: "控制台新文章"\ndescription: "从控制台写的文章。"\ndate: "\d{4}-\d{2}-\d{2}"\ncategory: 技术\ntags: \[\]\ndraft: false\n---\n\n第一段，有 <b>HTML<\/b>。/, 'written as the site\'s template writes an article');
-  await until(problems('zh') + ".join('|') === '第 3 行：不能写 HTML 标签（<b>），请用 Markdown。|第 3 行：不能写 HTML 标签（</b>），请用 Markdown。' && document.querySelector('[data-article-publish]').disabled", 'raw HTML refused, with its line');
+  await until(problems('zh') + ".join('|') === '第 1 行：不能写 HTML 标签（<b>），请用 Markdown。|第 1 行：不能写 HTML 标签（</b>），请用 Markdown。' && document.querySelector('[data-article-publish]').disabled", 'raw HTML refused, with its line in the box');
   // A problem's line is a button that selects that line.
   await evaluate("document.querySelector('[data-article-problems=\"zh\"] button').click()");
   assert.equal(await evaluate("document.activeElement.id + ':' + document.activeElement.value.slice(document.activeElement.selectionStart, document.activeElement.selectionEnd)"), 'article-body-zh:第一段，有 <b>HTML</b>。');

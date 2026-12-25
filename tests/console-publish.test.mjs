@@ -89,11 +89,11 @@ function world({ env = {}, allowedPaths, phase = 5 } = {}) {
     },
   });
   const people = { 'owner-token': 'owner', 'stranger-token': 'stranger' };
-  /** A session token of the owner's, as Supabase signs them, whose sign-in (its amr) was this many hours ago. */
-  function ownerToken(hours = 0) {
+  /** A session token of the owner's, as Supabase signs them, whose sign-in (its amr) was this many hours ago; without amr, one that does not say. */
+  function ownerToken(hours = 0, { amr = true } = {}) {
     const part = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
     const at = Math.floor((now() - hours * 3_600_000) / 1000);
-    const token = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'owner', role: 'authenticated', amr: [{ method: 'oauth', timestamp: at }] })}.signature-${hours}`;
+    const token = `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: 'owner', role: 'authenticated', ...(amr ? { amr: [{ method: 'oauth', timestamp: at }] } : {}) })}.signature-${hours}-${amr}`;
     people[token] = 'owner';
     return token;
   }
@@ -1096,6 +1096,7 @@ test('an article changed on main since its draft began is a conflict', async () 
 test('the Markdown the build refuses is refused before any commit, case by case', async () => {
   const cases = [
     ['<b>raw</b> HTML', 'html'], ['<!-- a comment -->', 'comment'], ['[a link](javascript:alert(1))', 'link'], ['[a page](page.html)', 'link'],
+    ['[another host](//example.com/x)', 'link'], ['[a character it cannot read](https://example.com/?a&bogus;)', 'link'],
     ['![far](https://example.com/a.png)', 'image'], ['![other](/images/posts/first-post/figure.png)', 'image'], ['![](/images/posts/odd-post/x.png)', 'alt'], ['![named](/images/posts/odd-post/photo.png)', 'image_missing'],
     ['# A second h1', 'heading'], ['##### Too deep', 'heading'], ['A note[^注]\n\n[^注]: 中文名的脚注', 'footnote'], ['```math\nx^2\n```', 'code'],
     ['[nowhere](#no-such-heading)', 'anchor'], ['[a missing page](/blog/no-such-post/)', 'site_link'], ['![missing](/images/posts/odd-post/ffffffffffff.webp)', 'image_missing'],
@@ -1126,6 +1127,7 @@ test('fields, the language switch and English names are checked as the build che
     [{ zh: zhArticle({ tags: ['新标签', '职业思考'] }), en: enArticle(), tags: { 新标签: { name: 'Clash', slug: 'career' } } }, 'tag_slug'],
     [{ zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: { name: '', slug: 'x' } } }, 'tag_name_invalid'],
     [{ zh: zhArticle(), en: enArticle({ title: '' }) }, 'missing'],
+    [{ zh: zhArticle(), en: enArticle({}, '\n   \n') }, 'missing'],
     [{ zh: null, en: enArticle() }, 'missing_zh'],
   ];
   for (const [files, detail] of cases) {
@@ -1174,7 +1176,8 @@ test('deleting needs the article offline on main and a sign-in within 12 hours, 
   const deletion = w.draftArticle({ slug: 'first-post', zh: null, en: null }, before);
   const stale = await w.publish([deletion], undefined, w.ownerToken(13));
   assert.deepEqual(articleDetail(stale), [403, 'reauth_required', ['article:first-post'], undefined]);
-  assert.deepEqual(articleDetail(await w.publish([deletion], undefined, 'owner-token')), [403, 'reauth_required', ['article:first-post'], undefined], 'a token that does not say when');
+  assert.deepEqual(articleDetail(await w.publish([deletion], undefined, 'owner-token')), [403, 'reauth_required', ['article:first-post'], undefined], 'a token that cannot be read');
+  assert.deepEqual(articleDetail(await w.publish([deletion], undefined, w.ownerToken(0, { amr: false }))), [403, 'reauth_required', ['article:first-post'], undefined], 'a token that does not say when');
   const done = await w.publish([deletion], undefined, w.ownerToken(11));
   assert.equal(done.status, 200, done.text);
   const commit = w.consoleCommits().at(-1);
@@ -1242,6 +1245,41 @@ test('undo of a delete brings the article back with its images, byte for byte; u
   w.github.addCommit('Edit again (#10)', { 'src/content/blog/first-post.md': w.mainArticle('first-post').zh.replace('Edited', 'Again') });
   const refused = await w.call({ action: 'undo', publishId: edit.publishId });
   assert.deepEqual(articleDetail(refused), [409, 'undo_conflict', ['article:first-post'], undefined]);
+});
+
+test('undo of an add takes the article, its English version and its image folder; an undo never shows an image that has gone', async () => {
+  const w = world();
+  const image = w.uploadPost('gone-post', webp(300, 200, { length: 200 }));
+  const added = await w.publish([w.draftArticle({ slug: 'gone-post', zh: zhArticle({}, `\n![一张图](${image})\n`), en: enArticle({}, `\n![A picture](${image})\n`) })]);
+  assert.equal(added.status, 200, added.text);
+  const undo = await w.call({ action: 'undo', publishId: added.publishId });
+  assert.equal(undo.status, 200, undo.text);
+  assert.deepEqual(w.consoleCommits().at(-1).paths.toSorted(), [`public/images/posts/gone-post/${image.split('/').pop()}`, 'src/content/blog/gone-post.md', 'src/content/en/gone-post.md'].toSorted());
+  assert.ok(![...w.github.head().tree.keys()].some((path) => path.includes('gone-post')), 'nothing of the article is left');
+  // An edit that stopped showing an image, then the image removed by hand: taking the edit back would show it again.
+  const v = world();
+  const picture = v.uploadPost('pic-post', webp(300, 200, { length: 200 }));
+  assert.equal((await v.publish([v.draftArticle({ slug: 'pic-post', zh: zhArticle({}, `\n![一张图](${picture})\n`), en: null })])).status, 200);
+  const main = v.mainArticle('pic-post');
+  const edit = await v.publish([v.draftArticle({ ...main, zh: zhArticle({}, '\n没有图了。\n') }, main)]);
+  assert.equal(edit.status, 200, edit.text);
+  v.github.addCommit('Remove an image by hand (#11)', { [`public/images/posts/pic-post/${picture.split('/').pop()}`]: null });
+  assert.deepEqual(articleDetail(await v.call({ action: 'undo', publishId: edit.publishId })), [409, 'undo_conflict', ['article:pic-post'], 'image_missing']);
+  assert.equal(v.consoleCommits().length, 2, 'no undo commit');
+});
+
+test('two articles in one publish give a new tag one English name', async () => {
+  const w = world();
+  const drafts = (second) => [
+    w.draftArticle({ slug: 'one-post', zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: { name: 'New tag', slug: 'new-tag' } } }),
+    w.draftArticle({ slug: 'two-post', zh: zhArticle({ tags: ['新标签'] }), en: enArticle(), tags: { 新标签: second } }),
+  ];
+  assert.deepEqual(articleDetail(await w.publish(drafts({ name: 'Fresh tag', slug: 'fresh-tag' }))), [422, 'invalid_content', ['article:two-post'], 'tag_name']);
+  assert.equal(w.consoleCommits().length, 0);
+  w.db.drafts.length = 0;
+  const same = await w.publish(drafts({ name: 'New tag', slug: 'new-tag' }));
+  assert.equal(same.status, 200, same.text);
+  assert.deepEqual(w.mainFile('src/data/tags.json').新标签, { name: 'New tag', slug: 'new-tag' });
 });
 
 test('an article publish whose answer was lost is found on main by its trailer, and taking English offline alone works', async () => {

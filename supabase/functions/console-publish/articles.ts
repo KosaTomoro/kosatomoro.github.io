@@ -257,11 +257,9 @@ export function siteProblems(input: {
     if (!change.after) continue;
     const folder = (input.folders[articlePaths(change.key).folder] ?? []).map((file) => file.name);
     const images = new Set([...folder, ...articleImages(change.after).filter((name) => postImages.name.test(name))]);
+    // An image main's folder lacks must be an upload, so only a name the console gives can be one: any other is missing.
     const problems = articleProblems(change.after, siteContext(state, images), input.names);
     if (problems.length) return { ok: false, error, keys: [articleKey(change.key)], detail: problemDetail(problems[0]) };
-    // An image main lacks under a name the console never gives cannot come from an upload.
-    const named = articleImages(change.after).find((name) => !folder.includes(name) && !postImages.name.test(name));
-    if (named) return { ok: false, error, keys: [articleKey(change.key)], detail: 'image_path' };
   }
   // Pages the publish takes away: an article no longer published or translated, a tag no article carries any more.
   const before = siteContext({ articles: new Map([...input.library].map(([slug, article]) => [slug, article])), names: input.names }, []);

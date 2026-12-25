@@ -173,13 +173,12 @@ jobs:
             esac
           }
           # An article's image: added as the console adds them, or brought back by an undo exactly as it was at that place
-          # before the last deploy; deleted only with its Chinese article and the rest of its folder.
+          # before the last deploy; deleted only with its Chinese article, whose own rule wants the folder left empty.
           post() {
-            local status="$1" mode="$2" sha="$3" path="$4" end="$5" slug="${4#"$posts/"}"
+            local status="$1" mode="$2" sha="$3" path="$4" slug="${4#"$posts/"}"
             slug="${slug%%/*}"
             if [[ "$status" == D ]]; then
               printf '%s\n' ${deleted[@]+"${deleted[@]}"} | grep -qxF -- "src/content/blog/$slug.md" || reasons+=("$path is deleted without its article")
-              empty_folder "$end" "$slug" || reasons+=("$path is deleted while other images of its article stay")
             elif [[ "$status" == A && "$mode" == 100644 && -n "$(git log -1 --format=%H --find-object="$sha" "$live" -- "$path")" ]]; then
               return
             else
@@ -195,7 +194,7 @@ jobs:
             elif [[ "$path" == src/content/blog/* || "$path" == src/content/en/* ]]; then
               article "$status" "$mode" "$sha" "$path" "$end"
             elif [[ "$path" == "$posts/"* ]]; then
-              post "$status" "$mode" "$sha" "$path" "$end"
+              post "$status" "$mode" "$sha" "$path"
             elif [[ "$path" == "$covers/"* ]]; then
               image "$status" "$mode" "$sha" "$path" "$cover_name" "$cover_max" cover ""
             elif [[ "$path" == "$avatars/avatar"* && "${path#"$avatars/"}" != */* ]]; then

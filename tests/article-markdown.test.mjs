@@ -44,6 +44,24 @@ test('the site form: heading ids as Astro gives them, code in Shiki\'s wrapper, 
   assert.deepEqual(same.headings.map((heading) => heading.id), ['中文-标题', '中文-标题-1', 'héllo-world'], 'github-slugger, as Astro uses it');
 });
 
+test('the build\'s check takes task lists of every kind, and a checkbox nowhere else', () => {
+  const accepted = [
+    '<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" disabled> a</li>\n</ul>',
+    '<ol class="contains-task-list" start="2">\n<li class="task-list-item"><input type="checkbox" checked disabled> a</li>\n</ol>',
+    '<ul class="contains-task-list">\n<li class="task-list-item">\n<p><input type="checkbox" disabled> a</p>\n</li>\n</ul>',
+  ];
+  for (const html of accepted) assert.deepEqual(check(html, 's'), [], html);
+  const refused = [
+    '<ul>\n<li><input type="checkbox" disabled> a</li>\n</ul>',
+    '<p><input type="checkbox" disabled></p>',
+    '<ul class="contains-task-list">\n<li class="task-list-item"><blockquote><p><input type="checkbox" disabled></p></blockquote></li>\n</ul>',
+    '<ul class="contains-task-list">\n<li class="task-list-item"><input type="text"> a</li>\n</ul>',
+    '<ul class="contains-task-list">\n<li class="task-list-item"><input type="checkbox" onclick="x"> a</li>\n</ul>',
+    '<ol class="list">\n<li>a</li>\n</ol>',
+  ];
+  for (const html of refused) assert.ok(check(html, 's').length > 0, html);
+});
+
 // Random documents from pieces of Markdown, raw HTML included: whatever the build would refuse in Sätteri's rendering,
 // the console's check refuses too, with a line.
 function documents(seed, count) {
@@ -57,7 +75,7 @@ function documents(seed, count) {
     if (r < 0.35) return pick(words);
     if (r < 0.45) return `*${pick(words)}*`;
     if (r < 0.52) return `\`${pick(words)}\``;
-    if (r < 0.62) return `[${pick(words)}](${pick(['/a', 'https://e.com', '#x', 'rel.html', 'javascript:x', '</a b>', 'mailto:a@b.c', 'jav&#97;script:x', 'https://a.com/中'])})`;
+    if (r < 0.62) return `[${pick(words)}](${pick(['/a', 'https://e.com', '#x', 'rel.html', 'javascript:x', '</a b>', 'mailto:a@b.c', 'jav&#97;script:x', 'https://a.com/中', '//e.com/x', '/\\\\e.com', 'https://e.com/&bogus;', 'https&colon;//e.com'])})`;
     if (r < 0.70) return `![${pick(['', 'alt', '*a*'])}](${pick(['/images/posts/s/a.webp', '/images/x.png', 'https://e.com/a.png', '/images/posts/s/../a.png', '/images/posts/s/a.svg?x'])})`;
     if (r < 0.74) return `[^${pick(['1', 'n', '注'])}]`;
     if (r < 0.78) return `<${pick(['https://e.com', 'a@b.co', 'javascript:x', 'b', '/x'])}>`;
@@ -138,7 +156,8 @@ test('an English version is whole or offline, with as many headings as the Chine
   const codes = (article) => articleProblems(article, context, {}).map((problem) => problem.code);
   assert.deepEqual(codes({ slug: 'post', zh, en: en('\nText.\n\n## Heading\n\nText[^1].\n\n[^1]: Note.\n') }), ['tag_name'], 'the Chinese tag needs an English name');
   assert.deepEqual(codes({ slug: 'post', zh, en: en('\nText.\n\n## Heading\n\nText[^1].\n\n[^1]: Note.\n'), tags: { 中文标签: { name: 'Chinese tag', slug: 'chinese-tag' } } }), []);
-  assert.deepEqual(codes({ slug: 'post', zh, en: en('\nText without the heading or the note.\n'), tags: { 中文标签: { name: 'Chinese tag', slug: 'chinese-tag' } } }), ['headings'], 'the footnotes\' hidden heading counts');
+  assert.deepEqual(codes({ slug: 'post', zh, en: en('\nText without the heading or the note.\n'), tags: { 中文标签: { name: 'Chinese tag', slug: 'chinese-tag' } } }), ['headings']);
+  assert.deepEqual(codes({ slug: 'post', zh, en: en('\nText.\n\n## Heading\n\nText without the note.\n'), tags: { 中文标签: { name: 'Chinese tag', slug: 'chinese-tag' } } }), ['headings'], 'the footnotes\' hidden heading counts on its own');
   assert.deepEqual(englishTag('AI', {}), { name: 'AI', slug: 'ai' });
   assert.equal(englishTag('C++', {}), null, 'a tag whose address would drop characters needs a name');
 });

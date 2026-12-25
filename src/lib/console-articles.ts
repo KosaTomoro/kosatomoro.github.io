@@ -57,6 +57,8 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   /** The uploads the last saved draft named, so the ones the next save drops can leave the bucket. */
   named: Set<string>;
+  /** The problems the last check found (null before the first), which keep 发布这一项… off until they are gone. */
+  problems: ArticleProblem[] | null;
 };
 
 const say = (element: HTMLElement, text: string) => { if (element.textContent !== text) element.textContent = text; };
@@ -197,10 +199,19 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     if (cacheKey) checked.set(cacheKey, found);
     return found;
   }
-  /** A problem in words, the line named where it has one. */
-  function describeProblem(problem: ArticleProblem): string {
+  /** The lines of a file's body above its box: the blank line a file keeps below its frontmatter, which the box leaves out. */
+  function shiftOf(text: string | null | undefined): number {
+    const file = text ? parsed(text) : null;
+    return file && file.body.startsWith('\n') ? 1 : 0;
+  }
+  /** A problem's line as the body's box numbers it (1 is its first line). */
+  function boxLine(problem: ArticleProblem, files: Pick<ArticleData, 'zh' | 'en'>): number {
+    return Math.max(1, (problem.line ?? 1) - (problem.language ? shiftOf(files[problem.language]) : 0));
+  }
+  /** A problem in words, the line named where it has one, as the body's box of `files` numbers it. */
+  function describeProblem(problem: ArticleProblem, files: Pick<ArticleData, 'zh' | 'en'>): string {
     const where = problem.language === 'en' ? '英文：' : problem.language === 'zh' ? '中文：' : '';
-    if (problem.field === 'body' && problem.line) return `${where}${(t.problems[problem.code] ?? ((line: number) => `第 ${line} 行有问题。`))(problem.line, problem.detail ?? '')}`;
+    if (problem.field === 'body' && problem.line) return `${where}${(t.problems[problem.code] ?? ((line: number) => `第 ${line} 行有问题。`))(boxLine(problem, files), problem.detail ?? '')}`;
     if (problem.code === 'headings') {
       const [zh, en] = (problem.detail ?? '/').split('/');
       return t.headings(zh, en);
@@ -343,8 +354,10 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     chooseTab('zh');
     if (!sheet.open) sheet.showModal();
     if (slug === null) {
+      // A new article starts with its address, under 设置: its draft is kept under it.
       begin({ slug: '', main: null, mainImages: [], draft: null });
       sheetTitle.textContent = t.sheet.add;
+      chooseTab('settings');
       inputs.get('slug')!.focus();
       return;
     }
@@ -373,7 +386,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     session = {
       slug, main, mainImages: input.mainImages, draftId: draft?.id ?? crypto.randomUUID(), revision: draft?.revision ?? null,
       base: draft ? draft.base ?? null : main, working, dirty: false, saving: null, again: false, failed: false, conflict: false,
-      savedAt: draft ? Date.parse(draft.updated_at) : null, named: new Set(uploadsOf(working)),
+      savedAt: draft ? Date.parse(draft.updated_at) : null, named: new Set(uploadsOf(working)), problems: null,
     };
     if (draft && deleting(draft.data)) showAlert('这篇文章已经放进发布清单等待删除。要取消，点「放弃修改」。');
     form.hidden = false;
@@ -471,7 +484,8 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   function renderTagNames(tags: string[]) {
     const s = session;
     const names = tagNames();
-    const wanted = tags.filter((tag) => !englishTag(tag, names));
+    // Only a translated article's tags need English names (an untranslated one gets no English tag pages).
+    const wanted = s?.working.en ? tags.filter((tag) => !englishTag(tag, names)) : [];
     const existing = new Map([...tagNameList.querySelectorAll<HTMLElement>('[data-tag-name]')].map((row) => [row.dataset.tagName!, row]));
     const own = s?.working.tags ?? {};
     tagNameList.replaceChildren(...wanted.map((tag) => existing.get(tag) ?? (() => {
@@ -499,10 +513,11 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   }
 
   // --- Checks and the state line -----------------------------------------------------------------------------------
-  function counter(key: string, text: string) {
+  /** A field's count against its limit; `extra` is what the build counts besides the box (a body's blank lines). */
+  function counter(key: string, text: string, extra = 0) {
     const element = sheet.querySelector<HTMLElement>(`[data-article-count="${key}"]`);
     if (!element) return;
-    const length = charCount(text.trim() ? text : '');
+    const length = text.trim() ? charCount(text) + extra : 0;
     say(element, `${length}/${element.dataset.max}`);
     element.dataset.over = String(length > Number(element.dataset.max));
   }
@@ -527,13 +542,13 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     for (const language of ['zh', 'en'] as const) {
       const own = problems.filter((problem) => problem.language === language && problem.field === 'body' && problem.line);
       problemLists[language].replaceChildren(...own.map((problem) => {
-        const jump = el('button', { type: 'button', class: 'text-link console-problem' }, describeProblem(problem).replace(/^(中文|英文)：/, ''));
-        jump.addEventListener('click', () => jumpTo(language, problem.line!));
+        const jump = el('button', { type: 'button', class: 'text-link console-problem' }, describeProblem(problem, s.working).replace(/^(中文|英文)：/, ''));
+        jump.addEventListener('click', () => jumpTo(language, boxLine(problem, s.working)));
         return el('li', {}, jump);
       }));
       bodies[language].toggleAttribute('aria-invalid', own.length > 0);
     }
-    const fieldText = (language: Language | null, field: string) => problems.filter((problem) => problem.language === language && problem.field === field && !problem.line).map(describeProblem).join(' ');
+    const fieldText = (language: Language | null, field: string) => problems.filter((problem) => problem.language === language && problem.field === field && !problem.line).map((problem) => describeProblem(problem, s.working)).join(' ');
     for (const language of ['zh', 'en'] as const) {
       fieldError(`title.${language}`, touchedOrFilled(`title.${language}`) ? fieldText(language, 'title') : '', inputs.get(`title.${language}`));
       fieldError(`description.${language}`, touchedOrFilled(`description.${language}`) ? fieldText(language, 'description') : '', inputs.get(`description.${language}`));
@@ -542,30 +557,29 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     fieldError('date', fieldText('zh', 'date'), inputs.get('date'));
     fieldError('updated', fieldText('zh', 'updated'), inputs.get('updated'));
     fieldError('category', fieldText('zh', 'category'), inputs.get('category'));
-    fieldError('tags', [fieldText('zh', 'tags'), ...problems.filter((problem) => problem.field === 'tags' && problem.language === 'en').map(describeProblem)].filter(Boolean).join(' '));
+    fieldError('tags', [fieldText('zh', 'tags'), ...problems.filter((problem) => problem.field === 'tags' && problem.language === 'en').map((problem) => describeProblem(problem, s.working))].filter(Boolean).join(' '));
     for (const row of tagNameList.querySelectorAll<HTMLElement>('[data-tag-name]')) {
       const tag = row.dataset.tagName!;
       const name = row.querySelector<HTMLInputElement>('[data-tag-input="name"]')!.value.trim();
       const slug = row.querySelector<HTMLInputElement>('[data-tag-input="slug"]')!.value.trim();
       say(row.querySelector<HTMLElement>('[data-tag-error]')!, (name || slug) && tagNameProblem(tag, { name, slug }) ? t.tagNameInvalid(tag) : '');
     }
-    renderState(problems);
+    s.problems = problems;
+    renderState();
   }
   const touchedOrFilled = (key: string) => touched.has(inputs.get(key)!) || !!inputs.get(key)!.value;
+  /** Selects a line of a body's box (1 is its first line). */
   function jumpTo(language: Language, line: number) {
     chooseTab(language);
     const area = bodies[language];
-    // The textarea starts after the frontmatter's blank line: the body's line 1 is the file body's line 2 when it has one.
-    const file = parsed(session?.working[language] ?? null);
-    const shift = file && file.body.startsWith('\n') ? 1 : 0;
     const lines = area.value.split('\n');
-    const index = Math.max(0, Math.min(lines.length - 1, line - 1 - shift));
+    const index = Math.max(0, Math.min(lines.length - 1, line - 1));
     const start = lines.slice(0, index).reduce((sum, text) => sum + text.length + 1, 0);
     area.focus();
     area.setSelectionRange(start, start + lines[index].length);
   }
 
-  function renderState(problems?: ArticleProblem[]) {
+  function renderState() {
     const s = session;
     if (!s) return;
     const live = ready();
@@ -579,7 +593,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       : !pending ? p.same : s.savedAt ? p.saved(clock(s.savedAt)) : p.editing;
     const where = !main ? t.states.draft : deleting(s.working) ? t.states.deleting : pending ? t.states.changed : mainLive ? t.states.live : t.states.offline;
     say(state, [where, options.mark(s.slug), saving].filter(Boolean).join(' · '));
-    const found = problems ?? null;
+    const found = s.problems;
     const slugProblem = slugError(s);
     fieldError('slug', slugProblem, inputs.get('slug'));
     say(slugHint, s.main || s.revision !== null ? (s.main ? t.slug.locked : t.slug.hint(s.slug)) : t.slug.hint(inputs.get('slug')!.value.trim()));
@@ -600,12 +614,16 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     const enLive = !!enFile && !enFields(enFile).fields.draft;
     englishVisibility.textContent = enLive ? t.visibility.hideEnglish : t.visibility.showEnglish;
     say(englishNote, main?.en ? `${t.englishToggle.hint}${t.visibilityNote.english}` : t.englishToggle.hint);
-    publishButton.disabled = !pending || !!slugProblem || s.conflict || !live || blocked() || (found !== null && found.length > 0);
+    publishButton.disabled = !pending || !!slugProblem || s.conflict || !live || blocked() || found === null || found.length > 0;
     previewButton.disabled = deleting(s.working) || !s.working.zh;
     say(note, s.revision !== null && s.base && main && core(s.base) !== core(main) ? t.stale : '');
     for (const [key, text] of [['title.zh', inputs.get('title.zh')!.value], ['description.zh', inputs.get('description.zh')!.value], ['title.en', inputs.get('title.en')!.value], ['description.en', inputs.get('description.en')!.value]] as const) counter(key, text);
-    counter('body.zh', bodies.zh.value);
-    counter('body.en', bodies.en.value);
+    // A body counts as the build counts it: from the end of the frontmatter, so with the line break after its --- and
+    // the blank line the box leaves out.
+    for (const language of ['zh', 'en'] as const) {
+      const file = parsed(s.working[language]);
+      counter(`body.${language}`, bodies[language].value, !file || file.body.startsWith('\n') ? 2 : 1);
+    }
   }
   function slugError(s: Session) {
     if (s.main || s.revision !== null) return '';
@@ -1321,9 +1339,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
           change === 'delete' ? t.checks.deleting : '', change === 'hide' || change === 'delete' ? t.checks.rss : '',
         ].filter(Boolean);
         return [{
-          kind: 'article', key: draft.item_key, draft: draft as unknown as Draft<unknown>, change, problems: problems.map((problem) => ({ field: problem.field, message: describeProblem(problem) })),
+          kind: 'article', key: draft.item_key, draft: draft as unknown as Draft<unknown>, change, problems: problems.map((problem) => ({ field: problem.field, message: describeProblem(problem, data) })),
           text: t.describe[change](title),
-          checks: problems[0] ? `✗ ${describeProblem(problems[0])}` : `✓ ${[deleting(data) ? '' : translated ? t.checks.both : t.checks.zh, ...extras].filter(Boolean).join(' · ')}`,
+          checks: problems[0] ? `✗ ${describeProblem(problems[0], data)}` : `✓ ${[deleting(data) ? '' : translated ? t.checks.both : t.checks.zh, ...extras].filter(Boolean).join(' · ')}`,
           line: `- Article ${draft.item_key}: ${{ add: 'add', edit: 'edit', hide: 'take offline', show: 'put back online', delete: 'delete' }[change]}`,
           page: `/blog/${draft.item_key}/`,
         }];

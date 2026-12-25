@@ -600,8 +600,12 @@ test('articles, their new images and new tag names pass; deleting goes only as a
   const cases = {
     'an image changed': (repo) => repo.commit('Change', { [image('live-post', picture, 'webp')]: webp(800, 600, { length: 3100 }) }),
     'an image removed without its article': (repo) => repo.commit('Remove', { [image('live-post', picture, 'webp')]: null }),
+    'every image removed without the article': (repo) => repo.commit('Empty', { [image('live-post', picture, 'webp')]: null, 'public/images/posts/live-post/figure.png': null }),
     'an article deleted while one image stays': (repo) => repo.commit('Partly', { 'src/content/blog/live-post.md': null, 'src/content/en/live-post.md': null }),
     'an article deleted while its English version stays': (repo) => repo.commit('Half', { 'src/content/blog/live-post.md': null, [image('live-post', picture, 'webp')]: null }),
+    'an article and its folder deleted while its English version stays': (repo) => repo.commit('Half', {
+      'src/content/blog/live-post.md': null, [image('live-post', picture, 'webp')]: null, 'public/images/posts/live-post/figure.png': null,
+    }),
     'another article\'s images deleted with one': (repo) => repo.commit('Both', {
       'src/content/blog/other-post.md': null, [image('live-post', picture, 'webp')]: null,
     }),
