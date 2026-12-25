@@ -39,7 +39,6 @@ import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import { linkNodeModules } from './link-node-modules.mjs';
 import { createConsoleDatabase, createGitHubStandIn } from '../tests/console-stand-ins.mjs';
-import { createActionsStandIn, createAllowance } from '../tests/console-actions-stand-in.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
 import { checkAvatar } from '../supabase/functions/console-publish/images.ts';
 
@@ -357,7 +356,7 @@ function youtubeAnswer(url) {
 // DevTools Fetch domain), so the page keeps its real address and policy and nothing reaches GitHub. Scenarios: main
 // live after a successful run, a newer commit whose checks failed, no network, and the anonymous hour's allowance
 // used up. Each read is logged, to check that the console stays well inside that allowance.
-const github = { scenario: 'live', reads: [], timed: null, hang: false, unanswered: [] };
+const github = { scenario: 'live', reads: [] };
 const repository = 'KosaTomoro/kosatomoro.github.io';
 const sha = (digit) => digit.repeat(40);
 const later = (iso, seconds) => new Date(Date.parse(iso) + seconds * 1000).toISOString();
@@ -419,21 +418,6 @@ function publishingScenario() {
     commits: [...appGitHub.commits].reverse().slice(0, 10).map((commit) => restCommit({ sha: commit.oid, message: commit.message, date: commit.date, author: commit.author, committer: commit.committer })),
   };
 }
-// Following a publish through runs that take their time: github.timed holds a stand-in for Actions whose runs last
-// seconds here (tests/console-actions-stand-in.mjs) and the hour's allowance, counted. github.hang leaves every request
-// unanswered, as a GitHub that never replies.
-function timedAnswer(url, path, headers) {
-  const turn = github.timed.allowance.take();
-  Object.assign(headers, { 'X-RateLimit-Remaining': String(turn.remaining), 'X-RateLimit-Reset': String(turn.reset) });
-  if (!turn.ok) return { status: 403, headers, body: { message: 'API rate limit exceeded for 127.0.0.1.' } };
-  const { actions } = github.timed;
-  if (path === '/actions/workflows/deploy.yml/runs') { const runs = actions.list(); return { status: 200, headers, body: { total_count: runs.length, workflow_runs: runs.slice(0, Number(url.searchParams.get('per_page') ?? 30)) } }; }
-  const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
-  if (jobs) { const list = actions.jobs(jobs[1]); return { status: 200, headers, body: { total_count: list.length, jobs: list } }; }
-  if (path === '/commits') return { status: 200, headers, body: [...appGitHub.commits].reverse().slice(0, 10).map((commit) => restCommit({ sha: commit.oid, message: commit.message, date: commit.date, author: commit.author, committer: commit.committer })) };
-  if (path === '/actions/workflows/keep-supabase-awake.yml/runs') return { status: 200, headers, body: { total_count: 1, workflow_runs: [scenarios.live.keepAlive] } };
-  return { status: 404, headers, body: { message: `Unexpected request ${url.pathname}` } };
-}
 function githubAnswer(url) {
   const reset = Math.floor(Date.now() / 1000) + 30 * 60;
   const headers = {
@@ -442,9 +426,8 @@ function githubAnswer(url) {
     'Content-Type': 'application/json; charset=utf-8',
   };
   if (github.scenario === 'limited') return { status: 403, headers, body: { message: 'API rate limit exceeded for 127.0.0.1.' } };
-  const path = url.pathname.replace(`/repos/${repository}`, '');
-  if (github.scenario === 'timed') return timedAnswer(url, path, headers);
   const scenario = github.scenario === 'publishing' ? publishingScenario() : scenarios[github.scenario];
+  const path = url.pathname.replace(`/repos/${repository}`, '');
   if (path === '/actions/workflows/deploy.yml/runs') return { status: 200, headers, body: { total_count: scenario.runs.length, workflow_runs: scenario.runs } };
   if (path === '/commits' && url.searchParams.get('sha') === 'main') return { status: 200, headers, body: scenario.commits.slice(0, Number(url.searchParams.get('per_page') ?? 30)) };
   const jobs = path.match(/^\/actions\/runs\/(\d+)\/jobs$/);
@@ -461,7 +444,6 @@ function githubAnswer(url) {
 // stand-in plays the runs. Each read is logged.
 const liveSite = { reads: [] };
 function deployedCommit() {
-  if (github.scenario === 'timed') return github.timed.actions.deployed();
   if (github.scenario === 'publishing') return publishingScenario().runs.find((run) => run.conclusion === 'success')?.head_sha ?? null;
   return sha('a');
 }
@@ -581,8 +563,7 @@ try {
         return;
       }
       github.reads.push(url.pathname + url.search);
-      if (github.hang) github.unanswered.push({ requestId, sessionId: message.sessionId });
-      else if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, message.sessionId);
+      if (github.scenario === 'offline') void send('Fetch.failRequest', { requestId, errorReason: 'InternetDisconnected' }, message.sessionId);
       else {
         const { status, headers, body } = githubAnswer(url);
         void send('Fetch.fulfillRequest', {
@@ -1700,171 +1681,6 @@ try {
   await until(goalSheetOpen, 'the goal sheet');
   for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await until("!document.querySelector('[data-goal-sheet]').open && !!document.activeElement?.matches(" + JSON.stringify(escapeOpen) + ')', 'the focus back on the goal after Escape');
-
-  // --- Following a publish to live ------------------------------------------------------------------------------------
-  // Runs now take their time, as they do on GitHub (seconds here, minutes there: tests/console-actions-stand-in.mjs), and
-  // the hour's anonymous allowance is counted. The sheet sees a publish go live on the site itself, which costs none of
-  // that allowance. While GitHub cannot be read it says why and draws nothing as moving, it looks again at once when the
-  // page comes back, a request that never answers holds nothing up, it never says live from a commit it cannot place,
-  // and once it is done the sheet, the button and 发布记录 agree.
-  const progressNote = text('[data-publish-progress-note]');
-  const publishLede = text('[data-publish-lede]');
-  const buildDetail = text('[data-publish-steps] li:nth-child(2) .console-step-detail');
-  const moving = "[...document.querySelectorAll('[data-publish-steps] li, [data-history-list] .console-run-icon')].some((mark) => mark.dataset.tone === 'busy')";
-  const historyTone = "document.querySelector('[data-history-list] li .console-run-icon')?.dataset.tone";
-  // The page as hidden or shown again (another tab, a sleeping computer), as the browser tells it.
-  const setVisibility = (state) => evaluate(`(() => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' });
-    Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${state === 'hidden'} });
-    document.dispatchEvent(new Event('visibilitychange'));
-  })()`);
-  /** Runs from main's head on that take their time; a console commit's run ends as `plan` says. */
-  function timedRuns({ build = 12, deploy = 3, signIn = 3, plan = 'success', limit = 60 } = {}) {
-    const base = appGitHub.commits.length;
-    const anchor = { ...appGitHub.head(), date: new Date(Date.now() - 3_600_000).toISOString() };
-    github.timed = {
-      actions: createActionsStandIn({
-        repository, firstId: 7000 + base * 10, commits: () => [anchor, ...appGitHub.commits.slice(base)],
-        timing: () => ({ build, deploy, signIn }), plan: (commit) => (commit.author === 'console-app[bot]' ? plan : 'success'),
-      }),
-      allowance: createAllowance({ limit }),
-    };
-    github.scenario = 'timed';
-    return github.timed;
-  }
-  /** Another tab, or the overview, uses up what is left of the hour. */
-  const useUp = ({ allowance }) => Object.assign(allowance.state, { start: allowance.state.start ?? Date.now(), used: allowance.state.limit });
-  /** A change to goal 2, whatever main says it is now; and GitHub as answering again, as in a new hour. */
-  async function changeGoal() {
-    consoleDatabase.drafts.length = 0;
-    const goal = JSON.parse(appGitHub.head().tree.get('src/data/list100.json')).find((item) => item.id === 2);
-    await changeStatus('2', goal.status === 'doing' ? 'todo' : 'doing');
-    await forget();
-  }
-
-  // 34a. The allowance runs out while the run is under way: the sheet says the steps cannot be shown and why, draws
-  //      nothing as moving (发布记录 neither), sees the deploy on the site, and then everything agrees.
-  await changeGoal();
-  const allowanceRun = timedRuns({ build: 40, limit: 20 });
-  const readsAtAllowance = github.reads.length;
-  await publishAll(1);
-  await until(buildDetail + " === '进行中'", 'the build under way, as GitHub says', 20_000);
-  useUp(allowanceRun);
-  await wait(31_000);
-  // Back on the page after a while: it looks at once, and GitHub refuses.
-  await setVisibility('visible');
-  await until(progressNote + "?.startsWith('GitHub 的匿名查询次数（每小时 60 次）用完了，')", 'the sheet saying why it shows no steps', 10_000);
-  assert.equal(await evaluate(moving), false, 'nothing is drawn as moving while GitHub cannot be read');
-  assert.deepEqual(await evaluate('[' + publishTitle + ', ' + buildDetail + ', ' + historyTone + ']'), ['正在上线', '看不到进度', 'wait']);
-  assert.match(await evaluate(publishLede), /^发布本身照常进行，不受影响。/);
-  await until(publishTitle + " === '已上线'", 'the publish live, seen on the site', 45_000);
-  assert.equal(allowanceRun.actions.deployed(), appGitHub.head().oid);
-  assert.deepEqual(await evaluate(stepTones), ['ok', 'ok', 'ok', 'ok']);
-  await until(publishLabel + " === '发布' && " + historyTop + " === '已上线' && !" + rowMeta(2) + ".includes('上线中')", 'the button, 发布记录 and the goal agreeing');
-  assert.equal(await evaluate(moving), false, 'and nothing moves');
-  assert.ok(github.reads.length - readsAtAllowance <= 3, `a publish took ${github.reads.length - readsAtAllowance} requests to GitHub`);
-  await click('[data-publish-close]');
-
-  // 34b. The page hidden while the run goes on: it reads nothing meanwhile, and shown again after the deploy it looks at
-  //      once, at the site first, however many ways the page says it is back.
-  await changeGoal();
-  const hiddenRun = timedRuns({ build: 15 });
-  await publishAll(1);
-  await until(buildDetail + " === '进行中'", 'the build under way', 20_000);
-  await setVisibility('hidden');
-  const whileHidden = [github.reads.length, liveSite.reads.length];
-  const hiddenCommit = appGitHub.head().oid;
-  await waitFor(() => hiddenRun.actions.deployed() === hiddenCommit, 'the deploy while the page is hidden', 40_000);
-  await wait(16_000);
-  assert.deepEqual([github.reads.length, liveSite.reads.length], whileHidden, 'a hidden page reads nothing');
-  assert.notEqual(await evaluate(publishTitle), '已上线');
-  await setVisibility('visible');
-  await evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })), dispatchEvent(new Event('online')), document.dispatchEvent(new Event('visibilitychange')), true");
-  await until(publishTitle + " === '已上线'", 'the publish live at once on return', 3_000);
-  assert.equal(liveSite.reads.length - whileHidden[1], 1, 'one look at the site');
-  assert.equal(github.reads.length - whileHidden[0], 0, 'and, the site saying it is live, none at GitHub');
-  await evaluate('delete document.visibilityState, delete document.hidden, true');
-  await click('[data-publish-close]');
-
-  // 34c. GitHub not answering at all: the request gives up after its time limit, the sheet says GitHub cannot be reached
-  //      and draws nothing as moving, and the deploy is seen on the site.
-  await changeGoal();
-  timedRuns({ build: 30 });
-  github.hang = true;
-  await publishAll(1);
-  await until(progressNote + " === '暂时连不上 GitHub，看不到检查和部署的进度。'", 'the sheet giving up on GitHub after the time limit', 30_000);
-  assert.ok(github.unanswered.length > 0, 'GitHub was asked and never answered');
-  assert.equal(await evaluate(moving), false);
-  await until(publishTitle + " === '已上线'", 'the publish live, seen on the site', 45_000);
-  github.hang = false;
-  for (const { requestId, sessionId } of github.unanswered.splice(0)) await send('Fetch.failRequest', { requestId, errorReason: 'Failed' }, sessionId).catch(() => {});
-  await click('[data-publish-close]');
-
-  // 34d. A later commit going live instead: this commit's run waits behind a merge's and is replaced by the next push, a
-  //      second merge, whose deploy carries it. While GitHub does not answer, the site serving that later commit is not
-  //      taken as this one live, since nothing places it after this one yet; once GitHub answers, the runs list does.
-  await changeGoal();
-  const laterRun = timedRuns({ build: 12 });
-  const earlierMerge = appGitHub.addCommit('Merge a pull request before the publish (#41)', { 'README.md': 'Before the publish\n' });
-  // Its run under way first: a run still waiting would be replaced by the publish's, as GitHub's concurrency group does.
-  await waitFor(() => laterRun.actions.list().find((run) => run.head_sha === earlierMerge.oid)?.status === 'in_progress', 'the merge\'s run under way');
-  await publishAll(1);
-  await until(buildDetail + " === '排队中'", 'the run waiting behind the merge\'s', 20_000);
-  github.hang = true;
-  const laterCommit = appGitHub.addCommit('Merge a pull request after the publish (#42)', { 'README.md': 'After the publish\n' });
-  await waitFor(() => laterRun.actions.deployed() === laterCommit.oid, 'the second merge deployed', 60_000);
-  await until(progressNote + '?.includes(' + JSON.stringify('网站已经换成 ' + laterCommit.oid.slice(0, 7)) + ')', 'the sheet noticing a commit it cannot place yet', 45_000);
-  assert.notEqual(await evaluate(publishTitle), '已上线', 'a commit not known to carry this one is not taken as live');
-  assert.equal(await evaluate(moving), false);
-  github.hang = false;
-  for (const { requestId, sessionId } of github.unanswered.splice(0)) await send('Fetch.failRequest', { requestId, errorReason: 'Failed' }, sessionId).catch(() => {});
-  await evaluate("dispatchEvent(new Event('online')), true");
-  await until(publishTitle + " === '已上线'", 'the publish live with the later merge once GitHub answers', 10_000);
-  assert.ok((await evaluate(publishLede)).startsWith('随 ' + laterCommit.oid.slice(0, 7) + ' 一起上线'), 'carried by the second merge');
-  await click('[data-publish-close]');
-
-  // 34e. A deploy that fails: the site keeps the previous version, so nothing says live; GitHub's jobs tell the run did
-  //      not go live, in three requests.
-  await changeGoal();
-  const failedRun = timedRuns({ build: 8, plan: 'deploy' });
-  const readsAtFailure = github.reads.length;
-  await publishAll(1);
-  await until(buildDetail + " === '进行中'", 'the build under way', 20_000);
-  const failedCommit = appGitHub.head().oid;
-  await wait(31_000);
-  await setVisibility('visible');
-  await until(publishTitle + " === '检查没有通过，网站还是上一版'", 'the failed deploy', 15_000);
-  assert.deepEqual(await evaluate(stepTones), ['ok', 'ok', 'bad', 'off']);
-  await wait(16_000);
-  assert.equal(await evaluate(publishTitle), '检查没有通过，网站还是上一版', 'and it stays so');
-  assert.ok(liveSite.reads.every((read) => read.commit !== failedCommit) && failedRun.actions.deployed() !== failedCommit, 'the site never served it');
-  assert.equal(github.reads.length - readsAtFailure, 3, 'the runs list, then the jobs that failed and the list again');
-  await click('[data-publish-close]');
-
-  // 34f. A reload while an undo goes live, with the hour's allowance used up: the console follows the undo again from its
-  //      record and sees it live on the site, and the sheet, the button and 发布记录 agree.
-  await changeGoal();
-  const undoRun = timedRuns({ build: 10 });
-  await publishAll(1);
-  await until(publishTitle + " === '已上线'", 'the publish to undo, live', 45_000);
-  await click('[data-publish-close]');
-  await undoNewest('undoing, then reloading');
-  await waitFor(() => newest().status === 'reverted', 'the undo committed and recorded');
-  const undoneCommit = newest().revert_sha;
-  useUp(undoRun);
-  await open('/ideas/admin/#history');
-  await until(publishLabel + "?.startsWith('发布中')", 'the undo followed again after the reload', 15_000);
-  await click('[data-publish-open]');
-  await until(publishSheetOpen + ' && ' + publishTitle + " === '正在撤回'", 'the undo\'s progress');
-  await until(publishTitle + " === '已撤回，网站已更新'", 'the undo live, seen on the site', 45_000);
-  assert.equal(undoRun.actions.deployed(), undoneCommit);
-  await until(publishLabel + " === '发布 · 1' && " + historyTop + " === '已撤回'", 'the button and 发布记录 agreeing');
-  assert.equal(await evaluate(moving), false);
-  await click('[data-publish-close]');
-  github.scenario = 'publishing';
-  github.timed = null;
-  await forget();
-  console.log('Following publishes: live seen on the site while the allowance is used up, nothing read while hidden and one look on return, no answer from GitHub, a later commit taken as live only once placed, a failed deploy never live, and a reload during an undo.');
 
   // --- 没用的小玩意 ---------------------------------------------------------------------------------------------------
   const curiositiesNotice = text('[data-curiosities-notice]');

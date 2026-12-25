@@ -28,7 +28,10 @@ import { commitLink, el, external, formatter } from './console-dom';
 export type Outcome = 'publishing' | 'checking' | 'waiting' | 'running' | 'blocked' | 'live' | 'failed' | 'cancelled' | 'silent' | 'unseen';
 type Track = {
   publishId: string; sha: string; kind: 'publish' | 'undo'; started: number; committed: number;
-  run: Run | null; outcome: Outcome; note: string; until: number; checks: number; timer?: ReturnType<typeof setTimeout>;
+  /** until is when following gives up, on the monotonic clock (mono), as are the loop's other times below. */
+  run: Run | null; outcome: Outcome; note: string; until: number; checks: number;
+  /** The next look, set exactly while one is pending; a check of an unknown outcome keeps its own here too. */
+  timer?: ReturnType<typeof setTimeout>;
   /** The commit's own run was held back by the console guard: a later run, the owner's deploy, is followed. */
   held?: boolean;
   /** The latest runs on main as last read, which tell whether a commit the site serves carries this one. */
@@ -96,6 +99,9 @@ const heldEvery = 120_000;
 const lowEvery = 180_000;
 // A look still under way after this long has hung past every time limit (each request has its own): it is dropped.
 const stuckAfter = 45_000;
+// The loop keeps its times on the monotonic clock the timers run on, so a change to the computer's time can neither make a
+// hung look seem young nor put the next look far off. GitHub's reset time and the records' times stay wall-clock times.
+const mono = () => performance.now();
 
 /** The commit message the publish function will write (content.ts's commitMessage), shown before publishing. */
 function messageFor(chosen: PendingChange[]) {
@@ -287,7 +293,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   // --- Not known yet ------------------------------------------------------------------------------------------------
   function checkOutcome(publishId: string, kind: Track['kind'], started: number) {
     clearTimeout(track?.timer);
-    track = { publishId, sha: '', kind, started, committed: 0, run: null, outcome: 'checking', note: '', until: Date.now() + 20 * 60_000, checks: 0, githubNext: 0, siteNext: 0 };
+    track = { publishId, sha: '', kind, started, committed: 0, run: null, outcome: 'checking', note: '', until: mono() + 20 * 60_000, checks: 0, githubNext: 0, siteNext: 0 };
     renderProgress();
     track.timer = setTimeout(() => void checkOnce(), checkWaits[0]);
   }
@@ -317,7 +323,7 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
         options.changed();
         return;
       }
-      if (Date.now() > t.until) {
+      if (mono() > t.until) {
         t.outcome = 'silent';
         t.note = '很久没有核对出结果。发布记录里会继续显示「结果还不确定」，重新打开控制台时会再核对。';
       } else {
@@ -369,12 +375,21 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
   // --- Progress -----------------------------------------------------------------------------------------------------
   function follow(publishId: string, sha: string, kind: Track['kind'], started = Date.now(), note = '', delay = firstLook) {
     clearTimeout(track?.timer);
-    const first = Date.now() + delay;
-    const t: Track = { publishId, sha, kind, started, committed: Date.now(), run: null, outcome: 'waiting', note, until: Date.now() + 20 * 60_000, checks: 0, githubNext: first, siteNext: first };
+    const first = mono() + delay;
+    const t: Track = { publishId, sha, kind, started, committed: Date.now(), run: null, outcome: 'waiting', note, until: mono() + 20 * 60_000, checks: 0, githubNext: first, siteNext: first };
     track = t;
     outcomes.set(sha, 'waiting');
     renderProgress();
-    t.timer = setTimeout(() => void look(t), delay);
+    again(t, delay);
+  }
+
+  /** The next look of `t` in `ms`, in place of any pending one: t.timer is set exactly while a look is pending. */
+  function again(t: Track, ms: number) {
+    clearTimeout(t.timer);
+    t.timer = setTimeout(() => {
+      t.timer = undefined;
+      void look(t);
+    }, Math.max(0, ms));
   }
 
   const following = (t: Track) => !final(t.outcome) && t.outcome !== 'publishing' && t.outcome !== 'checking';
@@ -390,18 +405,28 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
    * not be reached is asked again at once; one that refused for the hour, only once the hour is over).
    */
   async function look(t: Track, waking = false) {
-    if (track !== t || stopped || !following(t) || (t.looking && Date.now() - (t.lookedAt ?? 0) < stuckAfter)) return;
+    if (track !== t || stopped || !following(t)) return;
+    if (t.looking) {
+      // Another look is under way, and schedules the next when it ends. Should it hang past every time limit, the next
+      // look starts once it is stale: whatever woke this one, and however early, a look is left pending.
+      const age = mono() - (t.lookedAt ?? 0);
+      if (age < stuckAfter) {
+        if (t.timer === undefined) again(t, Math.max(1000, stuckAfter - age));
+        return;
+      }
+    }
     clearTimeout(t.timer);
+    t.timer = undefined;
     if (document.visibilityState === 'hidden') return;
     const turn = t.looking = (t.turns ?? 0) + 1;
     t.turns = turn;
-    t.lookedAt = Date.now();
+    t.lookedAt = mono();
     // Should anything in this look never end, the next look starts anyway, and this one is dropped when it does.
-    t.timer = setTimeout(() => void look(t), stuckAfter);
+    again(t, stuckAfter);
     const current = () => track === t && t.looking === turn;
     try {
-      if (live && Date.now() >= (waking ? (t.siteAt ?? 0) + 5000 : t.siteNext)) {
-        t.siteAt = Date.now();
+      if (live && mono() >= (waking ? (t.siteAt ?? -Infinity) + 5000 : t.siteNext)) {
+        t.siteAt = mono();
         t.siteNext = t.siteAt + siteEvery;
         let site: string | null | undefined;
         try {
@@ -417,13 +442,13 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
         }
         decide(t);
       }
-      const due = waking ? Math.min(t.githubNext, t.blind && t.blind.kind !== 'rate-limited' ? 0 : (t.readAt ?? 0) + 30_000) : t.githubNext;
-      if (following(t) && (Date.now() >= due || (unexplained(t) && !t.blind && Date.now() >= (t.readAt ?? 0) + 30_000))) {
+      const due = waking ? Math.min(t.githubNext, t.blind && t.blind.kind !== 'rate-limited' ? -Infinity : (t.readAt ?? -Infinity) + 30_000) : t.githubNext;
+      if (following(t) && (mono() >= due || (unexplained(t) && !t.blind && mono() >= (t.readAt ?? -Infinity) + 30_000))) {
         const blocked = blockedUntil();
         if (Date.now() < blocked) {
           // Another tab, or the overview, was told the hour's allowance is used up: nothing is asked until it resets.
           t.blind = { kind: 'rate-limited', reset: blocked };
-          t.githubNext = blocked + 5000;
+          t.githubNext = mono() + blocked - Date.now() + 5000;
         } else await readRun(t, current);
         if (!current()) return;
         decide(t);
@@ -433,18 +458,19 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
     }
     if (track !== t) return;
     clearTimeout(t.timer);
-    if (!final(t.outcome) && Date.now() > t.until) t.outcome = 'silent';
+    t.timer = undefined;
+    if (!final(t.outcome) && mono() > t.until) t.outcome = 'silent';
     outcomes.set(t.sha, t.outcome);
     if (view === 'progress' && sheet.open) renderProgress();
     updateButton();
     options.changed();
     if (final(t.outcome)) options.ended?.();
-    else t.timer = setTimeout(() => void look(t), Math.max(1000, Math.min(live ? t.siteNext : Infinity, t.githubNext) - Date.now()));
+    else again(t, Math.max(1000, Math.min(live ? t.siteNext : Infinity, t.githubNext) - mono()));
   }
 
   /** One request to GitHub as a rule: the followed run's jobs while it is under way, otherwise the runs list. */
   async function readRun(t: Track, current: () => boolean) {
-    t.readAt = Date.now();
+    t.readAt = mono();
     const list = !t.run || t.run.status !== 'in_progress' || (!!t.held && t.run.sha === t.sha) || unexplained(t);
     try {
       const reading = await readProgress(repo, t.sha, { held: t.held, known: list ? null : t.run });
@@ -465,14 +491,14 @@ export function startPublishSheet(root: HTMLElement, publishing: Publishing, opt
       t.run = run;
       if (t.note && !t.note.startsWith(p.failed.record_failed)) t.note = '';
       const low = reading.remaining !== null && reading.remaining <= 10;
-      t.githubNext = Date.now() + (low ? lowEvery : !run ? findEvery : t.held && run.sha === t.sha ? heldEvery : githubEvery);
+      t.githubNext = mono() + (low ? lowEvery : !run ? findEvery : t.held && run.sha === t.sha ? heldEvery : githubEvery);
       if (low) t.note = p.unseen.low(reading.remaining!);
     } catch (error) {
       if (!current()) return;
       const failure: ReadError = (error as ReadError)?.kind ? error as ReadError : { kind: 'offline' };
       t.blind = failure;
       // Refused for the hour: asked again once it is over. Unreachable: in a minute, or at once when the page comes back.
-      t.githubNext = failure.kind === 'rate-limited' ? (failure.reset ?? Date.now() + githubEvery) + 5000 : Date.now() + githubEvery;
+      t.githubNext = mono() + (failure.kind === 'rate-limited' ? Math.max(0, (failure.reset ?? Date.now() + githubEvery) - Date.now()) + 5000 : githubEvery);
     }
   }
 

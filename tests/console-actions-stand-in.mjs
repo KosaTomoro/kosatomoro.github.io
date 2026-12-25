@@ -1,5 +1,5 @@
 // A stand-in for GitHub Actions' runs of "Check and deploy blog" on main as time passes, and for the anonymous hour's
-// allowance, for scripts/test-browser.mjs: the console follows a publish's commit through runs that take their time.
+// allowance, for scripts/test-browser-follow.mjs: the console follows a publish's commit through runs that take their time.
 //
 // Every commit on main gets a run a moment after it lands. Runs share deploy.yml's concurrency group (pages-main, never
 // cancelling a run under way): a run waits for the one before it to end, and a run still waiting is replaced by a newer
