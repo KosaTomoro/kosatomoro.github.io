@@ -262,7 +262,8 @@ test('Mac program, loopback login, real keychain code, real publishing handler a
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const state = { rotations: 0, revokes: 0, owner: false, publicReads: 0 };
+  // What the stand-ins count, and the faults a test switches on.
+  const state = { rotations: 0, revokes: 0, owner: false, publicReads: 0, redirect: false, revoked: false };
   const { route, github, db } = mockService(t, origin, state);
   server.on('request', async (req, res) => {
     const chunks = [];
