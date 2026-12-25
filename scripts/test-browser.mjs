@@ -535,6 +535,7 @@ try {
   // Uncaught exceptions in the page, and its requests to the Supabase stand-in still waiting for an answer, reported
   // with any wait that times out.
   const pageErrors = [];
+  const dialogs = [];
   const inFlight = new Map();
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
@@ -571,6 +572,12 @@ try {
     if (message.method === 'Runtime.exceptionThrown') {
       const details = message.params.exceptionDetails;
       pageErrors.push(details.exception?.description?.split('\n')[0] ?? details.text);
+    }
+    // A native dialog (a page left with unsaved text raises one) would hold every later command: it is answered, and
+    // open() fails on it.
+    if (message.method === 'Page.javascriptDialogOpening') {
+      dialogs.push(`${message.params.type}: ${message.params.message}`);
+      void send('Page.handleJavaScriptDialog', { accept: true }, message.sessionId);
     }
     if (message.method === 'Page.backForwardCacheNotUsed') {
       notCached.push(message.params.notRestoredExplanations.map((reason) => reason.reason).join(', '));
@@ -614,12 +621,14 @@ try {
   }
   // Waits until the new document has replaced the old one, so a check never reads the page being left.
   async function open(path) {
+    const asked = dialogs.length;
     // Only the hash differing would be a same-document navigation, which keeps the old document: go through a blank
     // page first, so the console loads afresh.
     if (path.includes('#')) await send('Page.navigate', { url: 'about:blank' });
     await evaluate('window.leaving = true').catch(() => {});
     await send('Page.navigate', { url: site + path });
     await until('window.leaving !== true', `${path} to replace the previous page`);
+    assert.deepEqual(dialogs.slice(asked), [], `leaving the page for ${path} asked first: it held text not saved yet`);
   }
   const shown = (selector) => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && !el.closest('[hidden]'); })()`;
   const text = (selector) => `document.querySelector(${JSON.stringify(selector)})?.textContent.trim()`;
@@ -2372,7 +2381,7 @@ try {
   await until(text('[data-article-error="body.en"]') + "?.includes('中文有 1 个二三级标题，英文有 0 个')", 'the headings must match');
   await type('#article-body-en', 'A first paragraph with **bold**.\n\n## A heading\n\nText.');
   await click('[data-article-tabs] [value="settings"]');
-  await until(shown('[data-article-tag-names]') + " && document.querySelector('[data-article-tag-name]').dataset.tagName === '新标签'", 'the new tag asks for its English name');
+  await until(shown('[data-article-tag-names]') + " && [...document.querySelectorAll('[data-article-tag-names] [data-tag-name]')].map((row) => row.dataset.tagName).join() === '新标签'", 'the new tag asks for its English name');
   await type('[data-tag-name="新标签"] [data-tag-input="name"]', 'New tag');
   await type('[data-tag-name="新标签"] [data-tag-input="slug"]', 'new-tag');
   await until(articlePublishable + ' && ' + articleSaved, 'publishable and saved', 8_000);
@@ -2407,14 +2416,19 @@ try {
   await type('#article-body-zh', (await value('#article-body-zh')).replace('正文。', '这台设备写的正文。'));
   await until(text('[data-article-alert-text]') + " === '这份草稿在别处更新过（另一个标签页或设备）。' && " + shown('[data-article-load]'), 'the stale revision refused', 8_000);
   assert.ok(consoleDatabase.uploads.has(imageUpload()), 'the upload stays: the draft in the database still names it');
+  assert.equal(await evaluate(leavingAsks), true, 'the text this save could not keep makes leaving the page ask');
   await click('[data-article-load]');
   await until("document.querySelector('[data-article-sheet]').open && document.querySelector('#article-body-zh').value.includes('另一台设备写的正文。')", 'the other device\'s version loaded', 10_000);
+  assert.equal(await evaluate(leavingAsks), false, 'the other device\'s version in its place, leaving asks nothing');
 
   // 55. The preview: the article page's own component and styles in a frame that runs no script, filled with the
   //     screen's article: the title, the contents, the body with the new image shown from the bucket, the tags; in
   //     both languages and at each width; nothing the page's policy refuses.
   await evaluate("window.violations = []; document.addEventListener('securitypolicyviolation', (event) => window.violations.push(event.violatedDirective + ' ' + event.blockedURI), true)");
-  await click('[data-article-preview]');
+  // Opened with a click Chrome counts as the owner's own: a dialog opened without one shares the sheet's close request,
+  // and one Escape would close both.
+  const box = await evaluate("(() => { const button = document.querySelector('[data-article-preview]'); button.scrollIntoView({ block: 'center' }); const rect = button.getBoundingClientRect(); return [rect.x + rect.width / 2, rect.y + rect.height / 2]; })()");
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: box[0], y: box[1], button: 'left', clickCount: 1 });
   const articleFrame = "document.querySelector('[data-article-preview-frame]')?.contentDocument";
   const inArticleFrame = (expression) => evaluate(`(() => { const doc = ${articleFrame}; return ${expression}; })()`);
   await until(`(() => { const doc = ${articleFrame}; return !!doc?.querySelector('.prose img')?.src?.startsWith('data:image/webp'); })()`, 'the preview with the new image', 15_000);
@@ -2426,9 +2440,8 @@ try {
   assert.equal(await inArticleFrame("[...doc.querySelectorAll('.post-tags a')].map((tag) => tag.textContent).join()"), '#fixture-tag,#New tag', 'the tags\' English names');
   await click('[data-article-preview-width] [value="390"]');
   await until("document.querySelector('[data-article-preview-frame]')?.style.width === '390px'", 'the phone width');
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
-  await until("!document.querySelector('[data-article-preview-sheet]').open && document.activeElement === document.querySelector('[data-article-preview]')", 'Escape closes the preview, the focus on 预览');
+  for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until("!document.querySelector('[data-article-preview-sheet]').open && document.querySelector('[data-article-sheet]').open && document.activeElement === document.querySelector('[data-article-preview]')", 'Escape closes the preview alone, the focus back on 预览');
   assert.deepEqual(await evaluate('window.violations'), [], 'nothing refused by the page\'s policy');
 
   // 56. Publishing the new article: one commit with both files, the image and the tag's English name; followed to live;

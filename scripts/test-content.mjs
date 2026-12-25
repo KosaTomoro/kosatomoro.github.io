@@ -25,7 +25,7 @@ const astroBuild = () => spawnSync(process.execPath, ['node_modules/astro/bin/as
 // whatever the content is, an empty site included. The publish function's and the console guard's tests read no
 // content, and this copy holds neither the function nor the workflow; the article rules' tests read the real article
 // and the build's own script; npm test runs them once.
-const siteless = new Set(['console-publish.test.mjs', 'console-guard.test.mjs', 'article-markdown.test.mjs']);
+const siteless = new Set(['console-publish.test.mjs', 'console-guard.test.mjs', 'console-guard-images.test.mjs', 'console-guard-articles.test.mjs', 'article-markdown.test.mjs']);
 const artifactTests = (label) => {
   const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs') && !siteless.has(name)).map((name) => join('tests', name));
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });
@@ -355,12 +355,15 @@ try {
     for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }
   };
   {
-  // --- An article published from the console, then built ----------------------------------------------------------
+  // --- An article published from the console, then built with the longest content the rules allow ------------------
   // The publish function itself (supabase/functions/console-publish, from this checkout) on stand-ins for Supabase and
   // GitHub, whose main starts as this site's files: one publish adds an article with every construct, images of each
   // type, an English version and a new tag's English name, takes another article offline and deletes one that is
-  // offline already. Its commit's files are then built: the new article reaches every list, page, feed, index and
-  // structured data; the two others reach none.
+  // offline already. Its commit's files are then built beside the longest content the rules allow (one build for
+  // both): three articles with every text at its limit in both languages (bodies of 60,000 and 120,000 characters),
+  // the profile at every limit and a hundred goals with the longest titles and descriptions, in four-byte characters
+  // drawn at random, which compress worst. The artifact tests, budgets and ceilings included, must pass; the new
+  // article reaches every list, page, feed, index and structured data; the two others reach none.
   resetArticles();
   const article = (slug, { draft = false, title = slug, tags = '[fixture-tag]', category = '技术', date = '2026-03-01', body = `${slug} body.` } = {}) =>
     `---\ntitle: "${title}"\ndescription: "Integration fixture"\ndate: "${date}"\ncategory: ${category}\ntags: ${tags}\ndraft: ${draft}\n---\n\n${body}\n`;
@@ -424,36 +427,7 @@ try {
     else { mkdirSync(dirname(join(work, path)), { recursive: true }); writeFileSync(join(work, path), value); }
   }
   assert.ok(!existsSync(join(work, 'public/images/posts/gone-post/figure.png')), 'the deleted article\'s folder went with it');
-  const afterConsole = siteBuild();
-  assert.equal(afterConsole.status, 0, afterConsole.stdout + afterConsole.stderr);
-  artifactTests('the fixture site after a publish from the console');
-  for (const [path, needle] of [
-    ['blog/index.html', 'href="/blog/console-fixture/"'], ['en/blog/index.html', 'href="/en/blog/console-fixture/"'],
-    ['blog/category/life/index.html', 'href="/blog/console-fixture/"'], ['en/blog/category/life/index.html', 'href="/en/blog/console-fixture/"'],
-    ['tags/控制台标签/index.html', 'href="/blog/console-fixture/"'], ['en/tags/console-tag/index.html', 'href="/en/blog/console-fixture/"'],
-    ['archive/index.html', 'href="/blog/console-fixture/"'], ['en/archive/index.html', 'href="/en/blog/console-fixture/"'],
-    ['rss.xml', 'https://kosatomoro.space/blog/console-fixture/'], ['en/rss.xml', 'https://kosatomoro.space/en/blog/console-fixture/'],
-    ['sitemap-0.xml', '<loc>https://kosatomoro.space/blog/console-fixture/</loc>'], ['sitemap-0.xml', '<loc>https://kosatomoro.space/en/blog/console-fixture/</loc>'],
-    ['blog/console-fixture/index.html', '"@type":"BlogPosting"'], ['en/blog/console-fixture/index.html', '"headline":"Console fixture"'],
-  ]) assert.ok(read(path).includes(needle), `${path} should show the article published from the console (${needle})`);
-  const page = read('blog/console-fixture/index.html');
-  for (const construct of ['<pre class="astro-code', '<table>', 'class="contains-task-list"', 'data-footnotes', '<h4 id=', '<del>', '<blockquote>', `src="/images/posts/console-fixture/${names.gif}"`, 'loading="lazy"']) assert.ok(page.includes(construct), `the console's article shows ${construct}`);
-  for (const type of Object.keys(names)) assert.ok(existsSync(join(work, 'dist/images/posts/console-fixture', names[type])), `its ${type} image is on the site`);
-  const index = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(index.languages['zh-cn'].page_count, 2, 'the search index holds the new article and the one kept');
-  assert.equal(index.languages.en.page_count, 1, 'and its English version');
-  for (const file of walkFiles(join(work, 'dist')).filter((name) => /\.(?:html|xml|json)$/.test(name))) {
-    const text = readFileSync(file, 'utf8');
-    for (const gone of ['linked-post', 'Soon offline', 'soon-gone', 'gone-post', 'Gone for good']) assert.ok(!text.includes(gone), `${relative(work, file)} still shows "${gone}", which went offline or was deleted`);
-  }
-
-  }
-  {
-  // --- The longest content the rules allow ---------------------------------------------------------------------------
-  // Three articles with every text at its limit in both languages (bodies of 60,000 and 120,000 characters), the
-  // profile at every limit and a hundred goals with the longest titles and descriptions: the characters are four-byte
-  // ones drawn at random, which compress worst. The artifact tests, budgets and ceilings included, must pass.
-  resetArticles();
+  // The longest content the rules allow, beside it.
   let seed = 7;
   const random = (count) => Array.from({ length: count }, () => { seed = (seed * 1103515245 + 12345) % 2147483648; return String.fromCodePoint(0x20000 + (seed % 42000)); }).join('');
   // Paragraphs of 398 characters and their blank line, `count` characters in all.
@@ -464,7 +438,7 @@ try {
   };
   const longTags = Array.from({ length: 8 }, () => random(20));
   const longNames = Object.fromEntries(longTags.map((tag, index) => [tag, { name: `${'N'.repeat(28)}${String(index).padStart(2, '0')}`, slug: `long-tag-${index}` }]));
-  writeFileSync(join(work, 'src/data/tags.json'), `${JSON.stringify(longNames, null, 2)}\n`);
+  editJson(dataFile('tags'), (names) => ({ ...names, ...longNames }));
   for (const [index, slug] of ['longest-one', 'longest-two', 'longest-three'].entries()) {
     writeFileSync(blogPath(`${slug}.md`), `---\ntitle: "${random(60)}"\ndescription: "${random(140)}"\ndate: "2026-04-0${index + 1}"\ncategory: 技术\ntags:\n${longTags.map((tag) => `  - ${tag}`).join('\n')}\ndraft: false\n---\n\n${paragraphs(59_990)}\n`);
     writeFileSync(join(work, 'src/content/en', `${slug}.md`), `---\ntitle: "${random(120)}"\ndescription: "${random(300)}"\ndraft: false\n---\n\n${paragraphs(119_990)}\n`);
@@ -479,9 +453,28 @@ try {
     intro: { zh: [random(240), random(240), random(240)], en: [random(600), random(600), random(600)] },
     experience: Array.from({ length: 6 }, (_, index) => ({ start: `20${10 + index}-01`, end: `20${10 + index}-12`, company: random(40), status: random(20), role: random(60) })),
   }));
-  const longest = siteBuild();
-  assert.equal(longest.status, 0, longest.stdout + longest.stderr);
-  artifactTests('the fixture site with the longest content the rules allow');
+  const afterConsole = siteBuild();
+  assert.equal(afterConsole.status, 0, afterConsole.stdout + afterConsole.stderr);
+  artifactTests('the fixture site after a publish from the console, with the longest content the rules allow');
+  for (const [path, needle] of [
+    ['blog/index.html', 'href="/blog/console-fixture/"'], ['en/blog/index.html', 'href="/en/blog/console-fixture/"'],
+    ['blog/category/life/index.html', 'href="/blog/console-fixture/"'], ['en/blog/category/life/index.html', 'href="/en/blog/console-fixture/"'],
+    ['tags/控制台标签/index.html', 'href="/blog/console-fixture/"'], ['en/tags/console-tag/index.html', 'href="/en/blog/console-fixture/"'],
+    ['archive/index.html', 'href="/blog/console-fixture/"'], ['en/archive/index.html', 'href="/en/blog/console-fixture/"'],
+    ['rss.xml', 'https://kosatomoro.space/blog/console-fixture/'], ['en/rss.xml', 'https://kosatomoro.space/en/blog/console-fixture/'],
+    ['sitemap-0.xml', '<loc>https://kosatomoro.space/blog/console-fixture/</loc>'], ['sitemap-0.xml', '<loc>https://kosatomoro.space/en/blog/console-fixture/</loc>'],
+    ['blog/console-fixture/index.html', '"@type":"BlogPosting"'], ['en/blog/console-fixture/index.html', '"headline":"Console fixture"'],
+  ]) assert.ok(read(path).includes(needle), `${path} should show the article published from the console (${needle})`);
+  const page = read('blog/console-fixture/index.html');
+  for (const construct of ['<pre class="astro-code', '<table>', 'class="contains-task-list"', 'data-footnotes', '<h4 id=', '<del>', '<blockquote>', `src="/images/posts/console-fixture/${names.gif}"`, 'loading="lazy"']) assert.ok(page.includes(construct), `the console's article shows ${construct}`);
+  for (const type of Object.keys(names)) assert.ok(existsSync(join(work, 'dist/images/posts/console-fixture', names[type])), `its ${type} image is on the site`);
+  const index = JSON.parse(read('pagefind/pagefind-entry.json'));
+  assert.equal(index.languages['zh-cn'].page_count, 5, 'the search index holds the new article, the one kept and the three longest');
+  assert.equal(index.languages.en.page_count, 4, 'and their English versions');
+  for (const file of walkFiles(join(work, 'dist')).filter((name) => /\.(?:html|xml|json)$/.test(name))) {
+    const text = readFileSync(file, 'utf8');
+    for (const gone of ['linked-post', 'Soon offline', 'soon-gone', 'gone-post', 'Gone for good']) assert.ok(!text.includes(gone), `${relative(work, file)} still shows "${gone}", which went offline or was deleted`);
+  }
   const weigh = (path) => gzipSync(readFileSync(join(work, 'dist', path))).length;
   console.log(`The longest content: ${['blog/longest-one/index.html', 'en/blog/longest-one/index.html', 'en/list-100/index.html', 'index.html', 'zh/index.html', 'en/blog/index.html'].map((path) => `${path} ${weigh(path)} B gzip (HTML)`).join(', ')}.`);
   }

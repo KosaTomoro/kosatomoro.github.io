@@ -348,7 +348,10 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   async function openArticle(slug: string | null) {
     if (session && (session.dirty || session.saving)) await flush();
     clearTimeout(session?.timer);
+    // The session's text goes (a conflicted draft's included, once 载入最新 or another article replaces it), and with
+    // it the question before leaving the page.
     session = null;
+    options.changed();
     alertBox.hidden = true;
     say(imageStatus, '');
     chooseTab('zh');
@@ -394,6 +397,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     fill(session);
     renderState();
     checkSoon(0);
+    options.changed();
   }
 
   /** The uploads an article names: posts/<slug>/<name> for each image of its own not on main yet. */
