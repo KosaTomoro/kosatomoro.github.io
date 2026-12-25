@@ -191,10 +191,13 @@ export const lossChecks = [
     await c.until("!!document.querySelector('[data-article-list] li[data-article-kept]')", 'it has a row of its own');
     await c.click('[data-article-list] li[data-article-kept] .console-item-open');
     await c.until(`${sheetOpen} && document.activeElement === document.querySelector('#article-slug')`, 'its row opens it at the address');
+    // Closed while that first save is on its way: the list catches up once it lands.
+    c.holds.push({ match: saving, ms: 1500 });
     await c.type('#article-slug', 'addressed-later');
-    await c.waitFor(() => draftOf(c, 'addressed-later')?.data.zh.includes('还没填地址时写的正文。'), 'saved once it has an address');
+    await c.evaluate('new Promise((done) => setTimeout(done, 2300))');
     await close(c);
-    await c.until("!document.querySelector('[data-article-list] li[data-article-kept]')", 'and no longer a row apart');
+    await c.waitFor(() => draftOf(c, 'addressed-later')?.data.zh.includes('还没填地址时写的正文。'), 'saved once it has an address');
+    await c.until(`!document.querySelector('[data-article-list] li[data-article-kept]') && !!${listed('addressed-later')} && !${listed('addressed-later')}.textContent.includes('有改动还没存上')`, 'and then a row like any other', 5000);
   }],
 
   ['an article that loads late does not replace the one opened after it', async (c) => {
@@ -230,6 +233,19 @@ export const lossChecks = [
     await openList(c);
     await c.until(`document.querySelector('#console-publish-article-browser-fixture')?.closest('li').querySelector('small').textContent.startsWith('✓')`, 'the link is fine now', 8_000);
     await closeList(c);
+  }],
+
+  ['publishing right after ticking 更新于 takes the tick with it', async (c) => {
+    await openRow(c, 'browser-fixture');
+    await c.type(bodyField, `${await c.value(bodyField)}\n更新于要跟着这次发布。`);
+    await saved(c);
+    await close(c);
+    await openList(c);
+    c.holds.push({ match: saving, ms: 1500 });
+    await c.evaluate("document.querySelector('[data-publish-updated=\"browser-fixture\"]').click()");
+    await publishChosen(c);
+    await c.waitFor(() => !!committed(c, 'browser-fixture')?.includes('更新于要跟着这次发布。'), 'published', 20_000);
+    assert.match(committed(c, 'browser-fixture'), /^updated: "\d{4}-\d{2}-\d{2}"$/m, 'with the date ticked just before');
   }],
 
   ['publishing right after typing sends the newest text', async (c) => {

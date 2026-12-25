@@ -803,8 +803,10 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
         s.due = false;
         if (wanted) void save(s);
       } else if (s.failed && wanted) s.timer = setTimeout(() => void save(s), 5000);
+      if (!holdsText(s)) parked.delete(s);
       if (session === s) renderState();
-      if (!holdsText(s) && parked.delete(s)) render();
+      // Off the screen or closed, the list marks what is not saved: it is drawn again once this save has ended.
+      if (session !== s || !sheet.open) render();
       options.changed();
     });
     return s.saving;
@@ -817,6 +819,31 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     while (s.saving || (s.dirty && !s.conflict && s.slug && !slugError(s))) {
       await save(s);
       if (s.failed || s.conflict) return;
+    }
+  }
+
+  let marking: Promise<unknown> = Promise.resolve();
+  /** 标记为内容更新, ticked or cleared in the publish list: the draft saved with today's date, or the one before. */
+  async function markUpdatedNow(slug: string, on: boolean) {
+    const draft = draftOf(slug);
+    const summary = summaryOf(slug);
+    if (!draft || !summary || !draft.data.zh) return;
+    const open = [session, ...parked].find((s) => !!s && !neverSaved(s) && s.slug === slug) ?? null;
+    if (open) await flush(open);
+    if (holdsText(open)) return;
+    const latest = draftOf(slug);
+    if (!latest || !latest.data.zh) return;
+    const file = parsed(latest.data.zh);
+    if (!file) return;
+    const value = on ? today(options.timeZone) : summary.zh?.updated ?? null;
+    const zh = setZhFields(file, { updated: value }, file.body);
+    const data = { ...latest.data, zh };
+    const result = await publishing.save<ArticleData>({ id: latest.id, kind: 'article', key: slug, data, base: null, revision: latest.revision });
+    if (result.ok && session?.slug === slug && session.draftId === latest.id) {
+      session.revision = result.draft.revision;
+      session.working = data;
+      fill(session);
+      renderState();
     }
   }
 
@@ -1484,30 +1511,15 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       if (!zh || zhFields(zh).fields.draft) return { shown: false, checked: false };
       return { shown: true, checked: zhFields(zh).fields.updated === today(options.timeZone) && summary.zh?.updated !== today(options.timeZone) };
     },
-    async markUpdated(slug: string, on: boolean) {
-      const draft = draftOf(slug);
-      const summary = summaryOf(slug);
-      if (!draft || !summary || !draft.data.zh) return;
-      const open = [session, ...parked].find((s) => !!s && !neverSaved(s) && s.slug === slug) ?? null;
-      if (open) await flush(open);
-      if (holdsText(open)) return;
-      const latest = draftOf(slug);
-      if (!latest || !latest.data.zh) return;
-      const file = parsed(latest.data.zh);
-      if (!file) return;
-      const value = on ? today(options.timeZone) : summary.zh?.updated ?? null;
-      const zh = setZhFields(file, { updated: value }, file.body);
-      const data = { ...latest.data, zh };
-      const result = await publishing.save<ArticleData>({ id: latest.id, kind: 'article', key: slug, data, base: null, revision: latest.revision });
-      if (result.ok && session?.slug === slug && session.draftId === latest.id) {
-        session.revision = result.draft.revision;
-        session.working = data;
-        fill(session);
-        renderState();
-      }
+    // Saved outside any session, one tick after another; flush() waits for it, so a publish pressed at once takes it.
+    markUpdated(slug: string, on: boolean) {
+      const run = marking.then(() => markUpdatedNow(slug, on));
+      marking = run.catch(() => {});
+      return run;
     },
     unsaved: () => holdsText(session) || parked.size > 0,
     flush: async () => {
+      await marking;
       await flush(session);
       for (const s of [...parked]) await flush(s);
     },
