@@ -1,7 +1,8 @@
 // 放弃修改 and the console's own clean-up of drafts, in List100, 没用的小玩意, 关于 and 文章: a draft is gone when the
 // console says so, and one that could not be removed is said to be there. Each check runs on a fresh page with no drafts.
 // scripts/test-browser-articles.mjs runs them after the flush checks; `c` is that group's page and stand-ins, and
-// `c.holds` delays or fails the console's requests to Supabase: { match(path, body), ms, fail }.
+// `c.holds` delays or fails the console's requests to Supabase: { match(path, body), ms, fail }. The page has the clock
+// of tests/browser-clock.mjs, so nothing waits out the two seconds before an autosave or the five before a retry.
 import assert from 'node:assert/strict';
 
 const saving = (path) => path.endsWith('/rpc/save_console_draft');
@@ -9,6 +10,12 @@ const deleting = (path) => path.endsWith('/rpc/delete_console_draft');
 const onMain = (c, file) => JSON.parse(c.appGitHub.head().tree.get(`src/data/${file}`));
 const draftOf = (c, item) => c.consoleDatabase.drafts.find((draft) => draft.kind === item.kind && draft.item_key === item.key && !draft.deleted_at);
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const warp = (c, ms) => c.evaluate(`window.__clock.warp(${ms})`);
+/** Types, and lets the autosave's pause pass. */
+async function typeAndSave(c, selector, value) {
+  await c.type(selector, value);
+  await warp(c, 2100);
+}
 
 const failed = '没有成功：这份草稿还在。检查网络后再试一次。';
 const left = '别处（另一个标签页或设备）还存着这一项的一份草稿，现在显示的就是它。要放弃，请再点一次「放弃修改」。';
@@ -71,7 +78,7 @@ export const discardChecks = [
     const [first, last] = ['存上的', '紧接着写的'].map((words) => `${item.words}，${words}`);
     await fresh(c, item);
     await openItem(c, item);
-    await c.type(item.field, first);
+    await typeAndSave(c, item.field, first);
     await c.waitFor(() => item.text(draftOf(c, item)) === first, 'the first version saved', 10_000);
     c.holds.push({ match: deleting, fail: true });
     // Typed and discarded at once, before its autosave.
@@ -90,7 +97,7 @@ export const discardChecks = [
     const [first, later] = ['存上的', '删除还没回音时写的'].map((words) => `${item.words}，${words}`);
     await fresh(c, item);
     await openItem(c, item);
-    await c.type(item.field, first);
+    await typeAndSave(c, item.field, first);
     await c.waitFor(() => item.text(draftOf(c, item)) === first, 'saved', 10_000);
     c.holds.push({ match: deleting, ms: 1500, fail: true });
     await discard(c, item);
@@ -107,7 +114,7 @@ export const discardChecks = [
 
   ['关于: a delete whose answer is lost is still a discard', async (c) => {
     await fresh(c, profile);
-    await c.type(profile.field, `${profile.words}，要放弃的`);
+    await typeAndSave(c, profile.field, `${profile.words}，要放弃的`);
     await c.waitFor(() => !!draftOf(c, profile), 'saved', 10_000);
     // The database removes it; the page hears nothing.
     c.holds.push({ match: (path, body) => deleting(path) && c.consoleDatabase.rpc('delete_console_draft', JSON.parse(body)).status < 300, fail: true });
@@ -123,7 +130,7 @@ export const discardChecks = [
     c.holds.push({
       match: (path, body) => saving(path) && c.consoleDatabase.rpc('save_console_draft', JSON.parse(body)).status === 200 && ++saved > 0, fail: true,
     });
-    await c.type(item.field, `${item.words}，没有回音`);
+    await typeAndSave(c, item.field, `${item.words}，没有回音`);
     await c.waitFor(() => saved > 0, 'saved, unheard', 10_000);
     await discard(c, item);
     await shows(c, item, mainText(c, item));
@@ -135,7 +142,7 @@ export const discardChecks = [
     await fresh(c, item);
     await openItem(c, item);
     elsewhere(c, item, theirs);
-    await c.type(item.field, `${item.words}，这里写的`);
+    await typeAndSave(c, item.field, `${item.words}，这里写的`);
     await c.until(`!!document.querySelector('${item.alert}').textContent && !document.querySelector('${item.alert}').closest('[hidden]')`, 'the conflict', 10_000);
     await discard(c, item);
     await says(c, item.alert, left);
@@ -151,12 +158,13 @@ export const discardChecks = [
     await openItem(c, item);
     let held = 0;
     c.holds.push({ match: (path) => saving(path) && ++held === 1, ms: 1500, fail: true });
-    await c.type(item.field, `${item.words}，打错的`);
+    await typeAndSave(c, item.field, `${item.words}，打错的`);
     await c.waitFor(() => held > 0, 'the save under way', 10_000);
     await discard(c, item);
     await shows(c, item, mainText(c, item));
-    // A failed save is tried again five seconds later.
-    await wait(6000);
+    // A failed save is tried again five seconds later: that time passes, and a retry would reach the database.
+    await warp(c, 5100);
+    await wait(500);
     assert.equal(draftOf(c, item), undefined, 'nothing saved again');
   }]),
 
@@ -182,7 +190,7 @@ export const discardChecks = [
     await c.click('[data-article-add]');
     await c.until("document.querySelector('[data-article-sheet]').open", 'a new article');
     await c.type('#article-slug', 'discard-me');
-    await c.type('#article-title-zh', '要删掉的草稿');
+    await typeAndSave(c, '#article-title-zh', '要删掉的草稿');
     const draft = () => c.consoleDatabase.drafts.find((row) => row.item_key === 'discard-me' && !row.deleted_at);
     await c.waitFor(() => !!draft(), 'saved', 10_000);
     c.holds.push({ match: deleting, fail: true });

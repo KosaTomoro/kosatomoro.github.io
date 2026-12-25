@@ -16,6 +16,7 @@ import {
 } from '../tests/browser-kit.mjs';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
 import { freshPage, lossChecks } from '../tests/article-loss-checks.mjs';
+import { clockScript } from '../tests/browser-clock.mjs';
 import { discardChecks } from '../tests/editor-discard-checks.mjs';
 import { flushChecks } from '../tests/editor-flush-checks.mjs';
 
@@ -503,6 +504,7 @@ try {
   }
 
   // 12. 放弃修改 and the console's own clean-up, in every editor (tests/editor-discard-checks.mjs), each on a fresh page.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: clockScript(Date.now()) });
   for (const [label, check] of discardChecks) {
     await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
   }
