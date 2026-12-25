@@ -57,7 +57,7 @@ const errors = {
   youtube_no_thumbnail: '拿不到 YouTube 缩略图，请确认链接，或用 image 给一张封面图。',
   youtube_unreachable: '连不上 YouTube，稍后重试，或用 image 给封面并自己填中文标题。',
   version_required: '这一项已经存在，编辑要带 get 返回的 version。', base_conflict: '线上内容已经变了，重新 get 再改。',
-  request_conflict: '这个编号已经用于另一份内容。改内容请换一个新编号。',
+  request_conflict: '这个编号已经用于另一份内容。改内容请换一个新编号；如果控制台里还留着旧草稿，要先请主人丢弃。',
   draft_conflict: '控制台里已经有这一项的草稿，命令行不会覆盖或代发。请主人在控制台发布或放弃那份草稿后再试。',
   published_original_locked: '已发布灵感的中文原文不能改，只能改英文。', no_changes: '内容和线上一样，没有需要发布的改动。',
   not_found: '找不到这一项。', item_offline: '这一项已下线，第一版只能在控制台处理。', idea_conflict: '线上的灵感内容和这次要发布的不一致。',

@@ -302,3 +302,17 @@ test('a source the raw host fails to serve is read through the API, and nothing 
   const refused = await tracker(receipt)();
   assert.deepEqual([refused.ok, refused.state], [false, 'live_unconfirmed']);
 });
+
+test('a failed attempt is not mistaken for the answer to a retry that got none', async () => {
+  const old = { id, status: 'failed', reason: 'github_unavailable', items: [], updated_at: '2026-12-25T00:00:00Z' };
+  const retry = later => execute(['publish', 'list100', id, '--wait', '0'], () => input, async request => {
+    if (request.op === 'status') return status;
+    if (request.op === 'receipt') return later.sent ? later.record : old;
+    if (request.op === 'submit') { later.sent = true; throw staged('network', 'request'); }
+    return null;
+  });
+  const unheard = await retry({ record: old });
+  assert.deepEqual([unheard.ok, unheard.state, exitCode(unheard)], [false, 'outcome_unknown', 5]);
+  const again = await retry({ record: { ...old, updated_at: '2026-12-25T00:01:00Z' } });
+  assert.deepEqual([again.error, again.reason], ['publish_failed', 'github_unavailable']);
+});

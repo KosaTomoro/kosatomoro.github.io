@@ -131,6 +131,8 @@ async function startPublish(command, call, kind, id, raw, trace) {
     trace.sent = true;
   }
   let expected;
+  // The record of an earlier failed attempt, if this one's answer is lost: it says nothing about this attempt.
+  let stale;
   if (command !== 'status') {
     trace.step = 'check';
     requireInput(object(raw) && object(raw.item), 'invalid_item');
@@ -155,10 +157,12 @@ async function startPublish(command, call, kind, id, raw, trace) {
     if (unsent) {
       trace.step = 'upload';
       for (const upload of uploads) await call({ op: 'upload', ...upload });
+      const before = record?.updated_at;
       try {
         // Lost answer: the request may have committed. Only read and settle from
         // here on. A retry must reuse the original id.
         record = receipt(await send(call, { op: 'submit', id, ...item }, trace));
+        if (!record) stale = before;
       } catch (error) {
         if (error.stage !== 'session') {
           const draft = await call({ op: 'draftState', id }).catch(() => null);
@@ -175,6 +179,10 @@ async function startPublish(command, call, kind, id, raw, trace) {
     if (!record) {
       const draft = await call({ op: 'draftState', id });
       return draft?.kind === kind ? { ...phase('draft_saved'), draft: 'left_in_console' } : phase('outcome_unknown');
+    }
+    if (record.status === 'failed' && stale && record.updated_at === stale) {
+      record = null;
+      return phase('outcome_unknown');
     }
     if (record.status === 'unknown' ||
       (record.status === 'publishing' && Date.now() - Date.parse(record.updated_at) > 180_000)) {
