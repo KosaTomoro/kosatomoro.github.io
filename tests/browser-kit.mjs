@@ -283,6 +283,9 @@ export async function startChrome(profile) {
         browser.kill();
         await Promise.race([exited, wait(5_000)]);
       }
+      // Chrome's helpers (its crash handler, on macOS Google's updater too) inherit its stderr and can outlive it by minutes:
+      // the pipe is dropped, or this process would wait for them before it ends.
+      browser.stderr.destroy();
     },
   };
 }
