@@ -156,13 +156,25 @@ export function keyringStore({ platform = process.platform, load = () => import(
     }
     return entry;
   }
-  // A keyring waiting to be unlocked, with nobody there to unlock it, would otherwise wait for ever.
+  // A keyring waiting to be unlocked, with nobody there to unlock it, would wait for ever, and the library's signal
+  // cancels only a call that has not started yet. So a call still unanswered after `timeout` is given up here,
+  // whatever it is doing; the command ends once it has written its answer (cli.mjs), so nothing is left waiting.
   const attempt = async action => {
     const store = await open();
+    const stop = new AbortController();
+    let timer;
+    const expired = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        stop.abort();
+        reject(new Failure('keychain_locked', 'timeout'));
+      }, timeout);
+    });
     try {
-      return await action(store, AbortSignal.timeout(timeout));
+      return await Promise.race([action(store, stop.signal), expired]);
     } catch (error) {
       throw error instanceof Failure ? error : keyringFailure(error);
+    } finally {
+      clearTimeout(timer);
     }
   };
   async function read() {

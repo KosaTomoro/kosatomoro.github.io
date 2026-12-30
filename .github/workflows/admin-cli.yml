@@ -93,3 +93,31 @@ jobs:
       - name: Every kind published through the real function into built pages
         if: matrix.node == 24
         run: node --test tests/admin-flow.mjs
+
+  # On a Node older than it supports, the installed command answers with one JSON line saying what to install.
+  older-node:
+    name: ubuntu-latest, Node 20 (unsupported)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/admin/pack.mjs --out "$RUNNER_TEMP/packed"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - name: Install and run on Node 20
+        run: |
+          node --version
+          npm install --global --prefix "$RUNNER_TEMP/prefix" --no-audit --no-fund "$RUNNER_TEMP"/packed/kosa-admin-*.tgz
+          set +e
+          answer=$("$RUNNER_TEMP/prefix/bin/kosa-admin" whoami)
+          status=$?
+          set -e
+          echo "$answer"
+          test "$status" = 2
+          echo "$answer" | node -e 'const a = JSON.parse(require("fs").readFileSync(0, "utf8")); if (a.error !== "node_unsupported" || !/22\.12\.0/.test(a.message) || a.node !== process.version) process.exit(1)'

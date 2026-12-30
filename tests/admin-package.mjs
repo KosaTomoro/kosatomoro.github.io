@@ -94,9 +94,11 @@ test('the packed command line, installed with npm, signs in, publishes and signs
   await t.test('the command answers before anyone signs in, without the repository', async () => {
     const shown = await command(['--version']);
     assert.deepEqual([shown.status, shown.json?.version, shown.json?.platform], [0, version, platform + '-' + process.arch], shown.stdout + shown.stderr);
+    // Not signed in. Where the system store cannot be used, it says that instead, naming the owner's choice of a file.
     const who = await command(['whoami']);
     assert.equal(who.status, 3, who.stdout + who.stderr);
-    assert.equal(who.json.error, 'login_required', who.stdout);
+    assert.equal(who.json.error, fileChoice ? 'keychain_unavailable' : 'login_required', who.stdout);
+    if (fileChoice) assert.match(who.json.message, /kosa-admin login --store file/);
     // npm's own command file works too (a shell script, or a .cmd on Windows).
     const viaShim = platform === 'win32'
       ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', shim, 'id'], { cwd: elsewhere, env, encoding: 'utf8' })
@@ -264,8 +266,12 @@ test('the packed command line, installed with npm, signs in, publishes and signs
     const out = await command(['logout']);
     assert.deepEqual([out.status, out.json.state], [0, 'signed_out'], out.stdout);
     assert.equal(state.revokes, before + 1);
-    assert.equal((await command(['whoami'])).json.error, fileChoice ? 'keychain_unavailable' : 'login_required');
-    assert.equal((await command(['logout'])).json.state, 'signed_out');
+    const again = await command(['whoami']);
+    assert.deepEqual([again.status, again.json.error], [3, fileChoice ? 'keychain_unavailable' : 'login_required'], again.stdout);
+    // Signing out again: where the system store cannot be read, it cannot say that nothing is kept there.
+    const twice = await command(['logout']);
+    if (fileChoice) assert.deepEqual([twice.status, twice.json.error], [3, 'keychain_unavailable'], twice.stdout);
+    else assert.deepEqual([twice.status, twice.json.state], [0, 'signed_out'], twice.stdout);
     assert.ok(!existsSync(join(home, '.local', 'state', 'kosa-admin', 'session.json')), 'no session file is left');
   });
 

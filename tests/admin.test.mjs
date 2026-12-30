@@ -581,13 +581,26 @@ test('Credential Manager and the Secret Service are reached through the keyring 
     await assert.rejects(failing(code).read(), { code: expected }, code);
   }
   await assert.rejects(keyringStore({ platform: 'linux', load: async () => { throw new Error('missing'); } }).read(), { code: 'keychain_unavailable' });
-  // A keyring waiting to be unlocked with nobody to unlock it: the call gives up, as the library does on its signal.
+  // A keyring waiting to be unlocked with nobody to unlock it. The library cancels only a call that has not started,
+  // so a started one is given up by the store's own timer: this one never answers, whatever its signal says.
+  const signals = [];
   const waiting = keyringStore({ platform: 'linux', timeout: 50, load: async () => ({ AsyncEntry: class {
+    getSecret(signal) {
+      signals.push(signal);
+      return new Promise(() => {});
+    }
+  } }) });
+  const started = performance.now();
+  await assert.rejects(waiting.read(), { code: 'keychain_locked', detail: 'timeout' });
+  assert.ok(performance.now() - started < 5000);
+  assert.ok(signals.length === 1 && signals[0].aborted, 'a call still queued is cancelled as well');
+  // A call the library cancelled before it started says so as itself.
+  const queued = keyringStore({ platform: 'linux', timeout: 50, load: async () => ({ AsyncEntry: class {
     getSecret(signal) {
       return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'Cancelled' }))));
     }
   } }) });
-  await assert.rejects(waiting.read(), { code: 'keychain_locked' });
+  await assert.rejects(queued.read(), { code: 'keychain_locked' });
   secret = Buffer.from('not deflated');
   await assert.rejects(linux.read(), { code: 'session_unreadable' });
 });
