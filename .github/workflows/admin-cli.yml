@@ -1,0 +1,123 @@
+name: Test kosa-admin
+
+# The owner's command line (scripts/admin/), packed, installed with npm into an empty prefix and run without the
+# repository on macOS, Linux and Windows, with each system's real credential store (on Linux both with a Secret Service
+# and with none). Nothing here signs in for real or reaches the site: tests/admin-stand-ins.mjs answers for Supabase,
+# GitHub and the site. It deploys nothing; the release workflow calls it before attaching a package to a release.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - scripts/admin/**
+      - tests/admin*
+      - tests/fixtures/**
+      - tests/console-stand-ins.mjs
+      - tests/article-fixture.mjs
+      - src/config.ts
+      - src/lib/**
+      - supabase/functions/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/admin-cli.yml
+  push:
+    branches: [main]
+    paths:
+      - scripts/admin/**
+      - tests/admin*
+      - tests/fixtures/**
+      - tests/console-stand-ins.mjs
+      - tests/article-fixture.mjs
+      - src/config.ts
+      - src/lib/**
+      - supabase/functions/**
+      - package.json
+      - package-lock.json
+      - .github/workflows/admin-cli.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-cli-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+        node: [22, 24]
+        include:
+          - os: ubuntu-latest
+            node: 26
+    steps:
+      # Files as the repository has them, with LF line ends, on Windows too.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      # The site itself pins Node 24; the command line also runs on 22 and 26, and its tests need the same packages.
+      - run: npm ci --no-audit --no-fund
+      - name: Install a Secret Service and HEIC tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q gnome-keyring dbus-x11 libheif-examples libheif-plugin-libde265
+          # What this libheif reads: the tests expect it to turn a phone's HEIC upright.
+          heif-convert tests/fixtures/sideways.heic "$RUNNER_TEMP/sideways.png" && file "$RUNNER_TEMP/sideways.png"
+      - name: Unit tests
+        run: node --test tests/admin.test.mjs
+      - name: Packed and installed, with the Secret Service
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- sh -c 'printf fixture | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node --test tests/admin-package.mjs'
+      # No session bus at all: none named, no user bus where XDG_RUNTIME_DIR points, and no display to start one for.
+      - name: Packed and installed, on a Linux without any credential store
+        if: runner.os == 'Linux'
+        env:
+          KOSA_ADMIN_TEST_STORE: file
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-bus"
+          env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR="$RUNNER_TEMP/no-bus" node --test tests/admin-package.mjs
+      - name: Packed and installed
+        if: runner.os != 'Linux'
+        run: node --test tests/admin-package.mjs
+      # The site's build needs Node 24 (Astro), so the command line's flow through built pages runs there.
+      - name: Every kind published through the real function into built pages
+        if: matrix.node == 24
+        run: node --test tests/admin-flow.mjs
+
+  # On a Node older than it supports, the installed command answers with one JSON line saying what to install.
+  older-node:
+    name: ubuntu-latest, Node 20 (unsupported)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/admin/pack.mjs --out "$RUNNER_TEMP/packed"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - name: Install and run on Node 20
+        run: |
+          node --version
+          npm install --global --prefix "$RUNNER_TEMP/prefix" --no-audit --no-fund "$RUNNER_TEMP"/packed/kosa-admin-*.tgz
+          set +e
+          answer=$("$RUNNER_TEMP/prefix/bin/kosa-admin" whoami)
+          status=$?
+          set -e
+          echo "$answer"
+          test "$status" = 2
+          echo "$answer" | node -e 'const a = JSON.parse(require("fs").readFileSync(0, "utf8")); if (a.error !== "node_unsupported" || !/22\.12\.0/.test(a.message) || a.node !== process.version) process.exit(1)'

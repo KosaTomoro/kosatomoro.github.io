@@ -26,16 +26,23 @@ export const lost = new Set(['network', 'service_unavailable', 'rate_limited', '
 /** Exit 5: not finished. Nothing is known to have failed for good; the same id can be checked or sent again. */
 export const uncertain = new Set([...lost, 'busy', 'main_busy', 'session_busy']);
 
-const signIn = /^(login_|not_owner|session_expired|session_other_build|keychain_|already_signed_in|revocation_|callback_|browser_|project_|logout_first|use_logout|reauth_)/;
+const signIn = /^(login_|not_owner|session_expired|session_unreadable|keychain_|file_store_|already_signed_in|revocation_|callback_|browser_|project_|use_logout|reauth_)/;
 
 export function exitCode(result) {
   if (result.ok) return 0;
   if (signIn.test(result.error)) return 3;
   if (result.pending || uncertain.has(result.error)) return 5;
   if (/conflict|drafts_changed|already_exists|no_changes|not_found|version_required|superseded/.test(result.error)) return 4;
-  if (/^(invalid_|usage|unsupported|build_|mac_required|node_|install_|run_from_|command_exists|dependencies_|image_|missing_|article_|youtube_|unexpected_)/.test(result.error)) return 2;
+  if (/^(invalid_|usage|unsupported|node_|lock_|image_|missing_|article_|youtube_|update_|npm_|skills_|unexpected_)/.test(result.error)) return 2;
   return 1;
 }
+
+// Which credential store this machine has, for the messages that name it (a space before it where it follows Chinese text, as it starts with a Latin word).
+const storeName = ({ darwin: 'Mac 的钥匙串', win32: 'Windows 凭据管理器', linux: 'Linux 的 Secret Service（GNOME 钥匙串、KWallet 或 KeePassXC）' }[process.platform]
+  ?? '系统凭据库');
+const heic = process.platform === 'win32'
+  ? '这台 Windows 电脑没法转换 iPhone 的 HEIC 照片。请提供 JPEG、PNG 或 WebP：在 iPhone 上导出或共享为 JPEG（或把「设置 → 相机 → 格式」改成「兼容性最佳」），或在电脑上另存为 JPEG。'
+  : '这台电脑没法转换 iPhone 的 HEIC 照片。请提供 JPEG、PNG 或 WebP。';
 
 // What the agent tells the owner, in Chinese. Codes and paths stay as they are.
 const errors = {
@@ -63,24 +70,35 @@ const errors = {
   draft_conflict: '控制台里已经有这一项的草稿，命令行不会覆盖或代发。请主人在控制台发布或放弃那份草稿后再试。',
   published_original_locked: '已发布灵感的中文原文不能改，只能改英文。', no_changes: '内容和线上一样，没有需要发布的改动。',
   not_found: '找不到这一项。', item_offline: '这一项已下线，第一版只能在控制台处理。', idea_conflict: '线上的灵感内容和这次要发布的不一致。',
-  install_required: '这台 Mac 还没有安装，请主人在仓库里运行 ./admin install。', run_from_checkout: '请在仓库目录里运行 ./admin install。',
-  command_exists: '~/.local/bin/kosa-admin 已经是别的东西，安装停止，什么都没改。', dependencies_missing: '先在仓库里运行 npm ci。',
-  build_failed: '编译本机程序失败，需要 Xcode 命令行工具。', mac_required: '只能在 macOS 上运行。',
-  logout_first: '程序有更新，但现在还登录着，换掉它会让这次登录失效。先运行 kosa-admin logout，再运行 ./admin install，然后重新登录。什么都没改。',
-  login_required: '需要在 Mac 上重新登录：kosa-admin login。', already_signed_in: '已经登录了。', not_owner: '这个 GitHub 账号不是网站主人。',
+  image_heic_unsupported: heic,
+  image_heic_tool_missing: '这台电脑没有转换 HEIC 照片的工具。装上 heif-convert 和 HEVC 解码插件（Debian/Ubuntu：sudo apt install libheif-examples libheif-plugin-libde265；Fedora：sudo dnf install libheif-tools）后重试，或提供 JPEG、PNG 或 WebP。',
+  login_required: '这台电脑还没登录，或登录已失效。请主人在终端运行 kosa-admin login（没有浏览器的电脑用 kosa-admin login --no-browser）。',
+  already_signed_in: '这台电脑已经登录了。', not_owner: '这个 GitHub 账号不是网站主人。',
   login_denied: '登录没有通过。', login_cancelled: '登录被取消。',
-  login_timeout: '5 分钟内没有等到浏览器回来。请确认 Supabase 的回调白名单里有 http://127.0.0.1:53682/callback。',
+  login_timeout: '没有等到浏览器回来。请重新运行 kosa-admin login；没有浏览器的电脑用 kosa-admin login --no-browser，把登录后的地址粘贴回来。',
   session_expired: '登录已过期，需要重新登录。',
-  session_other_build: '钥匙串里是旧版本程序留下的登录，新程序读不了也撤销不了，它在服务器上仍然有效。请先在控制台点「退出所有设备」让它失效，再运行 kosa-admin forget，然后重新登录。',
-  keychain_locked: 'Mac 的登录钥匙串锁着，解锁后再试。', keychain_denied: '钥匙串拒绝访问。', keychain_unavailable: '打不开钥匙串。',
+  session_unreadable: '这台电脑保存的登录读不出来。运行 kosa-admin forget 删除它，再重新登录；需要时在控制台点「退出所有设备」。',
+  invalid_session: '登录返回的内容不完整，请重新登录。',
+  keychain_locked: `${storeName}锁着，或在等你解锁。解锁后再试。`
+    + (process.platform === 'linux' ? '没有人能解锁它的机器（例如没有图形界面的 Linux），主人可以自己决定运行 kosa-admin login --store file（风险见 README）。' : ''), keychain_denied: `${storeName}拒绝了访问。`,
+  keychain_unavailable: `这里用不了 ${storeName}。如果 agent 在沙盒里运行（例如 Codex），请在沙盒外运行 kosa-admin。`
+    + (process.platform === 'linux' ? '没有图形桌面的 Linux 通常没有 Secret Service：可以装上并解锁 gnome-keyring，或者由主人自己决定运行 kosa-admin login --store file，把登录存成只有本账号能读的文件（风险见 README）。' : ''),
+  file_store_refused: `这台电脑能用 ${storeName}，登录会存在那里，不用 --store file。`,
+  file_store_insecure: '登录文件或它所在的文件夹能被别的账号读取，已经停下。把权限改回只有自己能读（文件夹 700、文件 600）后再试。',
+  file_store_failed: '写不了登录文件。', lock_unavailable: '在这台电脑的状态文件夹里建不了锁文件。',
   project_key_rejected: '网站的 Supabase 公钥换过了，这次登录不能用了。运行 kosa-admin logout，然后重新登录。',
+  project_unavailable: '读不到网站控制台页面上的 Supabase 设置，稍后再试。', project_invalid: '网站控制台页面上的 Supabase 设置不对。',
   revocation_pending: '退出没有完成：服务器上的登录还有效。联网后再运行一次 kosa-admin logout。',
   revocation_unconfirmed: '本机登录已删除，但没法确认服务器上也失效了。需要时在控制台点「退出所有设备」。',
-  use_logout: '这个登录还能正常使用，请用 kosa-admin logout。', callback_unavailable: '本机端口 53682 被占用，登录无法进行。',
-  browser_unavailable: '打不开浏览器。', session_busy: '另一个操作正占着登录状态（例如正在登录），这一步没有发出，稍后用同一编号重试。',
+  use_logout: '这个登录还能正常使用，请用 kosa-admin logout。',
+  callback_unavailable: '本机端口 53682 被占用，浏览器回不到这里。关掉占用它的程序再试，或者用 kosa-admin login --no-browser 粘贴登录后的地址。',
+  browser_unavailable: '打不开浏览器。用 kosa-admin login --no-browser，在别的设备上打开链接。',
+  session_busy: '另一个操作正占着登录状态（例如正在登录），这一步没有发出，稍后用同一编号重试。',
+  update_unavailable: '读不到 GitHub 上的版本列表，稍后再试。', update_failed: 'npm 没能装上新版本，旧版本还在。按 message 里的命令手动安装。',
+  npm_not_found: '找不到 npm，没法自动更新。按 message 里的命令手动安装。', skills_failed: '技能文件没写进去。',
   busy: '另一个发布正在进行，这一项没有提交。过一两分钟用同一编号、同样内容再发布一次。',
   main_busy: 'GitHub 主分支正在变化，这一项没有提交，用同一编号再发布一次。',
-  in_progress: '这一项正在发布中。', network: '网络不通或超时。', service_unavailable: 'Supabase 暂时不可用。',
+  in_progress: '这一项正在发布中。', network: '网络不通或超时。如果 agent 在沙盒里运行（例如 Codex 默认不让联网），请在沙盒外运行 kosa-admin。', service_unavailable: 'Supabase 暂时不可用。',
   supabase_unavailable: '发布服务连不上数据库，这一项没有提交，稍后用同一编号重试。',
   github_unavailable: 'GitHub 暂时不可用，这一项没有提交，稍后用同一编号重试。', github_refused: 'GitHub 拒绝了请求，这一项没有提交。',
   rule_refused: 'GitHub 分支规则拒绝了提交。', rate_limited: '请求太频繁，过一会儿再试。', bad_response: '服务器返回的内容看不懂。',
@@ -137,6 +155,8 @@ export function describe(result) {
   }
   // Something to know about content that is otherwise fine; an error has its own message.
   if (!rest.error) text.push(note);
+  // Never silently: a session kept outside the system store says so every time it is looked at.
+  if (rest.ok && rest.store === 'file') text.push('这台电脑的登录存在只有本账号能读的文件里（主人选的 --store file），不在系统凭据库里。');
   const message = text.filter(Boolean).join('');
   const target = rest.kind === 'idea' && rest.target ? ` --target ${rest.target}` : '';
   const next = rest.pending && rest.kind && rest.state !== 'draft_saved' ? `kosa-admin status ${rest.kind} ${rest.id}${target} --wait 90` : undefined;

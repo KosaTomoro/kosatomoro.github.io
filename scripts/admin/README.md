@@ -1,127 +1,108 @@
-# Kosa Tomoro Admin 命令行
+# kosa-admin
 
-给在这台 Mac 上代主人操作网站的 agent（Orca、Codex、Antigravity）用。命令是 `~/.local/bin/kosa-admin`，在任何目录都能运行，不需要登录 shell。它和网页控制台走同一套草稿和发布函数。第一版只能新增、修改、发布和查询；删除、撤回、下线请主人在控制台做。
+Kosa Tomoro 的网站 [kosatomoro.space](https://kosatomoro.space/) 的命令行。装好、登录以后，电脑上的 agent（Codex、Claude Code、Antigravity、Orca）就能代主人新增、修改、发布和查询灵感、List100、视频、小知识、文章和「关于」，走的是和网页控制台（`/ideas/admin/`）同一套草稿和发布函数。它不能删除、撤回或下线，这些请在控制台做。
 
-## 规则
+macOS、Windows 和 Linux 都能用，需要 Node.js 22.12 或更新的版本（22、24、26 都可以，推荐 24）。不需要仓库、Xcode 或任何编译。
 
-1. 文字内容只从标准输入传（用 `<<'JSON'`），不要写进命令参数。图片只写本机文件路径，写在 JSON 里。
-2. 每一项先 `kosa-admin id` 取一个编号。**重试时用同一个编号和同样的内容**，这样绝不会发两次。要改内容就换新编号。
-3. 只有结果里 `"ok":true,"state":"live"` 才能告诉主人“已发布”。其他情况照 `message` 如实说明，`next` 是接着查询的命令。
-4. 主人只给中文时，灵感、List100 目标、视频和小知识的英文由你翻译，中英文一起发布，不用先问，发布后告诉主人你用的英文。语气照主人以往灵感的口语风格：先 `kosa-admin get idea`，再用 `kosa-admin get idea KEY` 读几条。主人的中文一个字都不改。文章要不要英文版，先问主人。
-5. 别的缺失信息（例如视频时长）不要编，向主人要。
-6. 结果是一行 JSON：`ok`、`state` 或 `error`、`step`（出错的步骤）、`message`（中文说明）、`next`。
+给 agent 的用法和规则在技能 [`SKILL.md`](SKILL.md) 里，安装时会放到各个 agent 读取技能的地方。
 
-发布一次大约要 5 到 8 分钟（网站要跑完检查和部署）。`publish` 默认等 90 秒后返回当前状态，之后反复运行：
+## 在一台新电脑上安装
+
+先装 Node.js（[nodejs.org](https://nodejs.org/) 的 LTS 版，或用 nvm），然后在终端里运行：
 
 ```sh
-kosa-admin status list100 "$ID" --wait 90
+npm install -g https://github.com/KosaTomoro/kosatomoro.github.io/releases/latest/download/kosa-admin.tgz
+kosa-admin setup
 ```
 
-`status` 只查询，不会发布。
+Windows 的 PowerShell 里也是这两行。
 
-## 退出码
+`kosa-admin setup` 做两件事：
 
-| 码 | 含义 | 怎么办 |
+1. 把技能 `kosatomoro-website` 写到 agent 读取技能的文件夹里：`~/.agents/skills/`（Codex 和 Antigravity 都读这里），装了 Claude Code 的话还有 `~/.claude/skills/`（设了 `CLAUDE_CONFIG_DIR` 就放在那下面）。只写它自己的文件夹，同名但不是它装的文件夹不碰。
+2. 在终端里直接登录：浏览器会打开 GitHub 授权页，授权后回到终端就好了。
+
+没有浏览器的电脑（例如远程登录的 Linux）：
+
+```sh
+kosa-admin setup --no-browser
+```
+
+它会打印一个链接。在手机或别的电脑的浏览器里打开、用 GitHub 授权；之后浏览器会跳到一个以 `http://127.0.0.1:53682/callback?code=` 开头、打不开的地址，把这个完整地址复制下来，粘贴回终端，按回车。用 `ssh -L 53682:127.0.0.1:53682` 连过去的话，在本机浏览器里授权后会自动完成，不用粘贴。
+
+装好以后，在 Codex 里直接说要做什么就行，例如「帮我在网站上发一条灵感：……」；也可以用 `$kosatomoro-website` 明确指定这个技能。已经开着的 Codex 或 Claude Code 新开一个会话才能看到新技能。
+
+## 登录、退出和每台电脑自己的会话
+
+每台电脑各自登录一次，各有各的会话：在一台电脑上 `kosa-admin logout`，只撤销这一台，别的电脑照常能用。控制台的「退出所有设备」会让所有电脑（包括网页）都失效。
+
+```sh
+kosa-admin login              # 用 GitHub 登录这台电脑（没有浏览器：--no-browser）
+kosa-admin whoami             # 核对是网站主人，并说出会话存在哪里
+kosa-admin logout             # 撤销这台电脑的会话
+```
+
+会话只存在系统自带的凭据库里，从不打印，也不交给 agent：
+
+| 系统 | 存在哪里 | 怎么查看或删除 |
 |---|---|---|
-| 0 | 成功 | `state: live` 表示已上线并核对过 |
-| 1 | 发布或服务失败 | 看 `error`、`step`、`reason`；是暂时故障就用同一编号重试 |
-| 2 | 输入或环境不对 | 改输入，或按 `message` 处理 |
-| 3 | 登录问题 | 请主人处理，不要自己删钥匙串 |
-| 4 | 冲突 | 线上内容变了就重新 `get`；控制台里有草稿（`draft_conflict`）就把 `message` 转告主人，请主人处理 |
-| 5 | 还没完成 | 用 `next` 查询；`busy` 则过一两分钟用同一编号重新 `publish` |
+| macOS | 默认钥匙串（通常就是登录钥匙串），项目「Kosa Tomoro admin」（服务 `space.kosatomoro.kosa-admin`） | 钥匙串访问 |
+| Windows | 凭据管理器 → Windows 凭据，`owner-session.space.kosatomoro.kosa-admin` | 控制面板的凭据管理器 |
+| Linux | Secret Service（GNOME 钥匙串、KWallet、KeePassXC），属性 `service=space.kosatomoro.kosa-admin` | Seahorse（「密码和密钥」）等 |
 
-失败后如果结果里有 `"draft":"left_in_console"`，控制台里留着这次的草稿。用同一编号重试会接着用它；放弃的话请主人在控制台丢弃，否则这一项会一直报 `draft_conflict`。主人在控制台“全部发布”时，这份草稿也会一起发出去。
+凭据库保护的是磁盘、备份和别的账号：同一个系统账号下运行的程序，凭据库一般都允许读取（`gh` 等命令行也是这样）。所以只在自己的电脑上登录，用完的电脑记得 `kosa-admin logout`。
 
-`draft_conflict` 会指出挡路的草稿：`detail.updated` 是它最后一次改动的时间，`detail.fields` 是和网站上不同的字段名（只有名字，不含内容；灵感没有这一项；网站上还没有的条目是 `null`）。时间能说明来历：主人说已经放弃、时间却在那之后，说明又有页面或设备存了一份。在控制台撤回一次发布后，撤回的改动会变回控制台里的草稿；主人放弃那份草稿之前，这一项在命令行会一直报 `draft_conflict`。
+没有凭据库的电脑（多半是没有图形界面的 Linux）不会悄悄改存到别处，而是在登录时停下、说明原因。主人可以自己决定用 `kosa-admin login --store file`：会话存进 `~/.local/state/kosa-admin/session.json`（Windows 是 `%LOCALAPPDATA%\kosa-admin\session.json`），只有本账号能读（macOS 和 Linux 上文件夹 700、文件 600，权限被放宽时命令会拒绝使用它；Windows 上靠用户文件夹本身的权限）。代价是它和凭据库不同，备份和磁盘镜像里也会有这个文件。这个选项只在系统凭据库确实用不了时才接受，`whoami` 和每次登录的结果都会写明「存在文件里」。
 
-如果结果是 `network` 或 `keychain_*`，而 agent 运行在沙盒里（例如 Codex 默认不让联网），需要允许这条命令联网、访问钥匙串和 `~/Library/Application Support/space.kosatomoro.admin`。
-
-## 各类内容
-
-改已有的内容：先 `get`，把返回的 `version` 原样带上，`item` 里只写要改的字段（中英文字段要两种语言一起给）。新内容不带 `version`。
+## 更新
 
 ```sh
-kosa-admin get list100          # 列出全部条目和编号
-kosa-admin get list100 2        # 一项的内容和 version
+kosa-admin update             # 装上最新版本，并更新技能
+kosa-admin update --check     # 只看有没有新版本
 ```
 
-### 灵感
+`update` 用运行它的那个 Node 的 npm，装到原来的位置。也可以手动装某个版本：`npm install -g https://github.com/KosaTomoro/kosatomoro.github.io/releases/download/kosa-admin-v1.0.0/kosa-admin-1.0.0.tgz`，再运行一次 `kosa-admin setup`。
 
-灵感的编号就是它的 ID。控制台里没发布的灵感草稿不会被命令行改动。
+## 卸载
 
 ```sh
-ID=$(kosa-admin id | sed 's/.*"id":"\([^"]*\)".*/\1/')
-kosa-admin publish idea "$ID" <<'JSON'
-{"item":{"body":"今天的灵感","body_en":"Today's idea"}}
-JSON
+kosa-admin logout
+kosa-admin setup --remove     # 删掉它装的技能文件夹
+npm uninstall -g kosa-admin
 ```
 
-主人只给中文时按规则 4 翻译成 `body_en`。不带 `body_en` 也能发布，但英文页会显示中文原文（`check` 和 `publish` 的 `message` 会提示）。英文以后可以补写或修改：先 `get idea ID` 取 `version`，中文原样带上，例如 `{"version":1,"item":{"body":"原文不变","body_en":"…"}}`。已发布的灵感只能改英文。
-灵感的多个译文共用同一编号。续查时直接运行返回的 `next`，或用 `kosa-admin status idea "$ID" --target "$TARGET"`，其中 `TARGET` 是本次 `check` 或 `publish` 返回的 `target`。仅按编号查询会核对当前版本。
+## 图片
 
-### List100
+支持 JPEG、PNG、WebP、AVIF、GIF 和 iPhone 的 HEIC。HEIC 要先转换：macOS 用系统自带的 `sips`；Linux 要装 `heif-convert` 和 HEVC 解码插件（Debian/Ubuntu：`sudo apt install libheif-examples libheif-plugin-libde265`；Fedora：`sudo dnf install libheif-tools`）；Windows 没有可用的工具，会返回 `image_heic_unsupported`，请提供 JPEG、PNG 或 WebP（在 iPhone 上导出为 JPEG，或把「设置 → 相机 → 格式」改成「兼容性最佳」）。
 
-新目标用没被占用的最小编号（1 到 100，隐藏的也算占用）。只添加主人明确说过的目标。状态改为 `done` 时自动记下今天的日期，改回其他状态时日期去掉。
+## 常见问题
 
-```sh
-kosa-admin publish list100 "$ID" <<'JSON'
-{"version":"get 返回的 version","item":{"id":2,"status":"done"}}
-JSON
-```
+- **Node 版本太旧**：命令会返回 `node_unsupported`，写明需要的版本。用 nvm 的话：`nvm install 24 && nvm alias default 24`，然后在新版本下重新 `npm install -g …`（nvm 的每个 Node 版本各有一套全局命令）。
+- **npm 报 `EACCES`（缓存目录里有别的用户的文件）**：不要用 `sudo`，也不要改 `~/.npm` 的所有者。让 npm 这一次用一个新的空缓存目录：
+  - macOS / Linux：`npm_config_cache="$(mktemp -d)" npm install -g <链接>`（`kosa-admin update` 同样：`npm_config_cache="$(mktemp -d)" kosa-admin update`）
+  - Windows PowerShell：`$env:npm_config_cache = Join-Path $env:TEMP ("npm-" + [guid]::NewGuid())`，然后在同一个窗口里运行安装命令。
+- **全局安装要管理员权限**（Linux 用系统自带的 Node 时常见）：不要用 `sudo npm install -g`，换成 nvm 装的 Node，或者 `npm config set prefix ~/.local` 后把 `~/.local/bin` 加进 PATH。
+- **找不到 `kosa-admin` 命令**：npm 的全局命令目录不在 PATH 里（`npm prefix -g` 能看到它在哪）。技能里写着这台电脑上的完整路径，agent 会用它；换了 Node 版本后运行一次 `kosa-admin setup` 更新路径。
+- **Codex 里返回 `network` 或 `keychain_unavailable`**：Codex 默认在沙盒里运行命令，不能联网，也读不了钥匙串。在 Codex 请求批准时允许 `kosa-admin` 在沙盒外运行（可以选「这次会话都允许」）。
+- **端口 53682 被占用**（`callback_unavailable`）：关掉占用它的程序，或者用 `--no-browser` 粘贴地址。
+- **钥匙串锁着**（`keychain_locked`）：解锁钥匙串（Linux：解锁密钥环）后再试。没有人能解锁密钥环的 Linux（没有图形界面）会等一分钟后返回这个结果。
+- **要走代理**：设 `HTTPS_PROXY`（Node 24 及以后会用它）；只在系统设置里设的代理不会被用到。
+- **PowerShell 里中文变成问号**：PowerShell 5.1 默认用系统代码页传给外部程序。先运行 `$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`，或者用 PowerShell 7。
+- **`session_unreadable`**：这台电脑存的会话读不出来了。运行 `kosa-admin forget` 删掉它，再重新登录；需要时在控制台点「退出所有设备」。
 
-新增：`{"item":{"id":22,"status":"todo","title":{"zh":"…","en":"…"}}}`。主人只给中文时，`title.en`（有说明的话连 `description.en`）按规则 4 翻译。
+## 从旧版换过来（之前用 `./admin install` 装在 Mac 上的）
 
-### 视频
+旧版的命令是 `~/.local/bin/kosa-admin`，程序和文件在 `~/Library/Application Support/space.kosatomoro.admin`，会话在登录钥匙串的另一项里（`space.kosatomoro.admin` / `console-owner-v1`），只有旧版自己的程序能读写。新版用新的一项，两边互不影响，所以可以先装新版、确认能用，再退掉旧版：
 
-向主人要链接、时长和中文标签；时长是播放器上显示的那个。中文标题和封面按控制台的做法从 YouTube 取，日期默认今天。`en.tag` 和 `en.title` 按规则 4 翻译。翻译标题前要先知道中文标题：主人没给的话，读 `https://www.youtube.com/oembed?format=json&url=https://youtu.be/XXXXXXXXXXX` 的 `title`，并原样写进 `zh.title`。
+1. 用平时那个 Node 安装新版：`npm install -g https://github.com/KosaTomoro/kosatomoro.github.io/releases/latest/download/kosa-admin.tgz`。这时 shell 可能还先找到旧版，下面几步都用完整路径 `"$(npm prefix -g)/bin/kosa-admin"`。
+2. `"$(npm prefix -g)/bin/kosa-admin" setup`：写好技能，用新版登录（新的会话，旧版的会话不受影响）。它会提醒旧版还在。
+3. 核对：`"$(npm prefix -g)/bin/kosa-admin" whoami`、`"$(npm prefix -g)/bin/kosa-admin" get list100`。
+4. 把给 agent 手写的旧说明删掉（例如全局 `CLAUDE.md` 里讲 `~/.local/bin/kosa-admin` 的那一段）：技能已经带着同样的规则。
+5. 退掉旧版：`~/.local/bin/kosa-admin logout`（撤销旧会话，并删除钥匙串里旧的那一项，只有旧程序删得掉）。
+6. 删除旧版：`rm ~/.local/bin/kosa-admin`，`rm -rf ~/Library/Application\ Support/space.kosatomoro.admin`。之后 `kosa-admin` 就是新版了。
 
-```sh
-kosa-admin publish video "$ID" <<'JSON'
-{"item":{"youtube":"https://youtu.be/XXXXXXXXXXX","duration":"2:35","zh":{"tag":"随拍"},"en":{"tag":"Walk","title":"An evening walk"}}}
-JSON
-```
+第 5 步之前随时可以退回：继续用 `~/.local/bin/kosa-admin`，新版用 `kosa-admin setup --remove`、`kosa-admin logout`、`npm uninstall -g kosa-admin` 撤掉。
 
-要自己给封面就加 `"image":"/路径/封面.heic"`，会居中裁成 16:9。
+## 发布新版本（维护者）
 
-### 小知识
-
-`id` 取现有最大编号加一（`get fact` 可以看到，隐藏的也在内）。主人只给中文时，`en` 的 `topic`、`title`、`body` 按规则 4 翻译，段落和中文一一对应。
-
-```sh
-kosa-admin publish fact "$ID" <<'JSON'
-{"item":{"id":4,"zh":{"topic":"天文","title":"标题","body":"第一段。\n\n第二段。"},"en":{"topic":"Sky","title":"Title","body":"First.\n\nSecond."}}}
-JSON
-```
-
-### 文章
-
-正文是 Markdown（不能写 HTML，标题从 `##` 开始）。图片在正文里写 `![图里是什么](upload:别名)`，在 `images` 里给别名对应的文件。英文版可省略，主人只给中文时先问要不要；写了就要和中文版的二、三级标题数量一样。中文标签需要在 `item.tags` 里给英文名和地址。分类是 `技术`、`生活`、`书评`。
-
-```sh
-kosa-admin check article "$ID" <<'JSON'
-{"images":{"cat":"/路径/IMG_0001.HEIC"},"item":{"slug":"my-cat",
- "zh":{"title":"我的猫","description":"一句话简介","date":"2026-12-26","category":"生活","tags":["猫"],"body":"## 早上\n\n![窗台上的猫](upload:cat)\n"},
- "en":{"title":"My cat","description":"One line","body":"## Morning\n\n![A cat on the sill](upload:cat)\n"},
- "tags":{"猫":{"name":"Cats","slug":"cats"}}}}
-JSON
-```
-
-`check` 通过后把同样的内容交给 `publish article "$ID"`。改文章时 `zh`、`en` 里只写要改的字段，`body` 不写就保留原文。
-
-### 关于（首页个人资料）
-
-```sh
-kosa-admin get profile
-kosa-admin publish profile "$ID" <<'JSON'
-{"version":"get 返回的 version","item":{"motto":"新的座右铭"}}
-JSON
-```
-
-换头像加 `"image":"/路径/头像.heic"`。`intro`、`experience` 等要给完整的新值。
-
-## 主人做的事
-
-- 安装或更新（在仓库目录里，先 `npm ci`）：`./admin install`。它把程序和命令行装到 `~/Library/Application Support/space.kosatomoro.admin`，之后删掉仓库或换分支都不影响。控制台相关代码更新后要重新安装。
-- 登录：`kosa-admin login`，浏览器里用 GitHub 授权。会话存在这台 Mac 的登录钥匙串里，自动续期。`kosa-admin whoami` 核对，`kosa-admin logout` 撤销。
-- 更新 `draft_conflict` 说明这一版时，钥匙串程序也变了，要依次运行：`kosa-admin logout`，仓库里 `git pull`、`npm ci`、`./admin install`，然后 `kosa-admin login`。
-- 程序本身有变化时，安装会要求先 `logout`（新编译的程序读不了旧的钥匙串条目）。万一遇到 `session_other_build`：先在控制台点「退出所有设备」，再 `kosa-admin forget`，然后重新登录。
+改了 `scripts/admin/` 或它导入的规则（`src/lib/`、发布函数的 `articles.ts`、`content.ts`、`images.ts`、`config.ts`）以后：在 Pull Request 里把 `scripts/admin/version.mjs` 的版本号加一，合并后打标签 `kosa-admin-v<版本号>` 并推送，工作流「Release kosa-admin」会在 macOS、Linux 和 Windows 上把打包好的文件装一遍、跑一遍，再建 GitHub Release，附上 `kosa-admin-<版本号>.tgz` 和 `kosa-admin.tgz`。本地打包：`node scripts/admin/pack.mjs`（写到 `dist-admin/`）。

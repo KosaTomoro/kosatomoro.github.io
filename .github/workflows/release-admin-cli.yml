@@ -1,0 +1,61 @@
+name: Release kosa-admin
+
+# Pushing a tag kosa-admin-v<version> (the version in scripts/admin/version.mjs) publishes that version: the tests run on
+# macOS, Linux and Windows first, then a GitHub release is made with the package attached, as kosa-admin-<version>.tgz
+# and as kosa-admin.tgz (the one releases/latest/download/kosa-admin.tgz always names). Only the owner pushes the tag.
+on:
+  push:
+    tags: ['kosa-admin-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-admin-cli
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/admin-cli.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Check that the tag names the version in the code
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node --input-type=module -e "console.log((await import('./scripts/admin/version.mjs')).version)")
+          if [ "$TAG" != "kosa-admin-v$version" ]; then
+            echo "::error title=Release kosa-admin::The tag $TAG does not name scripts/admin/version.mjs's version $version."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Pack
+        run: node scripts/admin/pack.mjs --out dist-admin
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist-admin
+          cp "kosa-admin-$VERSION.tgz" kosa-admin.tgz
+          sha256sum "kosa-admin-$VERSION.tgz" kosa-admin.tgz > SHA256SUMS
+          gh release create "$TAG" "kosa-admin-$VERSION.tgz" kosa-admin.tgz SHA256SUMS --verify-tag --title "kosa-admin $VERSION" --notes "Install or update on any computer with Node.js 22.12 or later:
+
+          \`\`\`sh
+          npm install -g https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/kosa-admin-$VERSION.tgz
+          kosa-admin setup
+          \`\`\`
+
+          Or, once installed: \`kosa-admin update\`. See scripts/admin/README.md."
