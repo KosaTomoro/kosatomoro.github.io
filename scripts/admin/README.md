@@ -52,7 +52,7 @@ kosa-admin logout             # 撤销这台电脑的会话
 
 凭据库保护的是磁盘、备份和别的账号：同一个系统账号下运行的程序，凭据库一般都允许读取（`gh` 等命令行也是这样）。所以只在自己的电脑上登录，用完的电脑记得 `kosa-admin logout`。
 
-没有凭据库的电脑（多半是没有图形界面的 Linux）不会悄悄改存到别处，而是在登录时停下、说明原因。主人可以自己决定用 `kosa-admin login --store file`：会话存进 `~/.local/state/kosa-admin/session.json`（Windows 是 `%LOCALAPPDATA%\kosa-admin\session.json`），只有本账号能读（文件夹 700、文件 600；权限被放宽时命令会拒绝使用它）。代价是它和凭据库不同，备份和磁盘镜像里也会有这个文件。这个选项只在系统凭据库确实用不了时才接受，`whoami` 和每次登录的结果都会写明「存在文件里」。
+没有凭据库的电脑（多半是没有图形界面的 Linux）不会悄悄改存到别处，而是在登录时停下、说明原因。主人可以自己决定用 `kosa-admin login --store file`：会话存进 `~/.local/state/kosa-admin/session.json`（Windows 是 `%LOCALAPPDATA%\kosa-admin\session.json`），只有本账号能读（macOS 和 Linux 上文件夹 700、文件 600，权限被放宽时命令会拒绝使用它；Windows 上靠用户文件夹本身的权限）。代价是它和凭据库不同，备份和磁盘镜像里也会有这个文件。这个选项只在系统凭据库确实用不了时才接受，`whoami` 和每次登录的结果都会写明「存在文件里」。
 
 ## 更新
 
