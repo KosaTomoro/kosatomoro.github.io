@@ -1,5 +1,6 @@
 // Where this device's session is kept: the system credential store, and nothing else unless the owner says so.
-//   macOS    the login keychain, through Apple's own /usr/bin/security (so a new Node never needs a new approval)
+//   macOS    the default keychain (the login keychain unless the user chose another), through Apple's own
+//            /usr/bin/security, so a new Node never needs a new approval
 //   Windows  Credential Manager, through @napi-rs/keyring's prebuilt binary
 //   Linux    the Secret Service (GNOME Keyring, KWallet, KeePassXC), the same way, never the kernel keyring
 // A machine without one is refused at sign-in. Only `kosa-admin login --store file`, given by the owner on a machine
@@ -30,11 +31,11 @@ function unpack(bytes) {
 }
 
 /** Runs /usr/bin/security. Its output never leaves this module: stderr can repeat a command line. */
-export function runSecurity(args, { input, timeout = 90_000 } = {}) {
+export function runSecurity(args, { input, timeout = 90_000, env = process.env } = {}) {
   return new Promise(resolve => {
     let child;
     try {
-      child = spawn('/usr/bin/security', args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+      child = spawn('/usr/bin/security', args, { env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     } catch {
       resolve({ status: null, stdout: '', stderr: '', missing: true });
       return;
@@ -68,12 +69,22 @@ export function runSecurity(args, { input, timeout = 90_000 } = {}) {
 // is kept far below that: a session is about 2 KB, deflated and in base64 well under one.
 const longestLine = 6000;
 
-export function macKeychain({ home = homedir(), run = runSecurity } = {}) {
-  const keychain = join(home, 'Library', 'Keychains', 'login.keychain-db');
-  const usable = () => {
-    // The keychain is named, never the search list, so nothing else is read or written. A name that would need
-    // escaping on the command line below is refused rather than escaped.
-    if (/["\\\r\n]/.test(keychain) || !existsSync(keychain)) throw new Failure('keychain_unavailable');
+export function macKeychain({ home = homedir(), run: runner = runSecurity } = {}) {
+  // `security` answers for the home folder it runs under, whose preferences name the default keychain: always this one's.
+  const run = (args, options = {}) => runner(args, { ...options, env: { ...process.env, HOME: home } });
+  let keychain;
+  // The user's default keychain, which is the login keychain unless they chose another, as `security` reports it for
+  // this home folder; the login keychain's own file if it reports none.
+  const usable = async () => {
+    if (keychain) return;
+    const reported = await run(['default-keychain']);
+    const listed = reported.status === 0 ? reported.stdout.trim().replace(/^"(.*)"$/, '$1') : '';
+    const login = join(home, 'Library', 'Keychains', 'login.keychain-db');
+    const path = listed || login;
+    // Named in every command, so the search list is never consulted and nothing else is read or written. A name that
+    // would need escaping on the command line below is refused rather than escaped.
+    if (/["\\\r\n]/.test(path) || !existsSync(path)) throw new Failure('keychain_unavailable');
+    keychain = path;
   };
   const failure = result => {
     if (result.missing) return new Failure('keychain_unavailable');
@@ -83,7 +94,7 @@ export function macKeychain({ home = homedir(), run = runSecurity } = {}) {
     return new Failure('keychain_denied', 'status_' + result.status);
   };
   async function read() {
-    usable();
+    await usable();
     const result = await run(['find-generic-password', '-a', account, '-s', service, '-w', keychain]);
     if (result.status === 44) return null;
     if (result.status !== 0) throw failure(result);
@@ -95,10 +106,10 @@ export function macKeychain({ home = homedir(), run = runSecurity } = {}) {
     name: storeNames.darwin,
     read,
     async probe() {
-      usable();
+      await usable();
     },
     async write(text) {
-      usable();
+      await usable();
       const encoded = pack(text).toString('base64');
       // The secret goes in on standard input, never as an argument other processes could list.
       const line = 'add-generic-password -U -a ' + account + ' -s ' + service + ' -l "Kosa Tomoro admin" -j "kosa-admin sign-in for kosatomoro.space" -w '
@@ -110,7 +121,7 @@ export function macKeychain({ home = homedir(), run = runSecurity } = {}) {
       if (await read() !== text) throw new Failure('keychain_denied', 'unverified');
     },
     async remove() {
-      usable();
+      await usable();
       const result = await run(['delete-generic-password', '-a', account, '-s', service, keychain]);
       if (result.status !== 0 && result.status !== 44) throw failure(result);
     },
@@ -126,7 +137,7 @@ function keyringFailure(error) {
 }
 
 /** Windows Credential Manager or the Secret Service. Credential Manager holds at most 2,560 bytes, hence the deflate. */
-export function keyringStore({ platform = process.platform, load = () => import('@napi-rs/keyring') } = {}) {
+export function keyringStore({ platform = process.platform, load = () => import('@napi-rs/keyring'), timeout = 60_000 } = {}) {
   let entry;
   async function open() {
     if (entry) return entry;
@@ -145,32 +156,33 @@ export function keyringStore({ platform = process.platform, load = () => import(
     }
     return entry;
   }
+  // A keyring waiting to be unlocked, with nobody there to unlock it, would otherwise wait for ever.
   const attempt = async action => {
     const store = await open();
     try {
-      return await action(store);
+      return await action(store, AbortSignal.timeout(timeout));
     } catch (error) {
       throw error instanceof Failure ? error : keyringFailure(error);
     }
   };
   async function read() {
-    const secret = await attempt(store => store.getSecret());
+    const secret = await attempt((store, signal) => store.getSecret(signal));
     return secret === null || secret === undefined ? null : unpack(Buffer.from(secret));
   }
   return {
     name: storeNames[platform] ?? storeNames.linux,
     read,
     async probe() {
-      await attempt(store => store.getSecret());
+      await attempt((store, signal) => store.getSecret(signal));
     },
     async write(text) {
       const bytes = pack(text);
       if (bytes.length > 2560) throw new Failure('keychain_denied', 'too_long');
-      await attempt(store => store.setSecret(bytes));
+      await attempt((store, signal) => store.setSecret(bytes, signal));
       if (await read() !== text) throw new Failure('keychain_denied', 'unverified');
     },
     async remove() {
-      await attempt(store => store.deleteCredential());
+      await attempt((store, signal) => store.deleteCredential(signal));
     },
   };
 }
@@ -241,6 +253,6 @@ export function rememberChoice(directory, choice) {
   }
 }
 
-export function systemStore({ platform = process.platform, home = homedir(), run, load } = {}) {
-  return platform === 'darwin' ? macKeychain({ home, run }) : keyringStore({ platform, load });
+export function systemStore({ platform = process.platform, home = homedir(), run, load, timeout } = {}) {
+  return platform === 'darwin' ? macKeychain({ home, run }) : keyringStore({ platform, load, timeout });
 }

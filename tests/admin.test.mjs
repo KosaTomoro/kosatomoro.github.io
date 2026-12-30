@@ -510,13 +510,15 @@ test('the address pasted after signing in elsewhere gives the code, and nothing 
 
 test('the Mac keychain store passes the session on standard input, reads it back, and names what went wrong', { skip: process.platform === 'win32' && 'a macOS store, with macOS paths' }, async t => {
   const home = scratch(t);
-  const store = macKeychain({ home, run: async () => assert.fail('nothing is run without the keychain') });
+  // Neither a default keychain nor the login keychain's file: nothing else is tried.
+  const store = macKeychain({ home, run: async args => args[0] === 'default-keychain' ? { status: 50, stdout: '', stderr: 'none' } : assert.fail('nothing is run without the keychain') });
   await assert.rejects(store.read(), { code: 'keychain_unavailable' });
   fs.mkdirSync(path.join(home, 'Library', 'Keychains'), { recursive: true });
   fs.writeFileSync(path.join(home, 'Library', 'Keychains', 'login.keychain-db'), '');
   let held = null;
   const calls = [];
   const fake = async (args, { input } = {}) => {
+    if (args[0] === 'default-keychain') return { status: 0, stdout: '    "' + path.join(home, 'Library', 'Keychains', 'login.keychain-db') + '"\n', stderr: '' };
     calls.push({ args, input });
     if (args[0] === '-i') {
       held = input.match(/ -w (\S+) /)[1];
@@ -542,11 +544,11 @@ test('the Mac keychain store passes the session on standard input, reads it back
   await assert.rejects(keychain.write(JSON.stringify({ access: random })), { code: 'keychain_denied', detail: 'too_long' });
   for (const [answer, code] of [[{ status: 36, stdout: '', stderr: 'User interaction is not allowed.' }, 'keychain_locked'],
     [{ status: null, stdout: '', stderr: '', timedOut: true }, 'keychain_locked'], [{ status: 51, stdout: '', stderr: 'other' }, 'keychain_denied']]) {
-    await assert.rejects(macKeychain({ home, run: async () => answer }).read(), { code });
+    await assert.rejects(macKeychain({ home, run: async args => args[0] === 'default-keychain' ? { status: 1, stdout: '' } : answer }).read(), { code });
   }
-  await assert.rejects(macKeychain({ home, run: async () => ({ status: 0, stdout: 'not base64!\n', stderr: '' }) }).read(), { code: 'session_unreadable' });
+  await assert.rejects(macKeychain({ home, run: async args => args[0] === 'default-keychain' ? { status: 1, stdout: '' } : { status: 0, stdout: 'not base64!\n', stderr: '' } }).read(), { code: 'session_unreadable' });
   // `security -i` answering 0 for a line it did not take as meant: only what reads back counts.
-  await assert.rejects(macKeychain({ home, run: async args => args[0] === '-i' ? { status: 0 } : { status: 44 } }).write(session),
+  await assert.rejects(macKeychain({ home, run: async args => args[0] === '-i' ? { status: 0 } : { status: 44, stdout: '' } }).write(session),
     { code: 'keychain_denied', detail: 'unverified' });
 });
 
@@ -579,6 +581,13 @@ test('Credential Manager and the Secret Service are reached through the keyring 
     await assert.rejects(failing(code).read(), { code: expected }, code);
   }
   await assert.rejects(keyringStore({ platform: 'linux', load: async () => { throw new Error('missing'); } }).read(), { code: 'keychain_unavailable' });
+  // A keyring waiting to be unlocked with nobody to unlock it: the call gives up, as the library does on its signal.
+  const waiting = keyringStore({ platform: 'linux', timeout: 50, load: async () => ({ AsyncEntry: class {
+    getSecret(signal) {
+      return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'Cancelled' }))));
+    }
+  } }) });
+  await assert.rejects(waiting.read(), { code: 'keychain_locked' });
   secret = Buffer.from('not deflated');
   await assert.rejects(linux.read(), { code: 'session_unreadable' });
 });

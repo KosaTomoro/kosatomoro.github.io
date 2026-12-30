@@ -68,6 +68,7 @@ if (!args.length || (args.length === 1 && ['help', '-h', '--help'].includes(args
   } catch (error) {
     result = describe({ ok: false, error: error instanceof Failure ? error.code : 'unexpected_failure' });
   }
-  console.log(JSON.stringify(result));
   process.exitCode = exitCode(result);
+  // A credential store that never answered may still hold a thread: once the answer is out, the process ends.
+  process.stdout.write(JSON.stringify(result) + '\n', () => process.exit());
 }

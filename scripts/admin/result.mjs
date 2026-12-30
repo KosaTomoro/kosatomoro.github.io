@@ -38,7 +38,7 @@ export function exitCode(result) {
 }
 
 // Which credential store this machine has, for the messages that name it (a space before it where it follows Chinese text, as it starts with a Latin word).
-const storeName = ({ darwin: 'Mac 的登录钥匙串', win32: 'Windows 凭据管理器', linux: 'Linux 的 Secret Service（GNOME 钥匙串、KWallet 或 KeePassXC）' }[process.platform]
+const storeName = ({ darwin: 'Mac 的钥匙串', win32: 'Windows 凭据管理器', linux: 'Linux 的 Secret Service（GNOME 钥匙串、KWallet 或 KeePassXC）' }[process.platform]
   ?? '系统凭据库');
 const heic = process.platform === 'win32'
   ? '这台 Windows 电脑没法转换 iPhone 的 HEIC 照片。请提供 JPEG、PNG 或 WebP：在 iPhone 上导出或共享为 JPEG（或把「设置 → 相机 → 格式」改成「兼容性最佳」），或在电脑上另存为 JPEG。'
@@ -79,7 +79,8 @@ const errors = {
   session_expired: '登录已过期，需要重新登录。',
   session_unreadable: '这台电脑保存的登录读不出来。运行 kosa-admin forget 删除它，再重新登录；需要时在控制台点「退出所有设备」。',
   invalid_session: '登录返回的内容不完整，请重新登录。',
-  keychain_locked: `${storeName}锁着，或在等你解锁。解锁后再试。`, keychain_denied: `${storeName}拒绝了访问。`,
+  keychain_locked: `${storeName}锁着，或在等你解锁。解锁后再试。`
+    + (process.platform === 'linux' ? '没有人能解锁它的机器（例如没有图形界面的 Linux），主人可以自己决定运行 kosa-admin login --store file（风险见 README）。' : ''), keychain_denied: `${storeName}拒绝了访问。`,
   keychain_unavailable: `这里用不了 ${storeName}。如果 agent 在沙盒里运行（例如 Codex），请在沙盒外运行 kosa-admin。`
     + (process.platform === 'linux' ? '没有图形桌面的 Linux 通常没有 Secret Service：可以装上并解锁 gnome-keyring，或者由主人自己决定运行 kosa-admin login --store file，把登录存成只有本账号能读的文件（风险见 README）。' : ''),
   file_store_refused: `这台电脑能用 ${storeName}，登录会存在那里，不用 --store file。`,

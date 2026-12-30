@@ -17,7 +17,7 @@ import sharp from 'sharp';
 import { pack } from '../scripts/admin/pack.mjs';
 import { npmScript } from '../scripts/admin/update.mjs';
 import { version } from '../scripts/admin/version.mjs';
-import { createAdminService, serve, serviceState, sitePages, throwawayKeychain } from './admin-stand-ins.mjs';
+import { createAdminService, serve, serviceState, sitePages, realKeychainItem, throwawayKeychain } from './admin-stand-ins.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const platform = process.platform;
@@ -53,6 +53,8 @@ test('the packed command line, installed with npm, signs in, publishes and signs
   assert.ok(!existsSync(join(packageRoot, 'src', 'data')), 'no site data in the package');
 
   if (platform === 'darwin') {
+    const real = realKeychainItem();
+    t.after(() => assert.equal(realKeychainItem(), real, 'the real keychain\'s kosa-admin item is as it was'));
     const keychain = throwawayKeychain(home);
     t.after(() => assert.ok(keychain.unchanged(), 'the search list and default keychain are as they were'));
   }
@@ -66,9 +68,9 @@ test('the packed command line, installed with npm, signs in, publishes and signs
   const routed = { ...env, KOSA_TEST_ROUTE: origin, NODE_OPTIONS: '--import=' + pathToFileURL(join(import.meta.dirname, 'admin-route-fetch.mjs')).href };
 
   /** The installed command, as npm put it there (its own script, by the Node that installed it). */
-  const command = (args, { input, environment = routed, onError } = {}) => new Promise(resolveRun => {
+  const command = (args, { input, environment = routed, onError, timeout = 240_000 } = {}) => new Promise(resolveRun => {
     const child = spawn(process.execPath, [join(packageRoot, 'scripts', 'admin', 'kosa-admin.mjs'), ...args],
-      { cwd: elsewhere, env: environment, stdio: ['pipe', 'pipe', 'pipe'] });
+      { cwd: elsewhere, env: environment, stdio: ['pipe', 'pipe', 'pipe'], timeout });
     let stdout = '';
     let stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
@@ -106,7 +108,7 @@ test('the packed command line, installed with npm, signs in, publishes and signs
     state.browser = 'redirect';
     if (fileChoice) {
       // Nothing is kept anywhere unless the owner says where.
-      const refused = await command(['login', '--no-browser'], { input: '' });
+      const refused = await command(['login', '--no-browser'], { input: '', timeout: 90_000 });
       assert.deepEqual([refused.status, refused.json?.error], [3, 'keychain_unavailable'], refused.stdout + refused.stderr);
       assert.match(refused.json.message, /--store file/);
     }
@@ -133,7 +135,7 @@ test('the packed command line, installed with npm, signs in, publishes and signs
     if (platform === 'darwin') {
       // In the keychain the test made, not in a file.
       const listed = execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'space.kosatomoro.kosa-admin', '-a', 'owner-session',
-        join(home, 'Library', 'Keychains', 'login.keychain-db')], { encoding: 'utf8' });
+        join(home, 'Library', 'Keychains', 'fixture.keychain-db')], { encoding: 'utf8' });
       assert.match(listed, /Kosa Tomoro admin/);
     }
     const files = [];

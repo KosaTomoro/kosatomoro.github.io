@@ -287,14 +287,15 @@ export async function serve(route) {
 }
 
 /**
- * macOS: a login keychain for the test's own home folder, where the command line looks for it
- * (~/Library/Keychains/login.keychain-db), made with `security` under that home so the real search list and default
- * keychain stay as they are. `unchanged()` says whether they did.
+ * macOS: a keychain for the test's own home folder, made its default keychain, which is where the command line keeps
+ * the session; made with `security` under that home, so the real search list and default keychain stay as they are.
+ * `unchanged()` says whether they did.
  */
 export function throwawayKeychain(home) {
   mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true });
   mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
-  const named = join(home, 'Library', 'Keychains', 'login.keychain');
+  // Not named login: macOS 26 takes a keychain of that name for the user's own, with the user's own password.
+  const named = join(home, 'Library', 'Keychains', 'fixture.keychain');
   const file = named + '-db';
   const security = (...args) => execFileSync('/usr/bin/security', args, { env: { HOME: home }, stdio: 'pipe' });
   const searched = () => execFileSync('/usr/bin/security', ['list-keychains'], { encoding: 'utf8' })
@@ -305,5 +306,21 @@ export function throwawayKeychain(home) {
   if (!existsSync(file) && existsSync(named)) renameSync(named, file);
   security('unlock-keychain', '-p', 'fixture', file);
   security('set-keychain-settings', file);
+  // The default keychain of the test's home, which is where the command line keeps the session.
+  security('default-keychain', '-s', file);
   return { file, unchanged: () => searched() === before };
+}
+
+/**
+ * macOS: the attributes (never the secret) of the kosa-admin item in the real keychains, or 'absent', read before and
+ * after a test to show it wrote nothing there. Its modification time is among them, so a rewrite shows too.
+ */
+export function realKeychainItem() {
+  try {
+    return execFileSync('/usr/bin/security', ['find-generic-password', '-s', 'space.kosatomoro.kosa-admin', '-a', 'owner-session'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch (error) {
+    if (error.status === 44) return 'absent';
+    throw error;
+  }
 }

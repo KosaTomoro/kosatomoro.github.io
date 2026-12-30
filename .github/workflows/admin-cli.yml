@@ -78,11 +78,14 @@ jobs:
       - name: Packed and installed, with the Secret Service
         if: runner.os == 'Linux'
         run: dbus-run-session -- sh -c 'printf fixture | gnome-keyring-daemon --unlock --components=secrets >/dev/null && node --test tests/admin-package.mjs'
+      # No session bus at all: none named, no user bus where XDG_RUNTIME_DIR points, and no display to start one for.
       - name: Packed and installed, on a Linux without any credential store
         if: runner.os == 'Linux'
         env:
           KOSA_ADMIN_TEST_STORE: file
-        run: env -u DBUS_SESSION_BUS_ADDRESS node --test tests/admin-package.mjs
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-bus"
+          env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY XDG_RUNTIME_DIR="$RUNNER_TEMP/no-bus" node --test tests/admin-package.mjs
       - name: Packed and installed
         if: runner.os != 'Linux'
         run: node --test tests/admin-package.mjs

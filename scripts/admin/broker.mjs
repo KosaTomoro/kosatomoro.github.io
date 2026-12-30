@@ -63,8 +63,8 @@ async function login(input, place) {
     let usable = true;
     try {
       await target.probe();
-    } catch (error) {
-      if (error.code === 'keychain_locked') throw error;
+    } catch {
+      // Missing, locked with nobody to unlock it, or refusing: the owner has said to use the file instead.
       usable = false;
     }
     if (usable) throw new Failure('file_store_refused');

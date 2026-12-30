@@ -46,7 +46,7 @@ kosa-admin logout             # 撤销这台电脑的会话
 
 | 系统 | 存在哪里 | 怎么查看或删除 |
 |---|---|---|
-| macOS | 登录钥匙串，项目「Kosa Tomoro admin」（服务 `space.kosatomoro.kosa-admin`） | 钥匙串访问 |
+| macOS | 默认钥匙串（通常就是登录钥匙串），项目「Kosa Tomoro admin」（服务 `space.kosatomoro.kosa-admin`） | 钥匙串访问 |
 | Windows | 凭据管理器 → Windows 凭据，`owner-session.space.kosatomoro.kosa-admin` | 控制面板的凭据管理器 |
 | Linux | Secret Service（GNOME 钥匙串、KWallet、KeePassXC），属性 `service=space.kosatomoro.kosa-admin` | Seahorse（「密码和密钥」）等 |
 
@@ -85,7 +85,7 @@ npm uninstall -g kosa-admin
 - **找不到 `kosa-admin` 命令**：npm 的全局命令目录不在 PATH 里（`npm prefix -g` 能看到它在哪）。技能里写着这台电脑上的完整路径，agent 会用它；换了 Node 版本后运行一次 `kosa-admin setup` 更新路径。
 - **Codex 里返回 `network` 或 `keychain_unavailable`**：Codex 默认在沙盒里运行命令，不能联网，也读不了钥匙串。在 Codex 请求批准时允许 `kosa-admin` 在沙盒外运行（可以选「这次会话都允许」）。
 - **端口 53682 被占用**（`callback_unavailable`）：关掉占用它的程序，或者用 `--no-browser` 粘贴地址。
-- **钥匙串锁着**（`keychain_locked`）：解锁登录钥匙串（Linux：解锁密钥环）后再试。
+- **钥匙串锁着**（`keychain_locked`）：解锁钥匙串（Linux：解锁密钥环）后再试。没有人能解锁密钥环的 Linux（没有图形界面）会等一分钟后返回这个结果。
 - **要走代理**：设 `HTTPS_PROXY`（Node 24 及以后会用它）；只在系统设置里设的代理不会被用到。
 - **PowerShell 里中文变成问号**：PowerShell 5.1 默认用系统代码页传给外部程序。先运行 `$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)`，或者用 PowerShell 7。
 - **`session_unreadable`**：这台电脑存的会话读不出来了。运行 `kosa-admin forget` 删掉它，再重新登录；需要时在控制台点「退出所有设备」。

@@ -22,7 +22,7 @@ import { obtainCode } from '../scripts/admin/login.mjs';
 import { Failure } from '../scripts/admin/result.mjs';
 import { site } from '../src/config.ts';
 import { fixtureBody } from './article-fixture.mjs';
-import { createAdminService, serviceState, throwawayKeychain } from './admin-stand-ins.mjs';
+import { createAdminService, serviceState, realKeychainItem, throwawayKeychain } from './admin-stand-ins.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
@@ -82,6 +82,10 @@ async function phonePhoto(directory) {
 test('the command line, loopback sign-in, the real store code, the real publishing handler and built pages', { timeout: 600_000 }, async t => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'admin-flow-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
+  if (mac) {
+    const real = realKeychainItem();
+    t.after(() => assert.equal(realKeychainItem(), real, 'the real keychain\'s kosa-admin item is as it was'));
+  }
   const state = serviceState();
   const { route, github, db, ideas } = createAdminService(state, {
     pages: path => {
