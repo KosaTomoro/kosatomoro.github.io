@@ -30,6 +30,8 @@ export async function fromHeic(file, { platform = process.platform } = {}) {
       await run('heif-convert', [resolve(file), copy], { timeout: 120_000 });
     } catch (error) {
       if (error.code === 'ENOENT') throw new Failure('image_heic_tool_missing');
+      // libheif without its HEVC decoder, which Debian and Ubuntu package separately.
+      if (/plugin|decoder|not supported|unsupported/i.test(String(error.stderr ?? ''))) throw new Failure('image_heic_tool_missing', 'decoder');
       throw new Failure('image_unreadable');
     }
     // A file holding several pictures gives picture-1.png, picture-2.png…: the first is the photo.

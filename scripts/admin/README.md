@@ -73,7 +73,7 @@ npm uninstall -g kosa-admin
 
 ## 图片
 
-支持 JPEG、PNG、WebP、AVIF、GIF 和 iPhone 的 HEIC。HEIC 要先转换：macOS 用系统自带的 `sips`；Linux 要装 `heif-convert`（Debian/Ubuntu：`sudo apt install libheif-examples`；Fedora：`sudo dnf install libheif-tools`）；Windows 没有可用的工具，会返回 `image_heic_unsupported`，请提供 JPEG、PNG 或 WebP（在 iPhone 上导出为 JPEG，或把「设置 → 相机 → 格式」改成「兼容性最佳」）。
+支持 JPEG、PNG、WebP、AVIF、GIF 和 iPhone 的 HEIC。HEIC 要先转换：macOS 用系统自带的 `sips`；Linux 要装 `heif-convert` 和 HEVC 解码插件（Debian/Ubuntu：`sudo apt install libheif-examples libheif-plugin-libde265`；Fedora：`sudo dnf install libheif-tools`）；Windows 没有可用的工具，会返回 `image_heic_unsupported`，请提供 JPEG、PNG 或 WebP（在 iPhone 上导出为 JPEG，或把「设置 → 相机 → 格式」改成「兼容性最佳」）。
 
 ## 常见问题
 

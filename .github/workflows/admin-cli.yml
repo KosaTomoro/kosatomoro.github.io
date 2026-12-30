@@ -70,7 +70,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q gnome-keyring dbus-x11 libheif-examples
+          sudo apt-get install -y -q gnome-keyring dbus-x11 libheif-examples libheif-plugin-libde265
+          # What this libheif reads: the tests expect it to turn a phone's HEIC upright.
+          heif-convert tests/fixtures/sideways.heic "$RUNNER_TEMP/sideways.png" && file "$RUNNER_TEMP/sideways.png"
       - name: Unit tests
         run: node --test tests/admin.test.mjs
       - name: Packed and installed, with the Secret Service

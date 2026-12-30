@@ -142,7 +142,7 @@ JSON
 
 ### 图片
 
-支持 JPEG、PNG、WebP、AVIF、GIF 和 iPhone 的 HEIC。HEIC 在 Mac 上用系统自带的 `sips` 转换，在 Linux 上要装 `heif-convert`；Windows 上转换不了，会返回 `image_heic_unsupported`，这时请主人给 JPEG 或 PNG。
+支持 JPEG、PNG、WebP、AVIF、GIF 和 iPhone 的 HEIC。HEIC 在 Mac 上用系统自带的 `sips` 转换，在 Linux 上要装 `heif-convert` 和 HEVC 解码插件（Debian/Ubuntu：`libheif-examples libheif-plugin-libde265`）；Windows 上转换不了，会返回 `image_heic_unsupported`，这时请主人给 JPEG 或 PNG。
 
 ## Windows 上的写法
 

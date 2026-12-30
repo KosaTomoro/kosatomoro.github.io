@@ -17,7 +17,7 @@ import sharp from 'sharp';
 import { pack } from '../scripts/admin/pack.mjs';
 import { npmScript } from '../scripts/admin/update.mjs';
 import { version } from '../scripts/admin/version.mjs';
-import { createAdminService, serve, serviceState, sitePages } from './admin-stand-ins.mjs';
+import { createAdminService, serve, serviceState, sitePages, throwawayKeychain } from './admin-stand-ins.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const platform = process.platform;
@@ -53,18 +53,8 @@ test('the packed command line, installed with npm, signs in, publishes and signs
   assert.ok(!existsSync(join(packageRoot, 'src', 'data')), 'no site data in the package');
 
   if (platform === 'darwin') {
-    // The login keychain of the test's home: a file the test made, never in the real search list.
-    mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true });
-    mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
-    const keychain = join(home, 'Library', 'Keychains', 'login.keychain-db');
-    const security = (...args) => execFileSync('/usr/bin/security', args, { env: { HOME: home }, stdio: 'pipe' });
-    const searched = () => execFileSync('/usr/bin/security', ['list-keychains'], { encoding: 'utf8' })
-      + execFileSync('/usr/bin/security', ['default-keychain'], { encoding: 'utf8' });
-    const before = searched();
-    security('create-keychain', '-p', 'fixture', keychain);
-    security('set-keychain-settings', keychain);
-    security('unlock-keychain', '-p', 'fixture', keychain);
-    t.after(() => assert.equal(searched(), before, 'the search list and default keychain are as they were'));
+    const keychain = throwawayKeychain(home);
+    t.after(() => assert.ok(keychain.unchanged(), 'the search list and default keychain are as they were'));
   }
 
   const state = serviceState();
@@ -106,7 +96,9 @@ test('the packed command line, installed with npm, signs in, publishes and signs
     assert.equal(who.status, 3, who.stdout + who.stderr);
     assert.equal(who.json.error, 'login_required', who.stdout);
     // npm's own command file works too (a shell script, or a .cmd on Windows).
-    const viaShim = spawnSync(shim, ['id'], { cwd: elsewhere, env, encoding: 'utf8', shell: platform === 'win32' });
+    const viaShim = platform === 'win32'
+      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', shim, 'id'], { cwd: elsewhere, env, encoding: 'utf8' })
+      : spawnSync(shim, ['id'], { cwd: elsewhere, env, encoding: 'utf8' });
     assert.match(viaShim.stdout, /"ok":true,"id":"[0-9a-f-]{36}"/, viaShim.stderr);
   });
 
@@ -192,8 +184,16 @@ test('the packed command line, installed with npm, signs in, publishes and signs
       '{"item":{"body":"在 Windows 上发的灵感","body_en":"An idea from Windows"}}',
       "'@ | & '" + shim + "' publish idea " + id + ' --wait 0',
     ].join('\r\n') + '\r\n');
-    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
-      { cwd: elsewhere, env: routed, encoding: 'utf8' });
+    // Not spawnSync: the stand-ins answer from this process, which must keep running meanwhile.
+    const ran = await new Promise(done => {
+      const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script],
+        { cwd: elsewhere, env: routed, stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+      child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+      child.on('close', () => done({ stdout, stderr }));
+    });
     const json = JSON.parse(ran.stdout.trim().split('\n').at(-1));
     assert.equal(json.state, 'live', ran.stdout + ran.stderr);
     assert.equal(service.ideas.get(id).body, '在 Windows 上发的灵感');

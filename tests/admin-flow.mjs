@@ -22,7 +22,7 @@ import { obtainCode } from '../scripts/admin/login.mjs';
 import { Failure } from '../scripts/admin/result.mjs';
 import { site } from '../src/config.ts';
 import { fixtureBody } from './article-fixture.mjs';
-import { createAdminService, serviceState } from './admin-stand-ins.mjs';
+import { createAdminService, serviceState, throwawayKeychain } from './admin-stand-ins.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
@@ -79,23 +79,6 @@ async function phonePhoto(directory) {
   return jpeg;
 }
 
-/** A keychain file for the session, made in the test's own home folder, never in the search list. */
-function throwawayKeychain(t, home) {
-  mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true });
-  mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
-  const file = join(home, 'Library', 'Keychains', 'login.keychain-db');
-  // `security` keeps the search list under HOME, so these stay out of the real one.
-  const security = (...args) => execFileSync('/usr/bin/security', args, { env: { HOME: home }, stdio: 'pipe' });
-  const searched = () => execFileSync('/usr/bin/security', ['list-keychains'], { encoding: 'utf8' })
-    + execFileSync('/usr/bin/security', ['default-keychain'], { encoding: 'utf8' });
-  const before = searched();
-  security('create-keychain', '-p', 'fixture', file);
-  security('set-keychain-settings', file);
-  security('unlock-keychain', '-p', 'fixture', file);
-  t.after(() => assert.equal(searched(), before, 'the search list and default keychain are as they were'));
-  return file;
-}
-
 test('the command line, loopback sign-in, the real store code, the real publishing handler and built pages', { timeout: 600_000 }, async t => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), 'admin-flow-')));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -115,7 +98,10 @@ test('the command line, loopback sign-in, the real store code, the real publishi
   const makeDevice = name => {
     const home = join(directory, name);
     mkdirSync(home, { recursive: true });
-    if (mac) throwawayKeychain(t, home);
+    if (mac) {
+      const keychain = throwawayKeychain(home);
+      t.after(() => assert.ok(keychain.unchanged(), 'the search list and default keychain are as they were'));
+    }
     const store = mac ? undefined : memoryStore();
     return device({ home, directory: join(home, 'state'), system: store,
       obtain: (url, options) => obtainCode(url, { ...options, output: quiet, open: async address => { await fetch(address); } }) });

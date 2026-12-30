@@ -5,7 +5,10 @@
 // own session, so signing one device out leaves another signed in, as Supabase does with scope=local.
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { repository, site } from '../src/config.ts';
 import { createHandler } from '../supabase/functions/console-publish/handler.ts';
@@ -281,4 +284,26 @@ export async function serve(route) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return { server, origin: 'http://127.0.0.1:' + server.address().port };
+}
+
+/**
+ * macOS: a login keychain for the test's own home folder, where the command line looks for it
+ * (~/Library/Keychains/login.keychain-db), made with `security` under that home so the real search list and default
+ * keychain stay as they are. `unchanged()` says whether they did.
+ */
+export function throwawayKeychain(home) {
+  mkdirSync(join(home, 'Library', 'Preferences'), { recursive: true });
+  mkdirSync(join(home, 'Library', 'Keychains'), { recursive: true });
+  const named = join(home, 'Library', 'Keychains', 'login.keychain');
+  const file = named + '-db';
+  const security = (...args) => execFileSync('/usr/bin/security', args, { env: { HOME: home }, stdio: 'pipe' });
+  const searched = () => execFileSync('/usr/bin/security', ['list-keychains'], { encoding: 'utf8' })
+    + execFileSync('/usr/bin/security', ['default-keychain'], { encoding: 'utf8' });
+  const before = searched();
+  // macOS stores a keychain named x.keychain as x.keychain-db, the login keychain's own name; an older one may not.
+  security('create-keychain', '-p', 'fixture', named);
+  if (!existsSync(file) && existsSync(named)) renameSync(named, file);
+  security('unlock-keychain', '-p', 'fixture', file);
+  security('set-keychain-settings', file);
+  return { file, unchanged: () => searched() === before };
 }

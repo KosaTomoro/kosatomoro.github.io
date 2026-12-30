@@ -71,7 +71,7 @@ const errors = {
   published_original_locked: '已发布灵感的中文原文不能改，只能改英文。', no_changes: '内容和线上一样，没有需要发布的改动。',
   not_found: '找不到这一项。', item_offline: '这一项已下线，第一版只能在控制台处理。', idea_conflict: '线上的灵感内容和这次要发布的不一致。',
   image_heic_unsupported: heic,
-  image_heic_tool_missing: '这台电脑没有转换 HEIC 照片的工具。装上 heif-convert（Debian/Ubuntu：sudo apt install libheif-examples；Fedora：sudo dnf install libheif-tools）后重试，或提供 JPEG、PNG 或 WebP。',
+  image_heic_tool_missing: '这台电脑没有转换 HEIC 照片的工具。装上 heif-convert 和 HEVC 解码插件（Debian/Ubuntu：sudo apt install libheif-examples libheif-plugin-libde265；Fedora：sudo dnf install libheif-tools）后重试，或提供 JPEG、PNG 或 WebP。',
   login_required: '这台电脑还没登录，或登录已失效。请主人在终端运行 kosa-admin login（没有浏览器的电脑用 kosa-admin login --no-browser）。',
   already_signed_in: '这台电脑已经登录了。', not_owner: '这个 GitHub 账号不是网站主人。',
   login_denied: '登录没有通过。', login_cancelled: '登录被取消。',
