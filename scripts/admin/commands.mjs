@@ -1,6 +1,3 @@
-import { execFileSync } from 'node:child_process';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { site } from '../../src/config.ts';
 import { charCount } from '../../src/lib/content-schema.ts';
@@ -240,39 +237,35 @@ async function waitFor(inspect, seconds, trace) {
   }
 }
 
-/**
- * Removes a session this build can no longer read, left by an earlier build. It
- * stays valid at Supabase until the owner signs out all devices in the console.
- */
-async function forget(call, keychain) {
-  try {
-    const { state } = await call({ op: 'held' });
-    requireInput(state !== 'held', 'use_logout');
-    return { state: 'nothing_to_forget' };
-  } catch (error) {
-    if (error.code !== 'session_other_build') throw error;
+/** The options of `login`: --no-browser, and --store file for a machine without a usable credential store. */
+function loginOptions(options) {
+  const request = {};
+  for (let i = 0; i < options.length; i++) {
+    const option = options[i];
+    if (option === '--no-browser' && request.browser === undefined) request.browser = false;
+    else if (option === '--store' && options[i + 1] === 'file' && request.store === undefined) {
+      request.store = 'file';
+      i++;
+    } else if (option === '--store=file' && request.store === undefined) request.store = 'file';
+    else throw new Failure('usage');
   }
-  try {
-    execFileSync('/usr/bin/security', ['delete-generic-password', '-s', 'space.kosatomoro.admin', '-a', 'console-owner-v1', keychain],
-      { stdio: 'ignore', timeout: 30_000 });
-  } catch {
-    throw new Failure('keychain_denied');
-  }
-  return { state: 'forgotten' };
+  return request;
 }
 
 /** How long publish watches before answering. Agents' tool calls are often cut off after two minutes. */
 const publishWait = { idea: 30, other: 90 };
 
-export async function execute(args, readInput, call, { keychain = join(homedir(), 'Library/Keychains/login.keychain-db') } = {}) {
+export async function execute(args, readInput, call) {
   let metadata = {};
   const trace = { step: 'input', sent: false };
   try {
     const [command, kind, id, ...options] = args;
     if (['login', 'logout', 'whoami', 'forget'].includes(command)) {
-      requireInput(args.length === 1, 'usage');
+      const extra = args.slice(1);
+      requireInput(command === 'login' || extra.length === 0, 'usage');
+      const request = { op: command, ...command === 'login' ? loginOptions(extra) : {} };
       trace.step = 'sign_in';
-      return describe({ ok: true, command, ...command === 'forget' ? await forget(call, keychain) : await call({ op: command }) });
+      return describe({ ok: true, command, ...await call(request) });
     }
     requireInput(knownKind(kind), 'usage');
     if (command === 'get') {

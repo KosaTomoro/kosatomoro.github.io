@@ -16,6 +16,7 @@ export function linkNodeModules(checkout, copy) {
   mkdirSync(own);
   for (const name of readdirSync(packages)) {
     if (name.startsWith('.') && name !== '.bin') continue;
-    symlinkSync(join(packages, name), join(own, name), 'dir');
+    // A junction on Windows, which needs no privilege there; the same directory link elsewhere.
+    symlinkSync(join(packages, name), join(own, name), process.platform === 'win32' ? 'junction' : 'dir');
   }
 }

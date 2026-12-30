@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -11,17 +11,31 @@ export const digest = value => createHash('sha256').update(value).digest('hex');
 const run = promisify(execFile);
 
 /**
- * A phone's HEIC photo: sharp's prebuilt library reads its header but cannot
- * decode HEVC, so macOS's sips turns it into a PNG first. It keeps the
- * orientation tag and the colour profile, which sharp then applies.
+ * A phone's HEIC photo: sharp's prebuilt library reads its header but cannot decode HEVC, so a system tool turns it
+ * into a PNG first. macOS's sips keeps the orientation tag and the colour profile, which sharp then applies. On Linux,
+ * libheif's heif-convert, where installed, turns the picture upright itself (`upright`). Windows has no such tool
+ * built in: the owner is asked for a JPEG or PNG instead.
  */
-async function fromHeic(file) {
-  requireInput(process.platform === 'darwin', 'image_unreadable');
+export async function fromHeic(file, { platform = process.platform } = {}) {
+  requireInput(typeof file === 'string', 'image_unreadable');
+  if (platform === 'win32') throw new Failure('image_heic_unsupported');
   const work = await mkdtemp(join(tmpdir(), 'admin-image-'));
   try {
     const copy = join(work, 'picture.png');
-    await run('/usr/bin/sips', ['-s', 'format', 'png', resolve(file), '--out', copy], { timeout: 60_000 });
-    return await readFile(copy);
+    if (platform === 'darwin') {
+      await run('/usr/bin/sips', ['-s', 'format', 'png', resolve(file), '--out', copy], { timeout: 60_000 });
+      return { bytes: await readFile(copy), upright: false };
+    }
+    try {
+      await run('heif-convert', [resolve(file), copy], { timeout: 120_000 });
+    } catch (error) {
+      if (error.code === 'ENOENT') throw new Failure('image_heic_tool_missing');
+      throw new Failure('image_unreadable');
+    }
+    // A file holding several pictures gives picture-1.png, picture-2.png…: the first is the photo.
+    const written = (await readdir(work)).filter(name => name.endsWith('.png')).sort();
+    requireInput(written.length, 'image_unreadable');
+    return { bytes: await readFile(join(work, written.includes('picture.png') ? 'picture.png' : written[0])), upright: true };
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -43,8 +57,9 @@ export async function imageFile(kind, key, source) {
     }
     let details = await open(original).metadata();
     requireInput(['jpeg', 'png', 'webp', 'avif', 'heif', 'gif'].includes(details.format), 'image_type');
+    let upright = false;
     if (details.format === 'heif' && details.compression === 'hevc') {
-      original = await fromHeic(source);
+      ({ bytes: original, upright } = await fromHeic(source));
       details = await open(original).metadata();
     }
     const picture = open(original);
@@ -53,11 +68,12 @@ export async function imageFile(kind, key, source) {
     const ext = gif ? 'gif' : avatar ? 'jpg' : 'webp';
     let bytes = original;
     if (!gif) {
-      picture.rotate();
+      // A picture already turned upright keeps whatever tag it carries from being applied a second time.
+      if (!upright) picture.rotate();
       if (avatar) picture.resize(400, 400).flatten({ background: 'white' });
       else if (kind === 'video') {
         // As the console crops: 16:9 around the middle, 1280 wide at most and never enlarged.
-        const { width, height } = details.autoOrient;
+        const { width, height } = upright ? details : details.autoOrient;
         const wide = Math.max(16, Math.min(1280, Math.floor(Math.min(width, height * 16 / 9) / 16) * 16));
         picture.resize(wide, wide / 16 * 9);
       } else picture.resize(1600, 1600, { fit: 'inside', withoutEnlargement: true });

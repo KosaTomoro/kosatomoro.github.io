@@ -448,3 +448,290 @@ test('a draft saved between the check and the submit is named too', async () => 
   });
   assert.deepEqual([result.error, result.step, result.detail], ['draft_conflict', 'publish', { updated: '2026-12-25T20:55:00Z', fields: null }]);
 });
+
+// The portable command line: what decides how it runs on each system, without signing in or touching a real store.
+const { supported, refusal } = await import('../scripts/admin/node-version.mjs');
+const { opener, pastedCode } = await import('../scripts/admin/login.mjs');
+const { fileStore, keyringStore, macKeychain } = await import('../scripts/admin/store.mjs');
+const { locked } = await import('../scripts/admin/lock.mjs');
+const { oldInstall, removeSkill, skillFolders, skillText, writeSkill } = await import('../scripts/admin/setup.mjs');
+const { installPrefix, latestRelease, update } = await import('../scripts/admin/update.mjs');
+const { checkPackage, packageFiles, sourceFiles, transform } = await import('../scripts/admin/pack.mjs');
+const { invoke } = await import('../scripts/admin/broker.mjs');
+const fs = await import('node:fs');
+const os = await import('node:os');
+const path = await import('node:path');
+const { setTimeout: wait } = await import('node:timers/promises');
+
+const scratch = t => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'admin-unit-')));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  return folder;
+};
+
+test('an older Node is told what to install, in one JSON line, before anything else loads', () => {
+  for (const [version, ok] of [['20.18.1', false], ['22.11.9', false], ['22.12.0', true], ['v22.19.0', true], ['24.0.0', true], ['26.3.1', true]]) {
+    assert.equal(supported(version), ok, version);
+  }
+  const answer = refusal('v20.18.1');
+  assert.deepEqual([answer.ok, answer.error, exitCode(answer)], [false, 'node_unsupported', 2]);
+  assert.match(answer.message, /22\.12\.0.*v20\.18\.1/);
+});
+
+test('login takes --no-browser and --store file, and nothing else', async () => {
+  const asked = [];
+  const call = async request => { asked.push(request); return { state: 'signed_in', store: 'file' }; };
+  const result = await execute(['login', '--no-browser', '--store', 'file'], null, call);
+  assert.deepEqual(asked, [{ op: 'login', browser: false, store: 'file' }]);
+  assert.match(result.message, /只有本账号能读的文件/);
+  for (const args of [['login', '--store', 'keychain'], ['login', '--browser'], ['whoami', '--no-browser'], ['logout', 'x']]) {
+    assert.equal((await execute(args, null, call)).error, 'usage', args.join(' '));
+  }
+  assert.equal(asked.length, 1);
+});
+
+test('the address pasted after signing in elsewhere gives the code, and nothing else does', () => {
+  const code = randomUUID();
+  assert.deepEqual(pastedCode(`  http://127.0.0.1:53682/callback?code=${code}  `), { code });
+  assert.deepEqual(pastedCode(code), { code });
+  assert.deepEqual(pastedCode('http://127.0.0.1:53682/callback?error=access_denied&error_description=x'), { cancelled: true });
+  assert.deepEqual(pastedCode('http://127.0.0.1:53682/callback#error=server_error'), { cancelled: true });
+  for (const other of [`http://localhost:53682/callback?code=${code}`, `https://evil.example/callback?code=${code}`,
+    `http://127.0.0.1:53682/other?code=${code}`, `http://127.0.0.1:53682/callback?code=${code}&code=${code}`, 'hello', '']) {
+    assert.equal(pastedCode(other), null, other);
+  }
+  assert.deepEqual(opener('https://x.test/a?b=1&c=2', { platform: 'darwin', env: {} }), ['/usr/bin/open', ['https://x.test/a?b=1&c=2']]);
+  const windows = opener('https://x.test/a?b=1&c=2', { platform: 'win32', env: { SystemRoot: 'C:\\Windows' } });
+  assert.deepEqual(windows[1], ['url.dll,FileProtocolHandler', 'https://x.test/a?b=1&c=2']);
+  assert.match(windows[0], /rundll32\.exe$/);
+  assert.deepEqual(opener('u', { platform: 'linux', env: {} }), ['xdg-open', ['u']]);
+  assert.deepEqual(opener('u', { platform: 'linux', env: { BROWSER: '/usr/bin/firefox' } }), ['/usr/bin/firefox', ['u']]);
+});
+
+test('the Mac keychain store passes the session on standard input, reads it back, and names what went wrong', { skip: process.platform === 'win32' && 'a macOS store, with macOS paths' }, async t => {
+  const home = scratch(t);
+  const store = macKeychain({ home, run: async () => assert.fail('nothing is run without the keychain') });
+  await assert.rejects(store.read(), { code: 'keychain_unavailable' });
+  fs.mkdirSync(path.join(home, 'Library', 'Keychains'), { recursive: true });
+  fs.writeFileSync(path.join(home, 'Library', 'Keychains', 'login.keychain-db'), '');
+  let held = null;
+  const calls = [];
+  const fake = async (args, { input } = {}) => {
+    calls.push({ args, input });
+    if (args[0] === '-i') {
+      held = input.match(/ -w (\S+) /)[1];
+      return { status: 0, stdout: '', stderr: '' };
+    }
+    if (args[0] === 'find-generic-password') return held === null ? { status: 44, stdout: '', stderr: 'not found' } : { status: 0, stdout: held + '\n', stderr: '' };
+    held = null;
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  const keychain = macKeychain({ home, run: fake });
+  assert.equal(await keychain.read(), null);
+  const session = JSON.stringify({ origin: 'https://x.supabase.co', key: 'sb_publishable_x', access: 'a'.repeat(1500), refresh: 'r', expires: 1 });
+  await keychain.write(session);
+  assert.equal(await keychain.read(), session);
+  const written = calls.find(call => call.args[0] === '-i');
+  assert.ok(!written.args.some(arg => arg.includes('a'.repeat(20))), 'the secret is no argument');
+  assert.ok(!written.input.includes('a'.repeat(20)), 'it goes in deflated and encoded');
+  assert.ok(written.input.endsWith('"' + path.join(home, 'Library', 'Keychains', 'login.keychain-db') + '"\n'), 'the keychain is named');
+  await keychain.remove();
+  assert.equal(await keychain.read(), null);
+  // A line long enough to be split by `security -i` is never sent.
+  const random = (await import('node:crypto')).randomBytes(6000).toString('base64');
+  await assert.rejects(keychain.write(JSON.stringify({ access: random })), { code: 'keychain_denied', detail: 'too_long' });
+  for (const [answer, code] of [[{ status: 36, stdout: '', stderr: 'User interaction is not allowed.' }, 'keychain_locked'],
+    [{ status: null, stdout: '', stderr: '', timedOut: true }, 'keychain_locked'], [{ status: 51, stdout: '', stderr: 'other' }, 'keychain_denied']]) {
+    await assert.rejects(macKeychain({ home, run: async () => answer }).read(), { code });
+  }
+  await assert.rejects(macKeychain({ home, run: async () => ({ status: 0, stdout: 'not base64!\n', stderr: '' }) }).read(), { code: 'session_unreadable' });
+  // `security -i` answering 0 for a line it did not take as meant: only what reads back counts.
+  await assert.rejects(macKeychain({ home, run: async args => args[0] === '-i' ? { status: 0 } : { status: 44 } }).write(session),
+    { code: 'keychain_denied', detail: 'unverified' });
+});
+
+test('Credential Manager and the Secret Service are reached through the keyring library, pinned, with no silent fallback', async () => {
+  const made = [];
+  let secret = null;
+  const module = { AsyncEntry: class {
+    constructor(...args) { made.push(args); }
+    async getSecret() { return secret === null ? null : Array.from(secret); }
+    async setSecret(bytes) { secret = Buffer.from(bytes); }
+    async deleteCredential() { secret = null; return true; }
+  } };
+  const linux = keyringStore({ platform: 'linux', load: async () => module });
+  assert.equal(linux.name, 'secret-service');
+  assert.equal(await linux.read(), null);
+  await linux.write('{"session":true}');
+  assert.equal(await linux.read(), '{"session":true}');
+  assert.ok(secret.length < 2560);
+  assert.deepEqual(made[0], ['space.kosatomoro.kosa-admin', 'owner-session', { linux: { store: 'secret-service' } }]);
+  const windows = keyringStore({ platform: 'win32', load: async () => module });
+  assert.equal(windows.name, 'windows-credential-manager');
+  await windows.read();
+  assert.deepEqual(made[1], ['space.kosatomoro.kosa-admin', 'owner-session', undefined]);
+  const failing = code => keyringStore({ platform: 'linux', load: async () => ({ AsyncEntry: class {
+    constructor() { if (code === 'construct') throw Object.assign(new Error('no D-Bus'), { code: 'PlatformFailure' }); }
+    async getSecret() { throw Object.assign(new Error('x'), { code }); }
+  } }) });
+  for (const [code, expected] of [['NoStorageAccess', 'keychain_locked'], ['PlatformFailure', 'keychain_unavailable'], ['construct', 'keychain_unavailable'],
+    ['BadDataFormat', 'session_unreadable'], ['Ambiguous', 'keychain_denied']]) {
+    await assert.rejects(failing(code).read(), { code: expected }, code);
+  }
+  await assert.rejects(keyringStore({ platform: 'linux', load: async () => { throw new Error('missing'); } }).read(), { code: 'keychain_unavailable' });
+  secret = Buffer.from('not deflated');
+  await assert.rejects(linux.read(), { code: 'session_unreadable' });
+});
+
+test('the file a machine without a store may use is readable by its account only', { skip: process.platform === 'win32' && 'Windows has no Unix modes' }, async t => {
+  const folder = path.join(scratch(t), 'state');
+  const store = fileStore(folder);
+  assert.equal(await store.read(), null);
+  await store.write('{"a":1}');
+  assert.equal(await store.read(), '{"a":1}');
+  assert.equal(fs.statSync(store.path).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(folder).mode & 0o777, 0o700);
+  fs.chmodSync(store.path, 0o644);
+  await assert.rejects(store.read(), { code: 'file_store_insecure' });
+  fs.chmodSync(store.path, 0o600);
+  fs.chmodSync(folder, 0o755);
+  await assert.rejects(store.read(), { code: 'file_store_insecure' });
+  fs.chmodSync(folder, 0o700);
+  await store.remove();
+  assert.equal(await store.read(), null);
+});
+
+test('one process at a time holds the session, and a lock left by a process that has gone is taken back', async t => {
+  const folder = scratch(t);
+  const order = [];
+  await Promise.all([1, 2, 3].map(n => locked(folder, async () => {
+    order.push('in' + n);
+    await wait(30);
+    order.push('out' + n);
+  })));
+  for (let i = 0; i < order.length; i += 2) assert.equal(order[i].slice(2), order[i + 1].slice(3), order.join());
+  fs.writeFileSync(path.join(folder, 'session.lock'), JSON.stringify({ pid: 2 ** 30, token: 'gone', at: Date.now() }));
+  assert.equal(await locked(folder, async () => 'taken'), 'taken');
+  assert.ok(!fs.existsSync(path.join(folder, 'session.lock')));
+  fs.writeFileSync(path.join(folder, 'session.lock'), JSON.stringify({ pid: process.pid, token: 'mine', at: Date.now() }));
+  await assert.rejects(locked(folder, async () => 'never', { wait: 300 }), { code: 'session_busy' });
+  fs.writeFileSync(path.join(folder, 'session.lock'), JSON.stringify({ pid: process.pid, token: 'old', at: Date.now() - 3_600_000 }));
+  assert.equal(await locked(folder, async () => 'stale'), 'stale');
+});
+
+test('requests still pass through JSON, as they did over the pipe to the Mac program', async t => {
+  const folder = scratch(t);
+  const stored = { origin: 'https://fixture.supabase.co', key: 'sb_publishable_fixture', access: 'token', refresh: 'r', expires: Date.now() / 1000 + 3600 };
+  const store = { name: 'memory', async read() { return JSON.stringify(stored); }, async probe() {}, async write() {}, async remove() {} };
+  t.mock.method(globalThis, 'fetch', async raw => {
+    const url = new URL(raw);
+    if (url.pathname === '/auth/v1/user') return Response.json({ id: 'owner' });
+    if (url.pathname === '/rest/v1/rpc/is_site_owner') return Response.json(true);
+    return assert.fail('nothing else is asked: ' + url.pathname);
+  });
+  const options = { directory: folder, store };
+  // `base: undefined` is dropped on the way, so the item is refused before anything is sent.
+  await assert.rejects(invoke({ op: 'submit', id, kind: 'list100', key: '5', data: goal, base: undefined }, options), { code: 'invalid_item', stage: 'request' });
+  assert.deepEqual(await invoke({ op: 'whoami' }, options), { state: 'owner', store: 'memory' });
+  await assert.rejects(invoke({ op: 'undo', id }, options), { code: 'invalid_operation' });
+  await assert.rejects(invoke('whoami', options), { code: 'invalid_request', stage: 'session' });
+});
+
+test('setup writes the skill only into its own folders, with this machine\'s paths', async t => {
+  const home = scratch(t);
+  const env = {};
+  assert.deepEqual(skillFolders({ home, env }).map(folder => folder.agents), ['Codex, Antigravity']);
+  fs.mkdirSync(path.join(home, '.claude'));
+  fs.mkdirSync(path.join(home, '.gemini', 'antigravity'), { recursive: true });
+  assert.deepEqual(skillFolders({ home, env }).map(folder => folder.path), [path.join(home, '.agents', 'skills'), path.join(home, '.claude', 'skills'),
+    path.join(home, '.gemini', 'antigravity', 'skills')]);
+  const custom = path.join(home, 'claude-config');
+  fs.mkdirSync(custom);
+  assert.equal(skillFolders({ home, env: { CLAUDE_CONFIG_DIR: custom } })[1].path, path.join(custom, 'skills'));
+  const text = skillText({ node: '/opt/node/bin/node', command: '/opt/kosa/kosa-admin.mjs', platform: 'linux' });
+  assert.match(text, /"\/opt\/node\/bin\/node" "\/opt\/kosa\/kosa-admin\.mjs" whoami/);
+  assert.match(skillText({ node: 'C:\\node\\node.exe', command: 'C:\\npm\\kosa-admin.mjs', platform: 'win32' }), /& "C:\\node\\node\.exe" "C:\\npm\\kosa-admin\.mjs" whoami/);
+  const folder = path.join(home, '.agents', 'skills');
+  assert.equal(writeSkill(folder, text).state, 'installed');
+  assert.equal(writeSkill(folder, text + '\n').state, 'updated');
+  assert.equal(fs.readFileSync(path.join(folder, 'kosatomoro-website', 'SKILL.md'), 'utf8'), text + '\n');
+  assert.deepEqual(fs.readdirSync(folder), ['kosatomoro-website'], 'no half-written folder is left');
+  const theirs = path.join(home, 'theirs');
+  fs.mkdirSync(path.join(theirs, 'kosatomoro-website'), { recursive: true });
+  assert.equal(writeSkill(theirs, text).state, 'left_alone');
+  assert.equal(removeSkill(theirs).state, 'left_alone');
+  assert.equal(removeSkill(folder).state, 'removed');
+  assert.equal(removeSkill(folder).state, 'absent');
+});
+
+test('setup notices the Mac-only install it replaces', { skip: process.platform === 'win32' && 'a Mac layout' }, async t => {
+  const home = scratch(t);
+  assert.equal(oldInstall({ home }), null);
+  const app = path.join(home, 'Library', 'Application Support', 'space.kosatomoro.admin', 'app');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'admin'), '');
+  fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+  fs.symlinkSync(path.join(app, 'admin'), path.join(home, '.local', 'bin', 'kosa-admin'));
+  assert.equal(oldInstall({ home }).command, path.join(home, '.local', 'bin', 'kosa-admin'));
+});
+
+test('update installs the newest release over this copy with npm, or says what to run', async t => {
+  const releases = [
+    { tag_name: 'kosa-admin-v1.2.0', draft: false, prerelease: false, assets: [{ name: 'kosa-admin-1.2.0.tgz', browser_download_url: 'https://github.com/KosaTomoro/kosatomoro.github.io/releases/download/kosa-admin-v1.2.0/kosa-admin-1.2.0.tgz' }] },
+    { tag_name: 'kosa-admin-v9.0.0', draft: false, prerelease: true, assets: [{ name: 'kosa-admin-9.0.0.tgz', browser_download_url: 'https://github.com/KosaTomoro/kosatomoro.github.io/releases/download/kosa-admin-v9.0.0/kosa-admin-9.0.0.tgz' }] },
+    { tag_name: 'kosa-admin-v8.0.0', draft: false, prerelease: false, assets: [{ name: 'kosa-admin-8.0.0.tgz', browser_download_url: 'https://evil.example/kosa-admin-8.0.0.tgz' }] },
+    { tag_name: 'v3.0.0', draft: false, prerelease: false, assets: [] },
+  ];
+  const latest = await latestRelease({ fetchImpl: async () => Response.json(releases) });
+  assert.deepEqual([latest.version, latest.url.endsWith('/kosa-admin-1.2.0.tgz')], ['1.2.0', true]);
+  await assert.rejects(latestRelease({ fetchImpl: async () => new Response('', { status: 403 }) }), { code: 'update_unavailable' });
+  assert.equal(installPrefix(path.join('/opt', 'prefix', 'lib', 'node_modules', 'kosa-admin'), 'linux'), path.join('/opt', 'prefix'));
+  assert.equal(installPrefix(path.join('C:', 'npm', 'node_modules', 'kosa-admin'), 'win32'), path.join('C:', 'npm'));
+  assert.equal(installPrefix(path.join('/repo', 'scripts', 'admin'), 'linux'), null);
+  const folder = scratch(t);
+  const log = path.join(folder, 'npm-args.json');
+  const npm = path.join(folder, 'npm-cli.js');
+  fs.writeFileSync(npm, `require('fs').writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.NPM_EXIT || 0));`);
+  const ready = { latest: async () => latest, prefix: path.join(folder, 'prefix'), npm };
+  // What npm would have put there: the new copy, which writes its own skill.
+  const installed = path.join(folder, 'prefix', ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', 'kosa-admin', 'scripts', 'admin');
+  fs.mkdirSync(installed, { recursive: true });
+  fs.writeFileSync(path.join(installed, 'kosa-admin.mjs'), 'console.log(JSON.stringify({ ok: true, skills: [{ state: "updated" }], args: process.argv.slice(2) }));');
+  const done = await update([], ready);
+  assert.deepEqual([done.ok, done.state, done.version, done.skills], [true, 'updated', '1.2.0', [{ state: 'updated' }]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8')), ['install', '--global', '--prefix', path.join(folder, 'prefix'), '--no-audit', '--no-fund', latest.url]);
+  process.env.NPM_EXIT = '1';
+  t.after(() => delete process.env.NPM_EXIT);
+  const failed = await update([], ready);
+  assert.deepEqual([failed.ok, failed.error, failed.command, exitCode(failed)], [false, 'update_failed', 'npm install -g ' + latest.url, 2]);
+  assert.equal((await update([], { ...ready, prefix: null })).command, 'npm install -g ' + latest.url);
+  assert.equal((await update(['--check'], ready)).state, 'update_available');
+  assert.equal((await update([], { ...ready, latest: async () => null })).state, 'up_to_date');
+  await assert.rejects(update(['--force'], ready), { code: 'usage' });
+});
+
+test('the package holds the command and the rules it loads, as JavaScript, and nothing private', () => {
+  const files = packageFiles();
+  const names = Object.keys(files);
+  assert.ok(names.includes('scripts/admin/kosa-admin.mjs') && names.includes('scripts/admin/SKILL.md') && names.includes('src/lib/content-schema.js'));
+  assert.ok(!names.some(name => name.endsWith('.ts') || name.startsWith('tests/') || name.startsWith('src/data/') || name.endsWith('.swift')), names.join());
+  assert.deepEqual(checkPackage(files, names), []);
+  const manifest = JSON.parse(files['package.json']);
+  assert.deepEqual([manifest.name, manifest.bin['kosa-admin'], manifest.engines.node], ['kosa-admin', 'scripts/admin/kosa-admin.mjs', '>=22.12.0']);
+  assert.deepEqual(Object.keys(manifest.dependencies), ['@napi-rs/keyring', 'sharp']);
+  assert.equal(manifest.scripts, undefined, 'no install scripts');
+  // Only Node's own modules and the two dependencies are imported from outside the package.
+  for (const [name, text] of Object.entries(files)) {
+    if (!/\.m?js$/.test(name)) continue;
+    for (const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)['"]([^'".][^'"]*)['"]/g)) {
+      assert.ok(match[1].startsWith('node:') || ['sharp', '@napi-rs/keyring'].includes(match[1]), `${name} imports ${match[1]}`);
+    }
+  }
+  assert.match(transform('a.ts', "import { x } from './b.ts';\nimport type { Y } from './c.ts';\nconst z: number = 1;\n"),
+    /^import \{ x \} from '\.\/b\.js';\n *\nconst z +=  ?1;\n$/);
+  assert.deepEqual(checkPackage({ 'a.js': 'const key = "sb_secret_abc";' }, ['a.js']), ['a.js holds a secret key']);
+  assert.deepEqual(checkPackage({ 'a.js': '// someone@example.com' }, ['a.js']), ['a.js holds an email address']);
+  assert.deepEqual(checkPackage({ 'a.js': '"/Users/someone/x"' }, ['a.js']), ['a.js holds a path on a computer']);
+  assert.match(checkPackage({ 'a.js': '' }, ['a.js', 'b.js'])[0], /files differ/);
+  assert.ok(sourceFiles().every(file => !file.startsWith('tests/')));
+});

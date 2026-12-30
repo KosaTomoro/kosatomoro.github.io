@@ -246,15 +246,16 @@ Supabase 的免费项目一周没有数据库活动就会被自动暂停，暂�
 
 ## 命令行控制台
 
-在自己的 Mac 上，也可以让 agent（Orca、Codex、Antigravity）用命令行新增、修改、发布和查询灵感、List100、视频、小知识、文章和「关于」，走的是和网页控制台同一套草稿和发布函数。第一版不能删除、撤回或下线。
+在自己的电脑上（macOS、Windows、Linux 都可以），也可以让 agent（Codex、Claude Code、Antigravity、Orca）用命令行 `kosa-admin` 新增、修改、发布和查询灵感、List100、视频、小知识、文章和「关于」，走的是和网页控制台同一套草稿和发布函数。第一版不能删除、撤回或下线。
 
-一次性准备（需要 Node.js 24 和 Xcode 命令行工具）：
+一次性准备：在 Supabase 的 Authentication → URL Configuration → Redirect URLs 里有 `http://127.0.0.1:53682/callback`（已经加过的不用再加）。之后每台电脑只要装好 Node.js 22.12 或更新的版本，运行：
 
-1. 在 Supabase 的 Authentication → URL Configuration → Redirect URLs 里加上 `http://127.0.0.1:53682/callback`。
-2. 在仓库目录里运行 `npm ci`，再运行 `./admin install`。
-3. 运行 `~/.local/bin/kosa-admin login`，在浏览器里用 GitHub 授权。
+```sh
+npm install -g https://github.com/KosaTomoro/kosatomoro.github.io/releases/latest/download/kosa-admin.tgz
+kosa-admin setup
+```
 
-用法、退出码和各类内容的示例见 [`scripts/admin/README.md`](scripts/admin/README.md)。在 Mac 上改过 `scripts/admin/` 之后运行 `node --test tests/admin-mac.mjs`（不在 `npm run verify` 里）。
+`setup` 把给 agent 的技能装到 Codex、Claude Code 和 Antigravity 读取的位置，再在浏览器里用 GitHub 登录这台电脑（没有浏览器的电脑用 `kosa-admin setup --no-browser`）。每台电脑各自登录，会话存在系统自带的凭据库里。安装、更新、常见问题和从旧版（Mac 上 `./admin install` 装的）换过来的步骤见 [`scripts/admin/README.md`](scripts/admin/README.md)；给 agent 的用法和规则见 [`scripts/admin/SKILL.md`](scripts/admin/SKILL.md)。改过 `scripts/admin/` 之后运行 `node --test tests/admin-flow.mjs` 和 `node --test tests/admin-package.mjs`（不在 `npm run verify` 里，工作流「Test kosa-admin」会在 macOS、Linux 和 Windows 上跑）。
 
 ## 发布到 GitHub Pages
 
