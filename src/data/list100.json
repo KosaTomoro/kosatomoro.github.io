@@ -214,5 +214,14 @@
       "zh": "跟我的爱人生一个女孩和男孩（先生女儿后生男孩）",
       "en": "Have a girl and a boy with my partner (daughter first, then son)"
     }
+  },
+  {
+    "id": 29,
+    "status": "done",
+    "title": {
+      "zh": "全国自驾 2000 公里",
+      "en": "Drive 2,000 km across China"
+    },
+    "completed": "2026-12-31"
   }
 ]
