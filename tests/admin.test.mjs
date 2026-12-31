@@ -313,30 +313,63 @@ test('a video needs only its link and what YouTube cannot say, and a retry asks 
   assert.equal(short.error, 'missing_duration');
 });
 
-test('a goal marked done gets its date, and loses it when it moves back, as in the console', async () => {
+test('a goal marked done gets no date of its own, keeps one asked for, and loses it moving back or given null', async () => {
   const base = { id: 5, status: 'doing', title: { zh: '目标', en: 'Goal' } };
+  const done = { ...base, status: 'done' };
   let held = base;
+  let checked;
   let sent;
   const service = draft => async request => {
     if (request.op === 'status') return { ...status, list100: [held] };
-    if (request.op === 'checkDraft') return { available: true };
+    if (request.op === 'checkDraft') { checked = request.data; return { available: true }; }
     if (request.op === 'draftState') return draft;
     if (request.op === 'submit') { sent = request.data; throw staged('network', 'request'); }
-    if (request.op === 'settle') return null;
     return null;
   };
-  const ask = (item, draft = null) => execute(['publish', 'list100', id, '--wait', '0'],
-    () => ({ version: editable('list100', held).version, item }), service(draft));
+  const ask = (item, { command = 'publish', draft = null } = {}) => {
+    [checked, sent] = [undefined, undefined];
+    return execute([command, 'list100', id, ...command === 'publish' ? ['--wait', '0'] : []],
+      () => ({ version: editable('list100', held).version, item }), service(draft));
+  };
   await ask({ id: 5, status: 'done' });
-  assert.match(sent.completed, /^\d{4}-\d{2}-\d{2}$/);
-  // A retry on a later day asks for the same date, the one the draft holds.
-  await ask({ id: 5, status: 'done' }, { kind: 'list100', revision: 1, data: { ...sent, completed: '2026-01-02' } });
-  assert.equal(sent.completed, '2026-01-02');
-  held = { ...base, status: 'done', completed: '2026-02-03' };
-  await ask({ id: 5, status: 'todo' });
-  assert.equal(sent.completed, undefined);
+  assert.deepEqual(sent, done, 'done, and no date, as the other finished goals');
+  // Nor is a date taken from what an earlier attempt under the same id left in its draft.
+  await ask({ id: 5, status: 'done' }, { draft: { kind: 'list100', revision: 1, data: { ...done, completed: '2026-01-02' } } });
+  assert.deepEqual(sent, done);
+  await ask({ id: 5, status: 'done', completed: '2026-01-02' });
+  assert.deepEqual(sent, { ...done, completed: '2026-01-02' }, 'a date asked for is kept');
+  held = { ...done, completed: '2026-02-03' };
   await ask({ id: 5, title: { zh: '改名', en: 'Renamed' } });
-  assert.equal(sent.completed, '2026-02-03');
+  assert.equal(sent.completed, '2026-02-03', 'and stays while the goal stays done');
+  await ask({ id: 5, status: 'todo' });
+  assert.deepEqual(sent, { ...base, status: 'todo' }, 'moving back drops it');
+  // null takes the date away and leaves the goal done: checked, then published.
+  const valid = await ask({ id: 5, completed: null }, { command: 'check' });
+  assert.deepEqual([valid.ok, valid.state, checked], [true, 'valid', done]);
+  await ask({ id: 5, completed: null });
+  assert.deepEqual(sent, done);
+  held = done;
+  assert.equal((await ask({ id: 5, completed: null }, { command: 'check' })).error, 'no_changes');
+  const refused = await ask({ id: 5, completed: '2026-02-30' });
+  assert.deepEqual([refused.error, refused.step, sent], ['invalid_content', 'check', undefined], 'a day that does not exist is refused, and nothing sent');
+});
+
+test('a finished goal without a date is live once its row has none, and a cached row still showing one is not', async t => {
+  const finished = { ...goal, status: 'done' };
+  let date = '<time datetime="2026-12-31">2026-12-31</time>';
+  t.mock.method(globalThis, 'fetch', async raw => {
+    const url = new URL(raw);
+    if (url.pathname.endsWith('/runs')) return Response.json({ workflow_runs: [] });
+    if (url.hostname === 'raw.githubusercontent.com') return Response.json([finished]);
+    if (url.pathname === '/ideas/admin/index.html') return new Response('<div data-commit="' + sha + '">');
+    const title = url.pathname.startsWith('/en/') ? 'Goal' : '目标';
+    return new Response('<li class="life-item" data-status="done"><h2>' + title + '</h2>' + date + '</li>');
+  });
+  const record = { ...receipt, items: [{ ...change, after: finished, before: goal }] };
+  assert.equal((await tracker(record)()).state, 'content_unconfirmed');
+  date = '';
+  const result = await tracker(record)();
+  assert.deepEqual([result.ok, result.state, result.urls.length], [true, 'live', 2]);
 });
 
 test('a source the raw host fails to serve is read through the API, and nothing else is taken for it', async t => {

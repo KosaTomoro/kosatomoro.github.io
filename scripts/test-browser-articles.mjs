@@ -1,8 +1,9 @@
 // Browser test group: 文章, the owner's console writing, editing, publishing, taking offline and deleting articles, and
-// last, publishing right after typing in List100, 没用的小玩意 and 关于 (tests/editor-flush-checks.mjs), which needs
-// the same stand-ins. It runs in a process of its own, beside the other groups (scripts/browser-tests.mjs runs every one
-// at once), with its own stand-ins, built site and Chrome (tests/browser-kit.mjs). main is the App's GitHub stand-in,
-// with a live article that has two commits and an offline one with an image; a commit is live on the site at once.
+// last, publishing right after typing in List100, 没用的小玩意 and 关于 (tests/editor-flush-checks.mjs) and List100's
+// completion date (tests/list100-date-checks.mjs), which need the same stand-ins. It runs in a process of its own,
+// beside the other groups (scripts/browser-tests.mjs runs every one at once), with its own stand-ins, built site and
+// Chrome (tests/browser-kit.mjs). main is the App's GitHub stand-in, with a live article that has two commits and an
+// offline one with an image; a commit is live on the site at once.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -19,6 +20,7 @@ import { freshPage, lossChecks } from '../tests/article-loss-checks.mjs';
 import { clockScript } from '../tests/browser-clock.mjs';
 import { discardChecks } from '../tests/editor-discard-checks.mjs';
 import { flushChecks } from '../tests/editor-flush-checks.mjs';
+import { dateChecks } from '../tests/list100-date-checks.mjs';
 
 if (!chromePath) {
   if (process.env.CI) throw new Error('The browser test needs Chrome or Chromium in CI; set CHROME_PATH.');
@@ -503,13 +505,19 @@ try {
     await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
   }
 
-  // 12. 放弃修改 and the console's own clean-up, in every editor (tests/editor-discard-checks.mjs), each on a fresh page.
+  // 12. List100's completion date: none of its own for a goal marked done, in its row or its sheet; one picked is kept
+  //     until the goal leaves done (tests/list100-date-checks.mjs).
+  for (const [label, check] of dateChecks) {
+    await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
+  }
+
+  // 13. 放弃修改 and the console's own clean-up, in every editor (tests/editor-discard-checks.mjs), each on a fresh page.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: clockScript(Date.now()) });
   for (const [label, check] of discardChecks) {
     await check(context).catch((error) => { error.message = `${label}: ${error.message}`; throw error; });
   }
 
-  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing; and in List100, 没用的小玩意 and 关于 as well, the newest text published right after typing during a slow save (and a List100 status switched in its row just before), and a save that failed never published as an older version; and in every editor a draft gone when the console says so: a discard or an automatic clean-up that failed said, a draft whose save was never answered removed with the discard, another device\'s shown rather than left behind, and a discarded one never saved again.');
+  console.log('Browser test (articles) passed: which update 文章 waits for with each function and database; a new article written with autosave, raw HTML refused with its line, the Markdown tools, tags and an English name for a new one, headings matched across the languages; a new image kept in the private bucket through a refused save; the preview in both languages and on a phone, running no script; Escape giving the focus back to the article; the history read anonymously and a version restored as a draft; one publish carrying a new article with its image and tag name, a live article marked as updated and an offline one deleted with its images once a stale sign-in was refused; an edit of one line dropped; the publish undone; orphaned article images swept; and nothing lost: an undone new article\'s pictures previewed and published again, pictures kept while a draft or an undo can want them and through a cut and paste, English dropped only once confirmed, unsaved text kept when another article is opened and never published as an older version, a new article without an address found again, a late load dropped, the publish list\'s checks following main, and the newest text published right after typing; and in List100, 没用的小玩意 and 关于 as well, the newest text published right after typing during a slow save (and a List100 status switched in its row just before), and a save that failed never published as an older version; a List100 goal marked done given no date of its own, in its row or its sheet, and one picked kept until it leaves done; and in every editor a draft gone when the console says so: a discard or an automatic clean-up that failed said, a draft whose save was never answered removed with the discard, another device\'s shown rather than left behind, and a discarded one never saved again.');
 } finally {
   await chrome?.close();
   supabase.close();
