@@ -242,10 +242,21 @@ test('the command line, loopback sign-in, the real store code, the real publishi
     const edit = await run(['get', 'list100', '5']);
     const updated = randomUUID();
     assert.ok((await publish('list100', updated, { version: edit.version, item: { id: 5, title: goal.title } })).error === 'no_changes');
-    const moved = { version: edit.version, item: { id: 5, status: 'doing' } };
-    assert.ok((await publish('list100', updated, moved)).commit);
-    assert.equal((await publish('list100', randomUUID(), { version: edit.version, item: { id: 5, status: 'todo' } })).error, 'base_conflict');
-    ids.set('list100', updated);
+    // The date asked for is taken away with null, and the goal stays done with no date, as the other finished goals.
+    const goalOnMain = () => JSON.parse(github.head().tree.get('src/data/list100.json')).find(entry => entry.id === 5);
+    const { completed, ...undated } = goal;
+    assert.ok((await publish('list100', updated, { version: edit.version, item: { id: 5, completed: null } })).commit);
+    assert.deepEqual(goalOnMain(), undated);
+    const current = await run(['get', 'list100', '5']);
+    const moved = { version: current.version, item: { id: 5, status: 'doing' } };
+    assert.ok((await publish('list100', randomUUID(), moved)).commit);
+    assert.equal((await publish('list100', randomUUID(), { version: current.version, item: { id: 5, status: 'todo' } })).error, 'base_conflict');
+    // Marked done again, it gets no date of its own.
+    const finished = randomUUID();
+    const again = { version: (await run(['get', 'list100', '5'])).version, item: { id: 5, status: 'done' } };
+    assert.ok((await publish('list100', finished, again)).commit);
+    assert.deepEqual(goalOnMain(), undated);
+    ids.set('list100', finished);
 
     firstSite = buildSite(directory, 'blog', github.head());
     state.dist = firstSite;
@@ -254,6 +265,23 @@ test('the command line, loopback sign-in, the real store code, the real publishi
       assert.equal(result.state, 'live', kind + ' ' + JSON.stringify(result));
       assert.equal(result.urls.length, kind === 'profile' ? 3 : 2);
     }
+    // The publish that took the date away is live too: main's goal is still what it wrote.
+    assert.equal((await run(['status', 'list100', updated])).state, 'live');
+  });
+
+  await t.test('a cached List100 page still showing a date that was taken away is not live', async () => {
+    const page = join(firstSite, 'list-100/index.html');
+    const content = readFileSync(page, 'utf8');
+    const stale = content.replace('<a class="text-link chev" href="/blog/notice/"', `<time datetime="${goal.completed}">${goal.completed}</time>$&`);
+    assert.ok(stale !== content);
+    try {
+      writeFileSync(page, stale);
+      const result = await run(['status', 'list100', ids.get('list100')]);
+      assert.equal(result.state, 'content_unconfirmed', JSON.stringify(result));
+    } finally {
+      writeFileSync(page, content);
+    }
+    assert.equal((await run(['status', 'list100', ids.get('list100')])).state, 'live');
   });
 
   await t.test('a cached article must also match task states, formatting and word breaks', async () => {

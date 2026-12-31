@@ -36,18 +36,20 @@ const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: site.timezone, 
 
 /**
  * What the console fills in and the caller may leave out: the date of a new
- * video or fact, a video's Chinese title and cover, and a goal's completion date,
- * which comes and goes with the status done. `earlier` reads what a previous
- * attempt under the same id filled in, so a retry asks for the same content even
- * on another day or after YouTube changed the thumbnail.
+ * video or fact, and a video's Chinese title and cover. `earlier` reads what a
+ * previous attempt under the same id filled in, so a retry asks for the same
+ * content even on another day or after YouTube changed the thumbnail.
+ * A goal is never given a completion date: a finished goal has none unless the
+ * caller gives one, as in the console. It loses its date when it moves away from
+ * done, or when the caller gives `completed: null`.
  */
 export async function filled(kind, input, base, earlier) {
   if (!object(input.item)) return { input };
   const item = { ...input.item };
   if (kind === 'list100') {
-    if (item.status === undefined || item.status === base?.status) return { input };
-    if (item.status === 'done') item.completed ??= base?.completed ?? (await earlier())?.completed ?? today();
-    else item.completed = undefined;
+    const leavesDone = item.status !== undefined && item.status !== base?.status && item.status !== 'done';
+    if (item.completed !== null && !leavesDone) return { input };
+    item.completed = undefined;
     return { input: { ...input, item } };
   }
   if (base || !['video', 'fact'].includes(kind)) return { input };

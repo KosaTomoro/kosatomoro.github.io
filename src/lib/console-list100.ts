@@ -5,7 +5,7 @@
 // click; a draft that comes back to what main has is dropped. A published goal is never deleted (its ID stays taken);
 // a draft never published can be, and stays restorable for 30 days.
 import { publishCopy as p } from './console-copy';
-import { check, freeId, items as itemsOf, ordered, statuses, tidy, today, type Field, type Item, type Post } from './console-goals';
+import { check, freeId, items as itemsOf, ordered, statuses, tidy, type Field, type Item, type Post } from './console-goals';
 import { about, sameGoal, type Goal, type Publishing, quiesce } from './console-publish';
 import { rove, el, external, formatter } from './console-dom';
 
@@ -221,7 +221,8 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
       applyStatus(status);
       return;
     }
-    const next = tidy({ ...item.goal, status, completed: status === 'done' ? item.goal.completed ?? today(options.timeZone) : undefined });
+    // A finished goal gets no date of its own (the sheet takes one the owner types); one that leaves done loses its date.
+    const next = tidy({ ...item.goal, status, completed: status === 'done' ? item.goal.completed : undefined });
     if (sameGoal(next, item.main)) {
       if (item.draft && !(await publishing.remove(item.draft.id))) {
         notice.dataset.tone = 'warn';
@@ -364,9 +365,8 @@ export function startList100(root: HTMLElement, publishing: Publishing, options:
   function applyStatus(status: Goal['status']) {
     for (const button of statusButtons) button.setAttribute('aria-checked', String(button.value === status));
     syncStatus();
-    const completed = inputs.get('completed')!;
-    if (status === 'done' && !completed.value) completed.value = today(options.timeZone);
-    if (status !== 'done') completed.value = '';
+    // No date is filled in for a goal marked done; a goal that leaves done loses the one it had.
+    if (status !== 'done') inputs.get('completed')!.value = '';
     edited();
     void save();
   }
