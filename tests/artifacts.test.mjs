@@ -470,7 +470,7 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     const bare = withoutArticle(html, entry, (source.data.tags ?? []).flatMap((tag) => [tag, englishTagName(tag)]));
     const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
     const template = gzipSync(bare).length + assets.reduce((sum, asset) => sum + gzip(asset), 0);
-    assert.ok(template <= 20_000, `${file} weighs ${template} B gzip without the article's words, over its 20000 B budget`);
+    assert.ok(template <= 23_000, `${file} weighs ${template} B gzip without the article's words, over its 23000 B budget`);
     const ceiling = prefix ? 400_000 : 200_000;
     assert.ok(weight(file) <= ceiling, `${file} weighs ${weight(file)} B gzip, over its ${ceiling} B ceiling`);
   }

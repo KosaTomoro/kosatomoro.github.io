@@ -1,0 +1,119 @@
+---
+// Reader comments below an article (ArticlePage.astro). Uses the same hosted Supabase project as Ideas
+// without requiring readers to sign in. Degrades gracefully when Supabase is unconfigured or the
+// post_comments table has not been migrated yet.
+import { site } from '../config';
+import { ideasConfig } from '../lib/ideas-config';
+import type { Locale } from '../i18n';
+
+interface Props {
+  slug: string;
+  locale: Locale;
+}
+
+const { slug, locale } = Astro.props;
+const zh = locale === 'zh';
+const t = zh
+  ? {
+    title: '评论',
+    subtitle: '无需登录，欢迎留下想法。中英文页面共享同一讨论流。',
+    retry: '重试',
+    empty: '还没有评论，来写下第一条吧。',
+    noScript: '查看与发表评论需要启用 JavaScript。',
+    nameLabel: '昵称', namePh: '怎么称呼你',
+    urlLabel: '网站', urlOpt: '可选',
+    emailLabel: '邮箱', emailOpt: '可选，不公开',
+    bodyLabel: '评论内容', bodyPh: '写下你的想法、补充或问题…',
+    submit: '发表评论',
+    i18n: {
+      c: '{count} 条', l: '正在加载评论…', u: '评论功能尚未配置。', n: '评论功能即将开启，敬请期待。',
+      e: '暂时无法加载评论，请稍后重试。', s: '正在发表…', ok: '评论已发表，感谢留言。',
+      se: '发表未能完成，请保留内容稍后重试。', en: '请填写昵称。', enl: '昵称最多 40 个字符。',
+      eu: '网站链接需以 https:// 或 http:// 开头。', em: '邮箱格式看起来不太对。',
+      eb: '请先写点内容再发表。', ebl: '评论内容最多 2000 个字符。',
+      ec: '刚发表过评论，请 {seconds} 秒后再试。', bz: '中文', be: 'EN',
+    },
+  }
+  : {
+    title: 'Comments',
+    subtitle: 'No sign-in needed. Chinese and English versions share one thread.',
+    retry: 'Try again',
+    empty: 'No comments yet. Be the first to leave a note.',
+    noScript: 'Enable JavaScript to read and post comments.',
+    nameLabel: 'Name', namePh: 'Your name or handle',
+    urlLabel: 'Website', urlOpt: 'optional',
+    emailLabel: 'Email', emailOpt: 'optional, private',
+    bodyLabel: 'Comment', bodyPh: 'Share a thought, note, or question…',
+    submit: 'Post comment',
+    i18n: {
+      c: '{count}', l: 'Loading comments…', u: 'Comments are not configured for this build.', n: 'Comments are opening soon.',
+      e: 'Could not load comments. Please try again.', s: 'Posting…', ok: 'Comment posted. Thank you for writing.',
+      se: 'Could not post your comment. Keep your text and try again.', en: 'Please enter your name.', enl: 'Name must be 40 characters or fewer.',
+      eu: 'Website must start with https:// or http://.', em: 'Please enter a valid email address.',
+      eb: 'Please write a comment before posting.', ebl: 'Comment must be 2,000 characters or fewer.',
+      ec: 'You just posted. Please wait {seconds}s before posting again.', bz: '中文', be: 'EN',
+    },
+  };
+---
+<section
+  class="article-comments"
+  id="comments"
+  aria-labelledby="comments-heading"
+  data-pagefind-ignore
+  data-article-comments
+  data-slug={slug}
+  data-locale={locale}
+  data-timezone={site.timezone}
+  data-url={ideasConfig?.url}
+  data-key={ideasConfig?.key}
+  data-i18n={JSON.stringify(t.i18n)}
+>
+  <header class="comments-head">
+    <div class="comments-head-row">
+      <h2 id="comments-heading">{t.title}</h2>
+      <span class="comments-count" data-comments-count hidden></span>
+    </div>
+    <p class="comments-subtitle">{t.subtitle}</p>
+  </header>
+
+  <div class="comments-status-bar">
+    <p class="comments-status" data-comments-status role="status" aria-live="polite">{ideasConfig ? t.i18n.l : t.i18n.u}</p>
+    <button class="btn-fill comments-retry" type="button" data-comments-retry hidden>{t.retry}</button>
+  </div>
+  <noscript><p class="comments-status">{t.noScript}</p></noscript>
+
+  <ol class="comments-list group" data-comments-list hidden></ol>
+  <p class="comments-empty" data-comments-empty hidden>{t.empty}</p>
+
+  <form class="comments-form" data-comments-form novalidate hidden>
+    <div class="comments-fields">
+      <div class="comments-field">
+        <label for="comment-author-name">{t.nameLabel}</label>
+        <input id="comment-author-name" name="author_name" type="text" maxlength="40" autocomplete="name" required placeholder={t.namePh} data-comment-input="name" />
+      </div>
+      <div class="comments-field">
+        <label for="comment-author-url">{t.urlLabel} <span class="comments-optional">({t.urlOpt})</span></label>
+        <input id="comment-author-url" name="author_url" type="url" maxlength="200" inputmode="url" autocomplete="url" placeholder="https://example.com" data-comment-input="url" />
+      </div>
+      <div class="comments-field">
+        <label for="comment-author-email">{t.emailLabel} <span class="comments-optional">({t.emailOpt})</span></label>
+        <input id="comment-author-email" name="author_email" type="email" maxlength="120" autocomplete="email" placeholder="you@example.com" data-comment-input="email" />
+      </div>
+    </div>
+    <div class="comments-hp" aria-hidden="true">
+      <label for="comment-hp">Leave blank</label>
+      <input id="comment-hp" name="website_confirm" type="text" tabindex="-1" autocomplete="off" data-comment-hp />
+    </div>
+    <div class="comments-field comments-body-field">
+      <div class="comments-field-label">
+        <label for="comment-body">{t.bodyLabel}</label>
+        <span class="comments-char-count" data-comment-count>0/2000</span>
+      </div>
+      <textarea id="comment-body" name="body" rows="4" maxlength="2000" required placeholder={t.bodyPh} data-comment-input="body"></textarea>
+    </div>
+    <div class="comments-form-foot">
+      <p class="comments-feedback" data-comments-feedback role="status" aria-live="polite"></p>
+      <button class="btn-prominent" type="submit" data-comments-submit>{t.submit}</button>
+    </div>
+  </form>
+</section>

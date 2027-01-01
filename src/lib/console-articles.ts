@@ -100,13 +100,20 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   const sheet = $<HTMLDialogElement>(root, 'data-article-sheet');
   const sheetTitle = $(sheet, 'data-article-title');
   const state = $(sheet, 'data-article-state');
+  const saveToast = $(sheet, 'data-article-save-toast');
   const alertBox = $(sheet, 'data-article-alert');
   const alertText = $(sheet, 'data-article-alert-text');
   const alertActions = $(sheet, 'data-article-alert-actions');
   const loading = $(sheet, 'data-article-loading');
   const form = $(sheet, 'data-article-form');
   const tabs = $(sheet, 'data-article-tabs');
+  const layoutGroup = $(sheet, 'data-article-layout');
   const panels = Object.fromEntries(['zh', 'en', 'settings'].map((name) => [name, $(sheet, `data-article-panel="${name}"`)])) as Record<string, HTMLElement>;
+  const dropzones = { zh: $(sheet, 'data-article-dropzone="zh"'), en: $(sheet, 'data-article-dropzone="en"') };
+  const livePreview = $(sheet, 'data-article-live-preview');
+  const liveTitle = $(sheet, 'data-article-live-title');
+  const liveEmpty = $(sheet, 'data-article-live-empty');
+  const liveStage = $(sheet, 'data-article-live-stage');
   const englishFields = $(sheet, 'data-article-fields="en"');
   const englishNote = $(sheet, 'data-article-english-note');
   const englishToggle = $<HTMLButtonElement>(sheet, 'data-article-english-toggle');
@@ -136,7 +143,16 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   let focused = false;
   let opener: HTMLElement | null = null;
   let tab = 'zh';
+  type LayoutMode = 'single' | 'bilingual' | 'preview';
+  let layout: LayoutMode = 'single';
+  const wideScreen = matchMedia('(min-width: 1280px)');
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  let saveToastTimer: ReturnType<typeof setTimeout> | undefined;
+  let liveTimer: ReturnType<typeof setTimeout> | undefined;
+  let liveFrame: HTMLIFrameElement | null = null;
+  let liveFrameLang: Language | null = null;
+  let liveFrameTheme: string | null = null;
+  let liveFrameReady = false;
   /** Tags as typed, beyond the frontmatter's: what the owner is still typing in the tag field. */
   const touched = new WeakSet<Element>();
   const cleaning = new Set<string>();
@@ -359,14 +375,67 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     notice.textContent = p.discardFailed;
   }
   const radios = (group: HTMLElement) => [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const effectiveLayout = (): LayoutMode => (wideScreen.matches && tab !== 'settings' ? layout : 'single');
   const syncTabs = rove(tabs, (value) => chooseTab(value));
+  const syncLayoutRadios = rove(layoutGroup, (value) => chooseLayout(value as LayoutMode));
+  function syncLayout() {
+    const mode = effectiveLayout();
+    sheet.dataset.layout = mode;
+    for (const radio of radios(layoutGroup)) radio.setAttribute('aria-checked', String(radio.value === layout));
+    syncLayoutRadios();
+    if (tab === 'settings') {
+      panels.zh.hidden = true;
+      panels.en.hidden = true;
+      panels.settings.hidden = false;
+      livePreview.hidden = true;
+      clearTimeout(liveTimer);
+      return;
+    }
+    panels.settings.hidden = true;
+    if (mode === 'bilingual') {
+      panels.zh.hidden = false;
+      panels.en.hidden = false;
+      livePreview.hidden = true;
+      clearTimeout(liveTimer);
+    } else if (mode === 'preview') {
+      panels.zh.hidden = tab !== 'zh';
+      panels.en.hidden = tab !== 'en';
+      livePreview.hidden = false;
+      scheduleLivePreview(0);
+    } else {
+      panels.zh.hidden = tab !== 'zh';
+      panels.en.hidden = tab !== 'en';
+      livePreview.hidden = true;
+      clearTimeout(liveTimer);
+    }
+  }
   function chooseTab(value: string) {
     tab = value;
     for (const radio of radios(tabs)) radio.setAttribute('aria-checked', String(radio.value === value));
     syncTabs();
-    for (const [name, panel] of Object.entries(panels)) panel.hidden = name !== value;
+    syncLayout();
+  }
+  function chooseLayout(value: LayoutMode) {
+    layout = value;
+    if (value !== 'single' && tab === 'settings') chooseTab('zh');
+    else syncLayout();
   }
   for (const radio of radios(tabs)) radio.addEventListener('click', () => chooseTab(radio.value));
+  for (const radio of radios(layoutGroup)) radio.addEventListener('click', () => chooseLayout(radio.value as LayoutMode));
+  const onWideChange = () => syncLayout();
+  wideScreen.addEventListener('change', onWideChange);
+  function showSaveToast(message: string, tone: 'ok' | 'warn' | '' = 'ok', ms = 2400) {
+    clearTimeout(saveToastTimer);
+    saveToast.textContent = message;
+    saveToast.dataset.tone = tone;
+    saveToast.hidden = false;
+    if (ms > 0) saveToastTimer = setTimeout(() => { saveToast.hidden = true; saveToast.textContent = ''; }, ms);
+  }
+  function hideSaveToast() {
+    clearTimeout(saveToastTimer);
+    saveToast.hidden = true;
+    saveToast.textContent = '';
+  }
 
   /** Both files of the screen's article parsed, for reading and changing fields. */
   const parsed = (text: string | null): ParsedFile | null => {
@@ -415,6 +484,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   function clearSheet() {
     leave();
     alertBox.hidden = true;
+    hideSaveToast();
     say(imageStatus, '');
     chooseTab('zh');
     if (!sheet.open) sheet.showModal();
@@ -533,6 +603,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     const readable = (s.working.zh === null || !!zh) && (s.working.en === null || !!en);
     for (const control of sheet.querySelectorAll<HTMLInputElement>('[data-article-input], [data-article-body], [data-md]')) control.disabled = !readable;
     if (!readable) showAlert(t.unreadable);
+    if (!livePreview.hidden) scheduleLivePreview(0);
   }
   function setBody(language: Language, value: string) {
     if (bodies[language].value !== value) bodies[language].value = value;
@@ -763,6 +834,7 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     }, 2000);
     renderState();
     checkSoon();
+    if (!livePreview.hidden) scheduleLivePreview(250);
     options.changed();
   }
 
@@ -931,8 +1003,9 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     });
   }
 
-  // --- Images ------------------------------------------------------------------------------------------------------
+  // --- Images (picker, clipboard paste & drag-drop) ----------------------------------------------------------------
   let imageFor: Language = 'zh';
+  let imageQueue: Promise<void> = Promise.resolve();
   function chooseImage(language: Language) {
     const s = session;
     if (!s) return;
@@ -943,23 +1016,26 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     imageFor = language;
     imageFile.click();
   }
-  imageFile.addEventListener('change', async () => {
-    const file = imageFile.files?.[0];
-    imageFile.value = '';
+  async function uploadArticleImage(language: Language, file: File) {
     const s = session;
-    if (!file || !s) return;
-    const area = bodies[imageFor];
+    if (!s || !sheet.open) return;
+    if (!s.slug || slugError(s)) {
+      say(imageStatus, t.image.needSlug);
+      return;
+    }
+    const area = bodies[language];
+    if (area.disabled) return;
     const { selectionStart: start, selectionEnd: end } = area;
     try {
-      if (/svg/i.test(file.type)) throw new Error('svg');
+      if (/svg/i.test(file.type) || /\.svg$/i.test(file.name)) throw new Error('svg');
       say(imageStatus, t.image.encoding);
       const encoded = await encodePostImage(file);
       say(imageStatus, t.image.uploading);
       const name = await postImageName(encoded);
       await uploadImage(publishing.client, `posts/${s.slug}`, name, encoded);
-      if (session !== s) return;
+      if (session !== s || !sheet.open) return;
       addresses.set(`posts/${s.slug}/${name}`, dataAddress(encoded));
-      const alt = imageFor === 'zh' ? t.image.alt : 'What the picture shows';
+      const alt = language === 'zh' ? t.image.alt : 'What the picture shows';
       const lineStart = area.value.lastIndexOf('\n', start - 1) + 1;
       const lead = start === lineStart ? '' : '\n\n';
       const text = `${lead}![${alt}](/images/posts/${s.slug}/${name})\n`;
@@ -972,6 +1048,89 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
     } catch (error) {
       const code = (error as Error)?.message;
       say(imageStatus, code === 'too_large' ? t.image.tooLarge : code === 'svg' ? t.image.svg : code === 'empty' || error instanceof Event ? t.image.unreadable : (error as DOMException)?.name === 'EncodingError' ? t.image.unreadable : t.image.failed);
+    }
+  }
+  function enqueueImage(language: Language, file: File) {
+    imageQueue = imageQueue.then(() => uploadArticleImage(language, file)).catch(() => {});
+  }
+  function clipboardImage(data: DataTransfer | null): File | null {
+    if (!data) return null;
+    for (const item of Array.from(data.items ?? [])) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) return file;
+      }
+    }
+    for (const file of Array.from(data.files ?? [])) {
+      if (file.type.startsWith('image/')) return file;
+    }
+    return null;
+  }
+  function droppedImages(data: DataTransfer | null): File[] {
+    if (!data) return [];
+    return Array.from(data.files ?? []).filter((file) => file.type.startsWith('image/') || /\.(?:png|jpe?g|webp|gif|avif|heic|heif|svg)$/i.test(file.name));
+  }
+  imageFile.addEventListener('change', () => {
+    const file = imageFile.files?.[0];
+    imageFile.value = '';
+    if (file) enqueueImage(imageFor, file);
+  });
+  for (const language of ['zh', 'en'] as const) {
+    const area = bodies[language];
+    const zone = dropzones[language];
+    area.addEventListener('paste', (event) => {
+      const file = clipboardImage(event.clipboardData);
+      if (!file || area.disabled) return;
+      event.preventDefault();
+      enqueueImage(language, file);
+    });
+    area.addEventListener('dragenter', (event) => {
+      if (area.disabled || !event.dataTransfer?.types?.includes('Files')) return;
+      event.preventDefault();
+      zone.dataset.dropActive = 'true';
+    });
+    area.addEventListener('dragover', (event) => {
+      if (area.disabled || !event.dataTransfer?.types?.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      zone.dataset.dropActive = 'true';
+    });
+    area.addEventListener('dragleave', (event) => {
+      if (!zone.contains(event.relatedTarget as Node | null)) delete zone.dataset.dropActive;
+    });
+    area.addEventListener('drop', (event) => {
+      delete zone.dataset.dropActive;
+      const files = droppedImages(event.dataTransfer);
+      if (!files.length || area.disabled) return;
+      event.preventDefault();
+      for (const file of files) enqueueImage(language, file);
+    });
+    area.addEventListener('keydown', (event) => {
+      if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || area.disabled) return;
+      const key = event.key.toLowerCase();
+      if (key === 'b') { event.preventDefault(); insert(language, 'bold'); }
+      else if (key === 'i') { event.preventDefault(); insert(language, 'italic'); }
+      else if (key === 'k') { event.preventDefault(); insert(language, 'link'); }
+    });
+  }
+  async function saveNow() {
+    const s = session;
+    if (!s || !sheet.open || form.hidden) return;
+    if (s.conflict) { showSaveToast(t.saveToast.conflict, 'warn'); return; }
+    if (!s.slug || slugError(s)) { showSaveToast(t.saveToast.needSlug, 'warn'); return; }
+    if (!s.dirty && !s.saving) { showSaveToast(t.saveToast.clean, 'ok', 1800); return; }
+    showSaveToast(t.saveToast.saving, '', 0);
+    await flush(s);
+    if (session !== s || !sheet.open) return;
+    if (s.conflict) showSaveToast(t.saveToast.conflict, 'warn');
+    else if (s.failed) showSaveToast(t.saveToast.failed, 'warn');
+    else showSaveToast(t.saveToast.saved, 'ok');
+  }
+  sheet.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+    if (event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      void saveNow();
     }
   });
   /** Where an image of the article can be shown from: the picture kept here, main's file, or the private upload. */
@@ -1060,6 +1219,13 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   sheet.addEventListener('close', () => {
     void flush();
     clearTimeout(checkTimer);
+    clearTimeout(liveTimer);
+    hideSaveToast();
+    delete dropzones.zh.dataset.dropActive;
+    delete dropzones.en.dataset.dropActive;
+    liveStage.replaceChildren();
+    liveFrame = null;
+    liveFrameReady = false;
     publishing.editing(null, 'article');
     focused = false;
     if (!stopped && opener?.isConnected) opener.focus({ preventScroll: true });
@@ -1357,6 +1523,54 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
   });
   addEventListener('resize', fit);
 
+  // --- Wide-screen live preview (debounced, in-place DOM updates without iframe reload flicker) --------------------
+  function scheduleLivePreview(delay = 250) {
+    clearTimeout(liveTimer);
+    if (livePreview.hidden || !sheet.open || !session) return;
+    liveTimer = setTimeout(() => { void drawLivePreview(); }, delay);
+  }
+  async function drawLivePreview() {
+    const s = session;
+    if (!s || !sheet.open || livePreview.hidden) return;
+    const language: Language = tab === 'en' ? 'en' : 'zh';
+    say(liveTitle, language === 'zh' ? t.preview.liveZh : t.preview.liveEn);
+    const article = read(s);
+    const enMissing = language === 'en' && !article.en;
+    if (enMissing || !parsed(article.zh) || (language === 'en' && !parsed(article.en))) {
+      liveEmpty.hidden = false;
+      say(liveEmpty, enMissing ? '这篇文章还没有英文版。点左侧「写英文版」后可实时预览。' : t.unreadable);
+      liveStage.replaceChildren();
+      liveFrame = null;
+      liveFrameReady = false;
+      return;
+    }
+    liveEmpty.hidden = true;
+    say(liveEmpty, '');
+    const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    if (liveFrame && liveFrameReady && liveFrameLang === language && liveFrameTheme === theme && liveFrame.contentDocument?.querySelector('main')) {
+      const scrollY = liveFrame.contentWindow?.scrollY ?? 0;
+      await fillPreview(liveFrame.contentDocument, article, language, s.mainImages);
+      liveFrame.contentWindow?.scrollTo(0, scrollY);
+      return;
+    }
+    const next = el('iframe', { class: 'console-live-frame', sandbox: 'allow-same-origin', title: t.preview.frame, tabindex: '-1', 'data-article-live-frame': '' }) as HTMLIFrameElement;
+    next.srcdoc = `<!doctype html><html lang="${languageTag[language]}" data-theme="${theme}" data-live-preview="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="${stylesheet}"></head><body class="article-page"><main id="main"></main></body></html>`;
+    liveFrame = next;
+    liveFrameLang = language;
+    liveFrameTheme = theme;
+    liveFrameReady = false;
+    next.addEventListener('load', () => {
+      if (liveFrame !== next || !session || livePreview.hidden) return;
+      liveFrameReady = true;
+      void fillPreview(next.contentDocument!, read(session), language, session.mainImages);
+    }, { once: true });
+    liveStage.replaceChildren(next);
+  }
+  const themeObserver = new MutationObserver(() => {
+    if (sheet.open && !livePreview.hidden) scheduleLivePreview(0);
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
   // --- History -----------------------------------------------------------------------------------------------------
   const historySheet = $<HTMLDialogElement>(root, 'data-article-history-sheet');
   const historyState = $(historySheet, 'data-article-history-state');
@@ -1548,6 +1762,10 @@ export function startArticles(root: HTMLElement, publishing: Publishing, options
       for (const s of parked) clearTimeout(s.timer);
       parked.clear();
       clearTimeout(checkTimer);
+      clearTimeout(liveTimer);
+      hideSaveToast();
+      themeObserver.disconnect();
+      wideScreen.removeEventListener('change', onWideChange);
       session = null;
       removeEventListener('resize', fit);
       for (const dialog of [sheet, previewSheet, historySheet]) if (dialog.open) dialog.close();

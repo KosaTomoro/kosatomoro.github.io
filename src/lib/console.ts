@@ -10,6 +10,7 @@ import { startList100, type List100 } from './console-list100';
 import { startCuriosities, type CuriositiesEditor } from './console-curiosities';
 import { startAbout, type AboutEditor } from './console-about';
 import { startArticles, type ArticlesEditor } from './console-articles';
+import { startConsoleComments, type ConsoleComments } from './console-comments';
 import { signInToIdeas } from './ideas-client';
 import { sweepUploads } from './console-covers';
 import { coverFile } from './console-curiosity-items';
@@ -53,6 +54,7 @@ export function startConsole(root: HTMLElement) {
   let curiosities: CuriositiesEditor | undefined;
   let aboutEditor: AboutEditor | undefined;
   let articles: ArticlesEditor | undefined;
+  let commentsMod: ConsoleComments | undefined;
   let sheet: PublishSheet | undefined;
   let records: ReturnType<typeof startHistory> | undefined;
 
@@ -79,6 +81,7 @@ export function startConsole(root: HTMLElement) {
       title.focus({ preventScroll: true });
     }
     if (section === 'overview') overview?.shown();
+    if (section === 'articles') commentsMod?.shown();
     // 发布记录 reads how each publish ended from the overview's last reading, which may be newer than when it was drawn.
     if (section === 'history') records?.render();
   }
@@ -132,6 +135,7 @@ export function startConsole(root: HTMLElement) {
       // While the publish sheet follows a publish or undo, GitHub is read by the sheet alone.
       overview = startOverview(root, editor.client, () => (!publishing || publishing.setup.state === 'checking' || publishing.unresolved() ? null : publishing.consoleCommits()),
         () => !!sheet?.following());
+      commentsMod = startConsoleComments(root, editor.client, { confirm: editor.confirm, timeZone: root.dataset.timezone });
       startPublishingFor(editor);
     }
     show(section ?? 'overview');
@@ -208,8 +212,9 @@ export function startConsole(root: HTMLElement) {
     curiosities?.stop();
     aboutEditor?.stop();
     articles?.stop();
+    commentsMod?.stop();
     publishing?.stop();
-    records = sheet = list100 = curiosities = aboutEditor = articles = publishing = undefined;
+    records = sheet = list100 = curiosities = aboutEditor = articles = commentsMod = publishing = undefined;
   }
 
   function closed() {

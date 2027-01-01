@@ -299,7 +299,10 @@ const factFields = [
         <h2 id="console-article-title" data-article-title>文章</h2>
         <p class="console-fine" data-article-state role="status"></p>
       </div>
-      <button class="btn-fill console-sheet-done" type="button" data-article-close>完成</button>
+      <div class="console-sheet-head-right">
+        <span class="console-save-toast" data-article-save-toast role="status" aria-live="polite" hidden></span>
+        <button class="btn-fill console-sheet-done" type="button" data-article-close>完成</button>
+      </div>
     </header>
     <div class="console-note" data-article-alert role="alert" hidden>
       <p data-article-alert-text></p>
@@ -310,11 +313,19 @@ const factFields = [
     </div>
     <p class="console-fine" data-article-loading hidden></p>
     <div data-article-form>
-      <div class="console-segmented console-article-tabs" role="radiogroup" aria-label="编辑哪一部分" data-article-tabs>
-        <button type="button" role="radio" value="zh" aria-checked="true">中文</button>
-        <button type="button" role="radio" value="en" aria-checked="false">English</button>
-        <button type="button" role="radio" value="settings" aria-checked="false">设置</button>
+      <div class="console-article-bar">
+        <div class="console-segmented console-article-tabs" role="radiogroup" aria-label="编辑哪一部分" data-article-tabs>
+          <button type="button" role="radio" value="zh" aria-checked="true">中文</button>
+          <button type="button" role="radio" value="en" aria-checked="false">English</button>
+          <button type="button" role="radio" value="settings" aria-checked="false">设置</button>
+        </div>
+        <div class="console-segmented console-article-layout-switch" role="radiogroup" aria-label="编辑视图" data-article-layout>
+          <button type="button" role="radio" value="single" aria-checked="true">单栏</button>
+          <button type="button" role="radio" value="bilingual" aria-checked="false">中英对照</button>
+          <button type="button" role="radio" value="preview" aria-checked="false">编辑 + 实时预览</button>
+        </div>
       </div>
+      <div class="console-article-workspace" data-article-workspace>
       {(['zh', 'en'] as const).map((language) => (
         <div class="console-article-panel" data-article-panel={language} hidden={language === 'en'} lang={language === 'zh' ? 'zh-CN' : 'en'}>
           {language === 'en' && (
@@ -343,8 +354,8 @@ const factFields = [
                 <span class="console-field-count" id={`article-description-${language}-count`} data-article-count={`description.${language}`} data-max={limits.post.description[language]}>0/{limits.post.description[language]}</span>
               </p>
             </div>
-            <div class="console-field console-article-body" data-field={`body.${language}`}>
-              <label for={`article-body-${language}`} lang="zh-CN">{language === 'zh' ? '中文正文' : '英文正文'}<span class="console-muted">（Markdown）</span></label>
+            <div class="console-field console-article-body" data-field={`body.${language}`} data-article-dropzone={language}>
+              <label for={`article-body-${language}`} lang="zh-CN">{language === 'zh' ? '中文正文' : '英文正文'}<span class="console-muted">（Markdown · 支持粘贴/拖拽传图 · ⌘B / ⌘I / ⌘K / ⌘S）</span></label>
               <div class="console-toolbar" role="toolbar" aria-label={language === 'zh' ? '中文正文的 Markdown 工具' : '英文正文的 Markdown 工具'} aria-controls={`article-body-${language}`} data-article-toolbar={language} lang="zh-CN">
                 {TOOLBAR.map(([action, label, short]) => <button type="button" class="console-tool" data-md={action} aria-label={label} title={label}>{short}</button>)}
               </div>
@@ -358,6 +369,15 @@ const factFields = [
           </div>
         </div>
       ))}
+      <aside class="console-live-preview" data-article-live-preview aria-label="实时预览" hidden>
+        <header class="console-live-preview-head">
+          <span class="console-live-preview-title" data-article-live-title>实时预览</span>
+          <span class="console-fine">实时跟随编辑刷新，最终以网站为准</span>
+        </header>
+        <p class="console-fine console-live-preview-empty" data-article-live-empty hidden></p>
+        <div class="console-live-preview-stage" data-article-live-stage></div>
+      </aside>
+      </div>
       <div class="console-article-panel" data-article-panel="settings" hidden>
         <div class="console-field" data-field="slug">
           <label for="article-slug">地址</label>

@@ -187,6 +187,7 @@ List100 页面位于 `/list-100/` 和 `/en/list-100/`，数据集中保存在 `s
    6. [控制台的视频、小知识和封面](supabase/migrations/20261225000000_console_curiosities.sql)
    7. [控制台的关于和头像](supabase/migrations/20261226000000_console_about.sql)
    8. [控制台的文章和文章图片](supabase/migrations/20261227000000_console_articles.sql)（没执行第 7 个时，它会顺带补上第 7 个的内容；之后再执行第 7 个会报错并整体回滚，什么都不改）
+   9. [文章读者评论](supabase/migrations/20270101000000_post_comments.sql)（幂等脚本：建立 `public.post_comments` 与 RLS 策略，允许访客免登录阅读和提交评论、通过列级权限隐藏可选邮箱、仅允许作者删除评论；未执行前文章页评论区会优雅降级显示即将开启）
 
    缺少第 3 个迁移时，英文时间线只显示中文原文，作者页提示加载失败、无法编辑；缺少第 4 个迁移时，删除草稿会报错；缺少第 5 个迁移时，灵感照常使用，控制台的 List100 只能查看，并说明发布还没有设置好；缺少第 6 个迁移时，List100 照常发布，控制台的「没用的小玩意」只能查看，并说明要执行这个迁移；缺少第 7 个迁移时，其他分区照常，控制台的「关于」只能查看，并说明要执行这个迁移（第 8 个也行）；缺少第 8 个迁移时，其他分区照常，控制台的「文章」只能查看，并说明要执行这个迁移。
 2. 按 [Supabase 的 GitHub 登录文档](https://supabase.com/docs/guides/auth/social-sign-in/auth-github) 创建 OAuth App。GitHub 的回调使用 Supabase 提供的 URL，OAuth Client Secret 保存到 Supabase 的 GitHub provider 配置中。再到 Supabase 的 Authentication → URL Configuration，把 Site URL 设为 `https://kosatomoro.space`，并在 Redirect URLs 加入 `https://kosatomoro.space/ideas/admin/`。不在列表中的地址会被悄悄换成 Site URL，表现为 GitHub 登录后回到首页、仍未登录。本地开发可单独加入实际使用的回环地址。

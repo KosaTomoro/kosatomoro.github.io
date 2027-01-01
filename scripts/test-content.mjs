@@ -32,7 +32,7 @@ const nodeIn = (cwd, args) => new Promise((done) => {
 // whatever the content is, an empty site included. The CLI, publish function and console guard tests read no
 // content, and this copy holds neither the function nor the workflow; the article rules' tests read the real article
 // and the build's own script; npm test runs them once.
-const siteless = new Set(['admin.test.mjs', 'console-publish.test.mjs', 'console-guard.test.mjs', 'console-guard-images.test.mjs', 'console-guard-articles.test.mjs', 'article-markdown.test.mjs']);
+const siteless = new Set(['admin.test.mjs', 'comments.test.mjs', 'console-publish.test.mjs', 'console-guard.test.mjs', 'console-guard-images.test.mjs', 'console-guard-articles.test.mjs', 'article-markdown.test.mjs']);
 const artifactTests = (label) => {
   const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs') && !siteless.has(name)).map((name) => join('tests', name));
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });

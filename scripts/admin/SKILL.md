@@ -68,7 +68,7 @@ kosa-admin get list100 2        # 一项的内容和 version
 
 ### 灵感
 
-灵感的编号就是它的 ID。控制台里没发布的灵感草稿不会被命令行改动。
+灵感的编号就是它的 ID。控制台里没发布的灵感草稿不会被命令行改动。`kosa-admin get idea` 列出最近 100 条灵感，每条自带 `preview`（规范化换行空白后的前 80 字中文摘要）和 `has_en`（布尔值，是否已有英文版本），方便直接浏览和找出待翻译条目；看全文用 `kosa-admin get idea KEY`。
 
 ```sh
 ID=$(kosa-admin id | sed 's/.*"id":"\([^"]*\)".*/\1/')
