@@ -1,8 +1,10 @@
 ---
 // The top of the home page: the motto beside the small label, the name with the personal line, the profile (portrait,
-// birth month, work history) and the welcome with the intro. AboutPage.astro renders it with src/data/profile.json; the
+// birth month, work history), the welcome with the intro and, after it, the contact links (src/contact.ts). AboutPage.astro renders it with src/data/profile.json; the
 // owner's console renders it again, with markers, as the template of its preview of 关于 (src/lib/console-about.ts),
 // so the preview is this very markup with the draft's text put in. The markers (data-preview) only appear then.
+import Icon from './Icon.astro';
+import { contact } from '../contact';
 import { copy, type Locale } from '../i18n';
 type Job = { period: string; company: string; status: string; role: string };
 interface Props {
@@ -46,4 +48,8 @@ const mark = (part: string) => (preview ? part : undefined);
     </div>
   </aside>
   <div class="about-body"><p class="about-welcome">{welcome}</p>{intro.map((paragraph) => <p data-preview={mark('paragraph')}>{paragraph}</p>)}</div>
+  <p class="about-contact" aria-label={t.contact} role="group">
+    <a class="btn" href={`mailto:${contact.email}`}><Icon name="envelope" size={16} />{t.email}</a>
+    {([['X', contact.x], ['YouTube', contact.youtube]] as const).map(([label, href]) => <a class="btn" href={href} target="_blank" rel="noopener noreferrer">{label}<Icon name="arrow-up-right" size={12} /><span class="sr-only">{t.newWindow}</span></a>)}
+  </p>
 </article>

@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { builtLimits } from '../src/lib/built-schema.ts';
 import { checkLinks } from '../tests/links.mjs';
 import { avatarName, createConsoleDatabase, createGitHubStandIn, gif, jpeg, postImageName, webp } from '../tests/console-stand-ins.mjs';
 import { fixtureBody } from '../tests/article-fixture.mjs';
@@ -31,8 +32,8 @@ const nodeIn = (cwd, args) => new Promise((done) => {
 // The artifact tests again, on this fixture site: they read what to expect from the content, so they must pass
 // whatever the content is, an empty site included. The CLI, publish function and console guard tests read no
 // content, and this copy holds neither the function nor the workflow; the article rules' tests read the real article
-// and the build's own script; npm test runs them once.
-const siteless = new Set(['admin.test.mjs', 'comments.test.mjs', 'console-publish.test.mjs', 'console-guard.test.mjs', 'console-guard-images.test.mjs', 'console-guard-articles.test.mjs', 'article-markdown.test.mjs']);
+// and the build's own script, and the card drawing's only titles of their own; npm test runs them once.
+const siteless = new Set(['admin.test.mjs', 'comments.test.mjs', 'console-publish.test.mjs', 'console-guard.test.mjs', 'console-guard-images.test.mjs', 'console-guard-articles.test.mjs', 'article-markdown.test.mjs', 'cards.test.mjs']);
 const artifactTests = (label) => {
   const files = readdirSync(join(work, 'tests')).filter((name) => name.endsWith('.test.mjs') && !siteless.has(name)).map((name) => join('tests', name));
   const result = spawnSync(process.execPath, ['--test', ...files], { cwd: work, encoding: 'utf8', env });
@@ -158,6 +159,13 @@ try {
     experience: [job(0)],
   };
   editJson(dataFile('profile'), () => fixtureProfile);
+  // The same for the works on the home pages and the Now pages, whose own content is the owner's (now.json may be
+  // empty). One book links a translated article, one an article without a translation and one no article at all.
+  const marked = (zh, en) => ({ zh: `${zh} </p><x-raw>`, en: `${en} </p><x-raw>"'&` });
+  editJson(dataFile('built'), () => ['one', 'two'].map((name) => ({ title: marked('示例作品', `Work ${name}`), summary: marked('示例说明', 'A sample'), parts: name === 'one' ? [marked('示例', 'Sample')] : [], link: `https://example.com/${name}?a=1&b="2"` })));
+  const shelved = (status, name, post) => ({ status, title: marked(`示例书名 ${name}`, `Sample book ${name}`), author: marked('示例作者', 'Sample author'), ...(name === 'D' ? {} : { note: marked('示例短评', 'A sample note') }), ...(post ? { post } : {}) });
+  editJson(dataFile('now'), () => ({ updated: '2026-02', focus: [marked('示例近况', 'A sample focus'), marked('另一件', 'Another')],
+    shelf: [shelved('finished', 'A', 'fixture-life'), shelved('reading', 'B', 'fixture-tech-11'), shelved('finished', 'C', 'no-such-post'), shelved('reading', 'D')] }));
 
   const build = siteBuild();
   assert.equal(build.status, 0, build.stdout + build.stderr);
@@ -378,13 +386,16 @@ try {
   }
   // Their List100 links go with them: a goal may only link a published article.
   editJson(dataFile('list100'), (items) => items.map(({ post: _link, ...item }) => item));
+  // With no work and an empty now.json either: no section, and no way to the Now pages.
+  editJson(dataFile('built'), () => []);
+  editJson(dataFile('now'), () => ({ focus: [], shelf: [] }));
   const noArticles = siteBuild();
   assert.equal(noArticles.status, 0, noArticles.stdout + noArticles.stderr);
   assert.deepEqual(JSON.parse(read('pagefind/pagefind-entry.json')).languages, {}, 'with no article the search index is empty, not the whole site');
   assert.ok(existsSync(join(work, 'dist/pagefind/pagefind.js')), 'the search page still finds its script');
   assert.equal(rowCount(read('blog/index.html')), 0);
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
-  artifactTests('the fixture site with no published article');
+  artifactTests('the fixture site with no published article, no work and nothing under Now');
 
   const resetArticles = () => {
     for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }
@@ -488,6 +499,10 @@ try {
     intro: { zh: [random(240), random(240), random(240)], en: [random(600), random(600), random(600)] },
     experience: Array.from({ length: 6 }, (_, index) => ({ start: `20${10 + index}-01`, end: `20${10 + index}-12`, company: random(40), status: random(20), role: random(60) })),
   }));
+  const both = (limit) => ({ zh: random(limit.zh), en: random(limit.en) });
+  editJson(dataFile('built'), () => Array.from({ length: builtLimits.works }, (_, index) => ({
+    title: both(builtLimits.title), summary: both(builtLimits.summary), parts: Array.from({ length: builtLimits.parts }, () => both(builtLimits.part)), link: `https://example.com/${index}`,
+  })));
   const afterConsole = siteBuild();
   assert.equal(afterConsole.status, 0, afterConsole.stdout + afterConsole.stderr);
   artifactTests('the fixture site after a publish from the console, with the longest content the rules allow');

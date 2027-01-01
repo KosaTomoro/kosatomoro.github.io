@@ -14,7 +14,7 @@ export async function makeFeed(locale: Locale) {
   const posts = await getPosts(locale);
   const t = copy(locale);
   const self = new URL(localPath('/rss.xml', locale), site.url).href;
-  return rss({
+  const feed = await rss({
     // Each feed points readers at its own home; the site root opens in English.
     title: `${site.name} · ${t.blog}`, description: profile.description[locale], site: new URL(localPath('/', locale), site.url).href,
     xmlns: { atom: 'http://www.w3.org/2005/Atom' },
@@ -29,5 +29,11 @@ export async function makeFeed(locale: Locale) {
       };
     }),
     customData: `<language>${htmlLanguage(locale)}</language><atom:link href="${self}" rel="self" type="application/rss+xml"/>`,
+    // A browser shows the feed as a subscription page (public/rss.xsl). Feed readers ignore the instruction.
+    stylesheet: '/rss.xsl',
   });
+  // Chrome removed XSLT in 2026 and answers a feed that only names an XSLT stylesheet with an error page, so the feed names
+  // a CSS one as well: a browser with XSLT uses the first, one without it the second.
+  const xml = (await feed.text()).replace(/(<\?xml-stylesheet href="\/rss\.xsl"[^>]*\?>)/, `$1<?xml-stylesheet href="${localPath('/rss.css', locale)}" type="text/css"?>`);
+  return new Response(xml, { headers: feed.headers });
 }

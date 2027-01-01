@@ -679,7 +679,8 @@ try {
   await send('Page.reload');
   await until(`!window.leaving && document.readyState === 'complete'`, 'the reloaded archive');
   assert.ok(await evaluate(themeIs('light')), 'the reloaded page should use the saved light theme');
-  await evaluate('history.back()');
+  // Deferred, as leaving is above: Chrome may replace the page before it answers a bare history.back().
+  await evaluate('setTimeout(() => history.back()), true');
   await until(`location.pathname === '/' && document.readyState === 'complete'`, 'the home page after going back');
   if (await restoredFromCache('the theme and shortcut setting of a page restored with Back')) {
     assert.ok(await evaluate(themeIs('light')), 'a restored page should follow the saved theme');
@@ -852,7 +853,7 @@ try {
   await watchRestore();
   await click('[data-login]');
   await until(`location.pathname === '/auth/v1/authorize'`, 'the authorize page');
-  await evaluate('history.back()');
+  await evaluate('setTimeout(() => history.back()), true');
   await until(`location.pathname === '/ideas/admin/' && document.readyState === 'complete'`, 'the editor after going back');
   if (await restoredFromCache('the editor sign-in button after going back')) {
     assert.equal(await evaluate(`document.querySelector('[data-login]').disabled`), false, 'the restored editor sign-in button should work');

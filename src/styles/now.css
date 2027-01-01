@@ -1,0 +1,33 @@
+/* The Now pages: what the owner is focused on, then the reading shelf. Imported by NowPage.astro; the shared rules stay in global.css. */
+.now-section + .now-section { margin-top: var(--s-7); }
+.now-section > h2 { margin-bottom: var(--s-3); font: 600 var(--fs-2xl)/1.3 var(--serif); letter-spacing: -.01em; }
+.focus-list, .shelf-list { margin-block: 0; padding: 0; list-style: none; }
+/* Read-only rows: a dot, then a sentence, where the hairline starts. */
+.focus-list li { --sep: 40px; padding: 18px 16px 18px 40px; font-size: 17px; line-height: 1.8; color: var(--prose); overflow-wrap: anywhere; }
+.focus-list li::after { content: ''; position: absolute; left: 18px; top: 30px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+/* A book a row: the title and author, what the owner says of it, and how far along it is. Without a note the title runs
+   on to the state. */
+.shelf-item { display: grid; grid-template-columns: 264px minmax(0, 1fr) auto; gap: var(--s-6); padding: var(--s-5) 16px; }
+.shelf-book:not(:has(+ .shelf-note)) { grid-column: 1 / 3; }
+.shelf-book h3 { font: 500 24px/1.4 var(--serif); letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
+.shelf-book p { margin-top: 2px; font-size: var(--fs-md); line-height: 1.6; color: var(--secondary); }
+.shelf-note { padding-top: 4px; font-size: var(--fs-base); line-height: 1.8; color: var(--prose); overflow-wrap: anywhere; }
+.shelf-note .text-link { margin-top: var(--s-2); }
+/* The state is a capsule like a fact's topic: tinted while the book is being read, plain once it is finished. */
+.shelf-status { align-self: start; margin-top: 6px; padding: 0 10px; border-radius: 999px; background: var(--fill); font: 600 var(--fs-xs)/24px var(--sans); color: var(--secondary); white-space: nowrap; }
+.shelf-item[data-status='reading'] .shelf-status { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); }
+@media (max-width: 940px) {
+  .shelf-item { grid-template-columns: 200px minmax(0, 1fr) auto; gap: var(--s-5); }
+}
+@media (max-width: 620px) {
+  .focus-list li { padding-block: 16px; font-size: var(--fs-base); }
+  .focus-list li::after { top: 27px; }
+  /* The book with its state at the end of the line, and the note across the row below. */
+  .shelf-item { grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3); }
+  .shelf-book:not(:has(+ .shelf-note)) { grid-column: 1; }
+  .shelf-book h3 { font-size: 22px; }
+  .shelf-note { grid-area: 2 / 1 / 3 / -1; }
+}
+@media (forced-colors: active) {
+  .shelf-status { outline: 1px solid; outline-offset: -1px; }
+}

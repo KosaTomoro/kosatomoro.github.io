@@ -97,7 +97,7 @@ export async function buildSite(root, env) {
   if (build.status !== 0) throw new Error(`The fixture site did not build:\n${build.stdout}${build.stderr}`);
   const types = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
-    '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json', '.xml': 'application/xml',
+    '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json', '.xml': 'application/xml', '.xsl': 'application/xml',
   };
   const server = createServer((request, response) => {
     let file = normalize(join(dist, decodeURIComponent(new URL(request.url, 'http://127.0.0.1').pathname)));
