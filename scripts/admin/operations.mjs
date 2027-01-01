@@ -133,7 +133,7 @@ export class Operations {
     switch (op) {
       case 'whoami': return { state: 'owner' };
       case 'ideas':
-        return this.rows('ideas?select=id,revision,published_at,updated_at&deleted_at=is.null&order=updated_at.desc&limit=100');
+        return this.rows('ideas?select=id,body,body_en,revision,published_at,updated_at&deleted_at=is.null&order=updated_at.desc&limit=100');
       case 'status': return this.function({ action: 'status' });
       case 'article':
         if (!matches(input.slug, '[a-z][a-z0-9-]{0,59}')) throw new Failure('invalid_slug');

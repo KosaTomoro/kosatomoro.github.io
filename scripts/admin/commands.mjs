@@ -9,6 +9,14 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const statuses = ['publishing', 'unknown', 'committed', 'failed', 'reverting', 'undo_unknown', 'reverted'];
 const phase = name => ({ ok: false, pending: true, state: name });
 
+/** Normalized single-line preview of an idea body, capped at 80 Unicode characters. */
+function ideaPreview(body) {
+  if (typeof body !== 'string') return '';
+  const normalized = body.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(normalized);
+  return chars.length > 80 ? chars.slice(0, 80).join('') + '…' : normalized;
+}
+
 function receipt(record) {
   if (record === null) return null;
   requireInput(object(record) && statuses.includes(record.status), 'bad_response');
@@ -51,7 +59,12 @@ async function get(call, kind, key) {
       const rows = await call({ op: 'ideas' });
       requireInput(Array.isArray(rows), 'bad_response');
       return { items: rows.map(row => ({
-        key: row.id, version: row.revision, published: !!row.published_at, updated: row.updated_at,
+        key: row.id,
+        version: row.revision,
+        published: !!row.published_at,
+        updated: row.updated_at,
+        preview: ideaPreview(row.body),
+        has_en: typeof row.body_en === 'string' && row.body_en.trim().length > 0,
       })) };
     }
     requireInput(uuid.test(key), 'invalid_id');

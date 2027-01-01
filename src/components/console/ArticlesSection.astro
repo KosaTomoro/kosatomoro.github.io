@@ -47,4 +47,13 @@ const translated = posts.filter((post) => post.translation).length;
       <ul class="group console-list" data-articles-deleted></ul>
     </div>
   </div>
+
+  <div class="console-comments-mod" data-console-comments>
+    <div class="console-section-h">
+      <h2>读者评论 <span class="console-comments-badge" data-comments-mod-count hidden></span></h2>
+      <button class="btn-fill" type="button" data-comments-mod-refresh>刷新</button>
+    </div>
+    <p class="console-fine console-list-hint" data-comments-mod-status role="status">打开文章分区后加载最近评论。</p>
+    <ul class="group console-list" data-comments-mod-list hidden></ul>
+  </div>
 </section>

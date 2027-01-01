@@ -344,6 +344,15 @@ export function initializeIdeasEditor(root: HTMLElement, hooks: EditorHooks = {}
     feedback.textContent = '';
     syncControls();
   });
+  const submitOnShortcut = (event: KeyboardEvent) => {
+    if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey) || event.key !== 'Enter') return;
+    event.preventDefault();
+    if (saving || panel.hidden) return;
+    const target = translating ? saveTranslation : publish;
+    if (!target.hidden && !target.disabled) form.requestSubmit(target);
+  };
+  input.addEventListener('keydown', submitOnShortcut);
+  englishInput.addEventListener('keydown', submitOnShortcut);
   newIdea.addEventListener('click', () => void edit());
 
   form.addEventListener('submit', async event => {
