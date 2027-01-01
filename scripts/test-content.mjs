@@ -231,9 +231,10 @@ try {
   assert.match(images['/images/posts/fixture-life/wide.png'].alt, /^Wide A (?:>|&gt;) B$/);
   assert.match(images['/images/posts/fixture-life/tall.gif'].title, /^Title with (?:>|&gt;) sign$/);
   assert.ok(existsSync(join(work, 'dist/en/tags/fixture-tag/index.html')), 'English tag pages use English slugs');
+  const visibleFacts = JSON.parse(readFileSync(dataFile('curiosities'), 'utf8')).filter(fact => !fact.hidden).length;
   const search = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(search.languages['zh-cn'].page_count,14);
-  assert.equal(search.languages.en.page_count,3);
+  assert.equal(search.languages['zh-cn'].page_count, 14 + visibleFacts);
+  assert.equal(search.languages.en.page_count, 3 + visibleFacts);
   // After the whole build script, because the search pages load /pagefind/ files.
   checkLinks(join(work, 'dist'));
   // A tag carried only by untranslated posts has no English page to switch to.
@@ -367,7 +368,7 @@ try {
   }
   const noTranslations = siteBuild();
   assert.equal(noTranslations.status, 0, noTranslations.stdout + noTranslations.stderr);
-  assert.equal(JSON.parse(read('pagefind/pagefind-entry.json')).languages.en, undefined, 'with no translation there is no English index');
+  assert.equal(JSON.parse(read('pagefind/pagefind-entry.json')).languages.en.page_count, visibleFacts, 'with no translation the English index contains only facts');
   assert.match(read('en/blog/index.html'), /class="empty-state"/);
   artifactTests('the fixture site with every translation offline');
   assert.equal((read('zh/index.html').match(/class="experience-period"/g) ?? []).length, 6, 'six jobs');
@@ -378,6 +379,9 @@ try {
   }
   // Their List100 links go with them: a goal may only link a published article.
   editJson(dataFile('list100'), (items) => items.map(({ post: _link, ...item }) => item));
+  // With all facts hidden as well, the index must be empty even though other pages remain.
+  const savedFacts = readFileSync(dataFile('curiosities'));
+  editJson(dataFile('curiosities'), facts => facts.map(fact => ({ ...fact, hidden: true })));
   const noArticles = siteBuild();
   assert.equal(noArticles.status, 0, noArticles.stdout + noArticles.stderr);
   assert.deepEqual(JSON.parse(read('pagefind/pagefind-entry.json')).languages, {}, 'with no article the search index is empty, not the whole site');
@@ -386,6 +390,7 @@ try {
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
   artifactTests('the fixture site with no published article');
 
+  writeFileSync(dataFile('curiosities'), savedFacts);
   const resetArticles = () => {
     for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }
   };
@@ -504,8 +509,8 @@ try {
   for (const construct of ['<pre class="astro-code', '<table>', 'class="contains-task-list"', 'data-footnotes', '<h4 id=', '<del>', '<blockquote>', `src="/images/posts/console-fixture/${names.gif}"`, 'loading="lazy"']) assert.ok(page.includes(construct), `the console's article shows ${construct}`);
   for (const type of Object.keys(names)) assert.ok(existsSync(join(work, 'dist/images/posts/console-fixture', names[type])), `its ${type} image is on the site`);
   const index = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(index.languages['zh-cn'].page_count, 5, 'the search index holds the new article, the one kept and the three longest');
-  assert.equal(index.languages.en.page_count, 4, 'and their English versions');
+  assert.equal(index.languages['zh-cn'].page_count, 5 + visibleFacts, 'the search index holds the new article, the one kept, the three longest and visible facts');
+  assert.equal(index.languages.en.page_count, 4 + visibleFacts, 'and their English versions');
   for (const file of walkFiles(join(work, 'dist')).filter((name) => /\.(?:html|xml|json)$/.test(name))) {
     const text = readFileSync(file, 'utf8');
     for (const gone of ['linked-post', 'Soon offline', 'soon-gone', 'gone-post', 'Gone for good']) assert.ok(!text.includes(gone), `${relative(work, file)} still shows "${gone}", which went offline or was deleted`);

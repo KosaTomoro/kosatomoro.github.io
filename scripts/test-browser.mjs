@@ -489,6 +489,11 @@ try {
   writeFileSync(join(work, 'src/data/profile.json'), goalsText(fixtureProfile));
   for (const path of Object.values(fixtureProfile.avatar).filter((value) => typeof value === 'string')) writeFileSync(join(work, `public${path}`), fixtureCover);
   writeFileSync(join(work, 'src/data/videos.json'), goalsText(fixtureVideos));
+  // Keep the built count distinct from the two facts on the console's stand-in main.
+  writeFileSync(join(work, 'src/data/curiosities.json'), goalsText([...fixtureFacts, {
+    id: 7, date: '2026-01-02', zh: { topic: '夹具', title: '另一个条目', body: '中文段落。' },
+    en: { topic: 'Fixture', title: 'Another entry', body: 'English paragraph.' },
+  }]));
   writeFileSync(join(work, 'src/content/blog/browser-fixture.md'), '---\ntitle: "Browser fixture"\ndescription: "Browser test fixture"\ndate: "2026-02-01"\ncategory: 技术\ntags: [fixture-tag]\ndraft: false\n---\n\n## Code\n\n```js\nconsole.log("copied");\n```\n');
   const build = spawnSync(process.execPath, ['node_modules/astro/bin/astro.mjs', 'build'], {
     cwd: work, encoding: 'utf8',
@@ -701,6 +706,58 @@ try {
   await until(`!!document.querySelector('#search-results button')`, 'the Retry button after the second failure');
   assert.equal(await evaluate(`document.activeElement === document.querySelector('#search-form button[type="submit"]')`), true,
     'Retry removes itself, so it should move focus to the search button instead of dropping it');
+
+  // Restore the real index after the failed imports. Retrying in the same document must recover.
+  const indexBuild = spawnSync(process.execPath, ['scripts/build-search.mjs', 'dist'], { cwd: work, encoding: 'utf8' });
+  assert.equal(indexBuild.status, 0, indexBuild.stdout + indexBuild.stderr);
+  await click('#search-results button');
+  await until(`${text('#search-status')}.startsWith('No results')`, 'recovery after Pagefind becomes available');
+  const paletteKey = async (key, modifiers = 0) => {
+    for (const phase of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type: phase, key, modifiers,
+      windowsVirtualKeyCode: { Escape: 27, Enter: 13, ArrowUp: 38, ArrowDown: 40, k: 75 }[key] });
+  };
+  const paletteOpen = 'document.activeElement === document.querySelector("#palette[open] input")';
+  const pagefindLoads = `performance.getEntriesByType('resource').filter(entry => entry.name.includes('/pagefind/pagefind.js')).length`;
+  await open('/');
+  await until(`document.readyState === 'complete' && !document.querySelector('#commands').hidden`, 'command launcher');
+  assert.equal(await evaluate(pagefindLoads), 0, 'the home page leaves Pagefind unloaded');
+  await evaluate(`document.querySelector('.theme-toggle').focus(), true`);
+  await paletteKey('k', 2);
+  await until(paletteOpen + ' && ' + pagefindLoads + ' === 1', 'Ctrl+K warms the palette');
+  const selectedCommand = text('#palette [aria-selected="true"]');
+  await paletteKey('ArrowDown');
+  assert.match(await evaluate(selectedCommand), /^Ideas/);
+  await paletteKey('ArrowUp');
+  assert.match(await evaluate(selectedCommand), /^About/);
+  await paletteKey('Escape');
+  await until(`!document.querySelector('#palette').open && document.activeElement === document.querySelector('.theme-toggle')`, 'focus restored on Escape');
+  await paletteKey('k', 4);
+  await until(paletteOpen, 'Meta+K');
+  await type('#palette input', 'fact 2');
+  await until(`${selectedCommand} === 'Browser fact 2Fact'`, 'an English fact in the palette');
+  assert.equal(await evaluate(pagefindLoads), 1, 'reopening reuses the same engine');
+  await evaluate(`document.activeElement.dispatchEvent(new CompositionEvent('compositionstart')), true`);
+  await paletteKey('Enter');
+  assert.ok(await evaluate(paletteOpen), 'Enter during composition must not navigate');
+  await evaluate(`document.activeElement.dispatchEvent(new CompositionEvent('compositionend')), true`);
+  await until(`${selectedCommand} === 'Browser fact 2Fact'`, 'the committed query');
+  await paletteKey('Enter');
+  await until(`location.pathname === '/en/curiosities/' && document.querySelector(':target h3')?.textContent === 'Browser fact 2'`, 'the English fact anchor');
+  await open('/search/');
+  await until(pagefindLoads + ' === 1', 'search preheats before input');
+  await type('#search-input', '浏览器小知识');
+  await until(`document.querySelectorAll('#search-results article').length === 2`, 'two separate Chinese facts');
+  assert.equal(await evaluate(text('#search-results h2 span')), '小知识');
+  await click('#search-results a[href="/curiosities/#fact-1"]');
+  await until(`document.querySelector(':target h3')?.textContent === '浏览器小知识 1'`, 'the Chinese fact anchor');
+  await open('/search/?q=copied');
+  await until(`${text('#search-results h2 span')} === '文章'`, 'the Chinese article in search');
+  await paletteKey('k', 2);
+  await until(paletteOpen, 'palette on the search page');
+  await type('#palette input', 'copied');
+  await until(`${selectedCommand} === 'Browser fixture文章'`, 'the Chinese article in the palette');
+  assert.equal(await evaluate(pagefindLoads), 1, 'the palette and search page share Pagefind');
+  await paletteKey('Escape');
 
   // C. Clicking a copy button again restarts its confirmation instead of letting the first click's timer cut it short.
   await open('/blog/browser-fixture/');

@@ -1,3 +1,5 @@
+
+.search-results h2 span { display: inline-block; margin-right: var(--s-3); color: var(--accent); font: 600 var(--fs-sm)/1.5 var(--sans); vertical-align: middle; }
 /* The search page. Imported by SearchPage.astro; the shared rules stay in global.css. */
 /* The field is a capsule: the glyph, the text, the clear button, and the prominent Search button inset 6px from the
    rim, so both ends stay concentric. A text field is solid, never glass, and its border keeps 3:1. */

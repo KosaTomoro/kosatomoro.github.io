@@ -293,7 +293,7 @@ test('trivia collection and book-review category publish in both languages', () 
     assert.match(html, new RegExp(`href="/${prefix}curiosities/"`));
     // The facts are a section of the page, under their own h2, so each fact's title is an h3.
     assert.match(html, prefix ? /<h2 id="facts-title">Small facts<\/h2>/ : /<h2 id="facts-title">小知识<\/h2>/);
-    const items = [...html.matchAll(/<li class="curiosity-item">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h3>([^<]+)<\/h3>/g)];
+    const items = [...html.matchAll(/<li class="curiosity-item" id="fact-\d+" tabindex="-1">[\s\S]*?<span class="curiosity-number" aria-hidden="true">(\d+)<\/span>[\s\S]*?<h3>([^<]+)<\/h3>/g)];
     // The collection may be empty; then the page says so instead of listing nothing.
     if (items.length === 0) assert.match(html, /class="empty-state"/);
     assert.deepEqual(items.map(([, number]) => number), items.map((_, index) => String(index + 1).padStart(2, '0')));
@@ -303,7 +303,8 @@ test('trivia collection and book-review category publish in both languages', () 
     const n = curiosities.length;
     assert.ok(html.includes(`<h2 id="facts-title">${prefix ? 'Small facts' : '小知识'}</h2><p>${prefix ? `${n} ${n === 1 ? 'entry' : 'entries'}` : `${n} 条收藏`}</p>`), `${prefix}curiosities: the count`);
     for (const entry of curiosities) {
-      assert.ok(html.includes(`<span class="curiosity-topic">${escapeHtml(entry[locale].topic)}</span><time datetime="${entry.date}">`), `${prefix}curiosities: fact ${entry.id}'s topic and date`);
+      assert.ok(html.includes(`id="fact-${entry.id}"`), 'each fact keeps its own anchor');
+      assert.ok(html.includes(`<span class="curiosity-topic">${escapeHtml(entry[locale].topic)}</span><time data-pagefind-ignore datetime="${entry.date}">`), `${prefix}curiosities: fact ${entry.id}'s topic and date`);
       for (const paragraph of entry[locale].body.split(/\n{2,}/)) assert.ok(html.includes(`<p>${escapeHtml(paragraph)}</p>`), `${prefix}curiosities: fact ${entry.id}'s text`);
     }
     for (const entry of hidden.curiosities) assert.ok(!html.includes(escapeHtml(entry[locale].title)), `${prefix}curiosities: hidden fact ${entry.id} is left out`);
@@ -372,10 +373,10 @@ test('bilingual pages, alternates, RSS and search indexes are complete', () => {
       assert.doesNotMatch(read(path), /short-link-sharding|短链接分库分表技术方案|Sharding a URL Shortener/);
     }
   }
-  // One search index per language, holding exactly its article pages; a language without articles has none.
+  // One search index per language, holding exactly its article pages and visible facts.
   const index = JSON.parse(read('pagefind/pagefind-entry.json'));
-  assert.equal(index.languages['zh-cn']?.page_count ?? 0, articles('').length);
-  assert.equal(index.languages.en?.page_count ?? 0, translated.length);
+  assert.equal(index.languages['zh-cn']?.page_count ?? 0, articles('').length + curiosities.length);
+  assert.equal(index.languages.en?.page_count ?? 0, translated.length + curiosities.length);
   assert.deepEqual(Object.keys(index.languages).filter((language) => !['zh-cn', 'en'].includes(language)), [], 'no other language is indexed');
   const sitemap = read('sitemap-0.xml');
   assert.match(sitemap, /<loc>https:\/\/kosatomoro\.space\/zh\/<\/loc>/);

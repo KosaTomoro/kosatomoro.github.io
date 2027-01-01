@@ -91,8 +91,29 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
       try { localStorage.setItem('shortcuts', shortcutsOn ? 'on' : 'off'); } catch {}
     });
   }
+  const commands = document.querySelector<HTMLButtonElement>('#commands');
+  if (commands) {
+    commands.hidden = false;
+    commands.addEventListener('click', async () => {
+      try {
+        const url = '/command-palette.js';
+        const palette = await import(/* @vite-ignore */ url);
+        await palette.openPalette(commands);
+      } catch {
+        document.querySelector<HTMLAnchorElement>('.search-link')?.click();
+      }
+    });
+  }
   document.addEventListener('keydown', (event) => {
-    if (!shortcutsOn || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.repeat) return;
+    if (event.defaultPrevented || event.altKey || event.isComposing || event.repeat) return;
+    if (event.metaKey || event.ctrlKey) {
+      if (commands && !event.shiftKey && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        commands.click();
+      }
+      return;
+    }
+    if (!shortcutsOn) return;
     if (event.shiftKey && event.key !== '/') return;
     if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable], dialog, iframe')) return;
     const link = [...document.querySelectorAll<HTMLAnchorElement>('.site-header [data-key]')].find(item => item.dataset.key === event.key.toLowerCase());
