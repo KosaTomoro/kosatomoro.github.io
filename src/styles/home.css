@@ -64,6 +64,36 @@
 .home-section .post-category::before { content: '·'; margin-inline: 10px; color: var(--muted); }
 .home-section .post-summary h3 { font-size: 24px; line-height: 1.55; text-wrap: pretty; }
 .home-section .post-summary p { font-size: 14px; }
+/* The rows under the journal run the full width. Above 620px their cards start with the list of articles, 16px into the
+   gutter, so their text keeps the column, and end with the List100 card. */
+.home-row { margin-top: var(--s-8); }
+.home-ideas, .home-row .group { margin: var(--s-3) 0 0 -16px; }
+/* The latest ideas: two notes of one height, kept from the first paint, so nothing moves when their text arrives. A note
+   shows at most three lines and opens the Ideas page. */
+.home-ideas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(166px, auto); gap: var(--s-4); margin-top: var(--s-3); }
+.home-idea, .home-ideas-note { border-radius: var(--r-lg); background: var(--grain), var(--card); box-shadow: var(--card-edge); outline: 1px solid transparent; outline-offset: -1px; }
+.home-idea { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: var(--s-3); padding: 20px 16px 18px; transition: box-shadow var(--lg-dur) var(--lg-ease); }
+.home-idea p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; font-size: var(--fs-base); line-height: 1.8; white-space: pre-line; overflow-wrap: anywhere; color: var(--prose); }
+.home-idea-meta { display: flex; align-items: center; gap: var(--s-3); font: var(--meta); color: var(--secondary); font-variant-numeric: tabular-nums; }
+.home-idea-meta a:hover { color: inherit; }
+.home-idea-meta a::before { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg); }
+.home-idea-meta a:focus-visible { outline: none; }
+.home-idea-meta a:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 3px; }
+.home-idea-meta::after { content: ''; width: 8px; height: 14px; margin-left: auto; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; transition: background-color var(--lg-dur) var(--lg-ease); }
+.home-idea-meta span { padding: 0 9px; border-radius: 999px; background: var(--fill); font: 500 var(--fs-xs)/22px var(--sans); }
+.home-idea:has(a:active) { box-shadow: inset 0 0 0 100vmax var(--fill-press), var(--card-edge); transition-duration: 0s; }
+/* One idea, or the sentence that stands in for them, takes the whole room. */
+.home-idea:has(+ .home-idea[hidden]), .home-ideas-note, .home-ideas noscript { grid-area: 1 / 1 / -1 / -1; }
+.home-ideas noscript > p { height: 100%; }
+.home-ideas-note { display: grid; place-items: center; padding: var(--s-4); font-size: var(--fs-md); text-align: center; color: var(--secondary); }
+@media (hover: hover) {
+  .home-idea:has(a):hover { box-shadow: inset 0 0 0 100vmax var(--fill), var(--card-edge); }
+  .home-idea:hover .home-idea-meta::after { background-color: var(--accent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-idea-meta:not([hidden]), .home-idea p:not(:empty) { animation: appear .4s ease; }
+  @keyframes appear { from { opacity: 0; } }
+}
 @media (prefers-reduced-motion: no-preference) {
   .about-heading, .about-body, .about-profile { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
   .about-body { --i: 1; }
@@ -96,6 +126,9 @@
   .home-progress { padding: var(--s-5); }
   .home-progress .list-progress { gap: 4px; }
   .home-section .post-summary h3 { font-size: 22px; }
+  .home-row { margin-top: var(--s-7); }
+  .home-ideas { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(166px, auto)); gap: var(--s-3); }
+  .home-ideas, .home-row .group { margin-left: 0; }
 }
 /* Forced colours drop the cards' fills and shadows, so they keep a rim. */
 @media (forced-colors: active) {

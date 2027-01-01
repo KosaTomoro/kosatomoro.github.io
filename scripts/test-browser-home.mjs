@@ -1,0 +1,138 @@
+// Browser test group: the public pages' own scripts that the other groups do not reach. It runs in a process of its own
+// beside them (scripts/browser-tests.mjs), with its own built copy of the site and its own Chrome, and a stand-in for
+// Supabase that only serves published ideas.
+//
+// Checked: the latest ideas on the home pages (the page drawn before the answer, nothing moving when it comes, markup in
+// an idea shown as text, an idea without English labelled as the original, and the database without the English column),
+// the same room kept with one idea, none, an error, no network and a request that hangs.
+import { createServer } from 'node:http';
+import { resolve, join } from 'node:path';
+import assert from 'node:assert/strict';
+import { buildSite, chromePath, open, startChrome } from '../tests/browser-kit.mjs';
+
+if (!chromePath) {
+  if (process.env.CI) throw new Error('The browser test needs Chrome or Chromium in CI; set CHROME_PATH.');
+  console.log('Browser test (home pages) skipped: no Chrome or Chromium found (set CHROME_PATH to run it).');
+  process.exit(0);
+}
+
+const idea = (id, day, body, body_en = null) => ({ id, body, body_en, revision: 1, updated_at: `2026-02-${day}T18:00:00Z`, published_at: `2026-02-${day}T18:00:00Z` });
+// 18:00 UTC is the next day in Shanghai. The first holds markup; the second is longer than three lines.
+const ideas = [
+  idea('2', '11', '<img src=x onerror="window.broken = 1">\n\n\n第二行', 'Plain <b>text</b>'),
+  idea('1', '03', '一条很长的夹具灵感，用来占满三行。'.repeat(12)),
+];
+// How the stand-in answers: with rows, an error, without the English column, or not at all. `gate` holds an answer back.
+let answer = { rows: ideas };
+let gate = Promise.resolve();
+const requests = [];
+const supabase = createServer(async (request, response) => {
+  response.setHeader('Access-Control-Allow-Origin', '*');
+  response.setHeader('Access-Control-Allow-Headers', 'apikey, accept');
+  if (request.method === 'OPTIONS') return response.writeHead(204).end();
+  const url = new URL(request.url, 'http://127.0.0.1');
+  requests.push({ method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: request.headers });
+  const { rows, status = 200, old = false, hang = false } = answer;
+  await gate;
+  if (hang) return;
+  const json = (code, body) => response.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+  if (status !== 200) return json(status, { message: 'stand-in error' });
+  if (old && url.searchParams.get('select').includes('body_en')) return json(400, { code: '42703', message: 'column ideas.body_en does not exist' });
+  return json(200, rows.slice(0, Number(url.searchParams.get('limit'))).map(({ body_en, ...row }) => old ? row : { ...row, body_en }));
+});
+await new Promise((done) => supabase.listen(0, '127.0.0.1', done));
+
+let site;
+let chrome;
+try {
+  site = await buildSite(resolve('.'), { PUBLIC_SUPABASE_URL: `http://127.0.0.1:${supabase.address().port}`, PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' });
+  chrome = await startChrome(join(site.work, 'chrome-profile'));
+  const { send, evaluate, until } = chrome;
+  const size = async (width) => {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await until(`innerWidth === ${width}`, `a ${width}px window`);
+  };
+  // The ten seconds a request may hang pass at once, and every layout shift outside the header is added up. The header's
+  // own is another matter: on a slow machine its theme button, which only a script can show, appears after the first paint
+  // and moves what stands before it.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const later = window.setTimeout;
+    window.setTimeout = (run, ms, ...rest) => later(run, ms === 10000 && window.name === 'hurry' ? 50 : ms, ...rest);
+    window.shifted = 0;
+    new PerformanceObserver((list) => { for (const entry of list.getEntries()) if (entry.sources.some(({ node }) => !(node?.nodeType === 1 ? node : node?.parentElement)?.closest('.site-header'))) window.shifted += entry.value; }).observe({ type: 'layout-shift', buffered: true });` });
+  // Everything the section's own height decides: the cards' box, what follows it and the page's height.
+  const place = () => evaluate(`(() => { const box = document.querySelector('.home-ideas').getBoundingClientRect(); return [box.top + scrollY, box.height, document.querySelector('.site-footer').getBoundingClientRect().top + scrollY, document.documentElement.scrollHeight].map(Math.round); })()`);
+  const cards = () => evaluate(`[...document.querySelectorAll('.home-idea:not([hidden])')].map((card) => ({
+    text: card.querySelector('p').textContent, lang: card.querySelector('p').lang, markup: card.querySelector('p').childElementCount,
+    date: card.querySelector('time').textContent, datetime: card.querySelector('time').dateTime, link: card.querySelector('a').getAttribute('href'),
+    mark: [...card.querySelectorAll('.home-idea-meta > span:not([hidden])')].map((span) => span.textContent).join(),
+    lines: Math.round(card.querySelector('p').getBoundingClientRect().height / parseFloat(getComputedStyle(card.querySelector('p')).lineHeight)),
+  }))`);
+  const note = `document.querySelector('div > .home-ideas-note:not([hidden])')?.textContent ?? ''`;
+
+  // 1. The page is drawn, at its full height, while the answer is on its way, and nothing moves when it comes.
+  let release;
+  for (const width of [1280, 390]) {
+    await size(width);
+    gate = new Promise((done) => { release = done; });
+    const from = requests.length;
+    await open(chrome, site.url, '/zh/');
+    await until(`document.readyState === 'complete' && performance.getEntriesByName('first-contentful-paint').length === 1`, 'the first paint without the ideas');
+    assert.ok((await cards()).every(({ text }) => text === ''), 'the cards start empty');
+    const before = await place();
+    release();
+    await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas');
+    assert.deepEqual(await place(), before, `nothing moves at ${width}px`);
+    assert.equal(await evaluate('window.shifted'), 0, `no layout shift at ${width}px`);
+    const [first, second] = await cards();
+    assert.deepEqual([first.text, first.markup, first.date, first.datetime, first.link], ['<img src=x onerror="window.broken = 1">\n第二行', 0, '2026年2月12日', '2026-02-11T18:00:00Z', '/ideas/'], 'an idea is text, dated in Shanghai');
+    assert.deepEqual([second.text, second.lines], [ideas[1].body, 3], 'a long one is cut at three lines');
+    assert.equal(await evaluate('window.broken'), undefined, 'markup in an idea never runs');
+    assert.equal(requests.length, from + 1, 'one request');
+  }
+  const { method, path, query, headers } = requests.at(-1);
+  assert.deepEqual([method, path, query.limit, query.published_at, headers.apikey, headers.authorization], ['GET', '/rest/v1/ideas', '2', 'not.is.null', 'sb_publishable_test', undefined], 'two published ideas, with the publishable key alone');
+
+  // 2. English: its own text where there is one, else the labelled original, also before the English migration.
+  for (const path of ['/en/', '/']) {
+    await open(chrome, site.url, path);
+    await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas in English');
+    assert.deepEqual((await cards()).map(({ text, lang, date, link, mark }) => [text, lang, date, link, mark]),
+      [['Plain <b>text</b>', '', 'Feb 12, 2026', '/en/ideas/', ''], [ideas[1].body, 'zh-CN', 'Feb 4, 2026', '/en/ideas/', 'Chinese original']], path);
+  }
+  answer = { rows: ideas, old: true };
+  await open(chrome, site.url, '/en/');
+  await until(`document.querySelectorAll('.home-idea-meta > span:not([hidden])').length === 2`, 'both labelled as originals without the English column');
+
+  // 3. Whatever else comes back, the section keeps its room and says something sensible in it.
+  for (const width of [1280, 390]) {
+    await size(width);
+    answer = { rows: ideas };
+    await open(chrome, site.url, '/zh/');
+    await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas');
+    const whole = await place();
+    const away = '灵感暂时没能载入，可以到灵感页看看。';
+    for (const [label, next, says, left] of [
+      ['one idea', { rows: ideas.slice(0, 1) }, '', 1], ['no idea', { rows: [] }, '还没有公开的灵感。', 0],
+      ['an error', { status: 503 }, away, 0], ['a request that hangs', { hang: true }, away, 0], ['no network', null, away, 0],
+    ]) {
+      answer = next ?? answer;
+      await evaluate(`window.name = ${JSON.stringify(next?.hang ? 'hurry' : '')}`);
+      if (!next) await send('Network.setBlockedURLs', { urls: ['*/rest/v1/*'] });
+      await open(chrome, site.url, '/zh/');
+      await until(says ? `${note} === ${JSON.stringify(says)}` : `!!document.querySelector('.home-idea time').textContent`, label);
+      assert.equal((await cards()).length, left, label);
+      assert.deepEqual(await place(), whole, `${label}: the page is laid out the same at ${width}px`);
+      assert.equal(await evaluate('window.shifted'), 0, `${label}: no layout shift at ${width}px`);
+      if (!next) await send('Network.setBlockedURLs', { urls: [] });
+    }
+  }
+
+  assert.deepEqual(chrome.pageErrors, [], 'no page error');
+  console.log('Browser test (home pages) passed: the latest ideas drawn without moving the page, as text, in both languages, and with one, none, an error, no network and no answer.');
+} finally {
+  await chrome?.close();
+  site?.close();
+  supabase.closeAllConnections();
+  supabase.close();
+}

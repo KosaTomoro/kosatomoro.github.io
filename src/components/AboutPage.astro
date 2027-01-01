@@ -1,12 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
 import AboutHero from './AboutHero.astro';
+import HomeIdeas from './HomeIdeas.astro';
 import Icon from './Icon.astro';
 import ListProgress from './ListProgress.astro';
 import PostList from './PostList.astro';
 import { site } from '../config';
 import { birth, experience, profile } from '../data/profile';
 import { copy, getLocale, localPath } from '../i18n';
+import { ideasConfig } from '../lib/ideas-config';
 import { getPosts } from '../lib/posts';
 import { lifeList } from '../data/list100';
 import '../styles/home.css';
@@ -31,5 +33,6 @@ const completed = lifeList.filter(({ status }) => status === 'done').length;
         <div class="home-progress-bottom"><span class="home-progress-value"><strong>{String(completed).padStart(2, '0')}</strong><span> / 100 · {t.done}</span></span><span class="home-progress-arrow" aria-hidden="true"></span></div>
       </a>
     </div>
+    {ideasConfig && <HomeIdeas locale={locale} endpoint={ideasConfig} />}
   </div>
 </Base>
