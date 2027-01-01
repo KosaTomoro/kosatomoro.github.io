@@ -15,14 +15,16 @@ const articles = new Map((await getPosts(locale)).map((post) => [post.id, postUr
 if (locale === 'zh') for (const { title, post } of shelf) {
   if (post && !articles.has(post)) console.warn(`src/data/now.json: "${title.zh}" links to "${post}", which is not a published post, so the page leaves the link out.`);
 }
+// The line under the title, which is also the page's description, names only what the page shows.
+const intro = now.focus.length && shelf.length ? t.nowIntro : now.focus.length ? t.nowFocus : shelf.length ? t.nowShelf : undefined;
 const statuses = { reading: t.reading, finished: t.finished };
 ---
-<Base title={t.now} description={t.nowIntro} noindex={!hasNow}>
+<Base title={t.now} description={intro} noindex={!hasNow}>
   <div class="shell page-content now-page">
     <header class="page-heading">
       {now.updated && <p class="eyebrow">{t.updated} <time datetime={now.updated}>{monthLabel(now.updated)}</time></p>}
       <h1>{t.now}</h1>
-      <p>{t.nowIntro}</p>
+      {intro && <p>{intro}</p>}
     </header>
     {!hasNow && <div class="empty-state"><Icon name="sunrise" size={28} /><p>{t.nowEmpty}</p></div>}
     {now.focus.length > 0 && <section class="now-section" aria-labelledby="focus-title">
@@ -31,14 +33,17 @@ const statuses = { reading: t.reading, finished: t.finished };
     </section>}
     {shelf.length > 0 && <section class="now-section" aria-labelledby="shelf-title">
       <h2 id="shelf-title">{t.shelf}</h2>
-      <ul class="shelf-list group">{shelf.map((book) => <li class="shelf-item" data-status={book.status}>
-        <div class="shelf-book"><h3>{book.title[locale]}</h3><p>{book.author[locale]}</p></div>
-        <div class="shelf-note">
-          <p>{book.note[locale]}</p>
-          {book.post && articles.has(book.post) && <a class="text-link chev" href={articles.get(book.post)}>{t.listArticle}</a>}
-        </div>
-        <span class="shelf-status">{statuses[book.status]}</span>
-      </li>)}</ul>
+      <ul class="shelf-list group">{shelf.map((book) => {
+        const article = book.post && articles.get(book.post);
+        return <li class="shelf-item" data-status={book.status}>
+          <div class="shelf-book"><h3>{book.title[locale]}</h3><p>{book.author[locale]}</p></div>
+          {(book.note || article) && <div class="shelf-note">
+            {book.note && <p>{book.note[locale]}</p>}
+            {article && <a class="text-link chev" href={article}>{t.listArticle}</a>}
+          </div>}
+          <span class="shelf-status">{statuses[book.status]}</span>
+        </li>;
+      })}</ul>
     </section>}
   </div>
 </Base>

@@ -17,6 +17,8 @@ test('now.json needs both languages, a real month and its limits, or nothing at 
   assert.deepEqual(checkNow({ focus: [], shelf: [] }), { focus: [], shelf: [] });
   assert.equal(checkNow(full()).updated, '2026-02');
   assert.equal(checkNow(full((value) => ({ ...value, focus: [] }))).shelf.length, 1);
+  const { note: _, ...bare } = book;
+  assert.deepEqual(checkNow(full((value) => ({ ...value, shelf: [bare] }))).shelf, [bare], 'a note is the owner\'s to leave out');
   refuses(() => checkNow({ updated: '2026-02', focus: [], shelf: [] }), /nothing that was updated/);
   refuses(() => checkNow([]), /must be a JSON object/);
   refuses(() => checkNow({ shelf: [] }), /"focus" must be a list/);
@@ -42,6 +44,11 @@ test('the Now pages show what now.json holds, and nothing leads to them while it
     assert.equal(sitemap.includes(`<loc>https://kosatomoro.space/${path}</loc>`), hasNow, `${path}: in the sitemap only with content`);
     if (hasNow) assert.ok(html.includes(`<time datetime="${now.updated}">${monthLabel(now.updated)}</time>`), `${path}: the month`);
     else assert.match(html, /class="empty-state"/, `${path}: an empty page says so`);
+    // The line under the title, and the description with it, promises only what the page shows.
+    const lines = { zh: ['最近在做的事，和手边的书。', '最近在做的事。', '最近读的书。'], en: ['What I am working on these days, and what I am reading.', 'What I am working on these days.', 'What I have been reading.'] }[locale];
+    const line = hasNow ? lines[now.focus.length && now.shelf.length ? 0 : now.focus.length ? 1 : 2] : undefined;
+    for (const other of lines) assert.equal(html.includes(`</h1><p>${other}</p>`) && html.includes(`<meta name="description" content="${other}">`), other === line, `${path}: “${other}”`);
+    assert.equal(html.includes('id="focus-title"'), now.focus.length > 0, `${path}: a focus heading only over something`);
     const focus = html.match(/<ul class="focus-list group">(.*?)<\/ul>/s)?.[1] ?? '';
     assert.deepEqual([...focus.matchAll(/<li>([^<]*)<\/li>/g)].map(([, text]) => text), now.focus.map((item) => escapeHtml(item[locale])), `${path}: the focus, in order`);
     // Books being read come first, each group in the file's order.
@@ -51,9 +58,10 @@ test('the Now pages show what now.json holds, and nothing leads to them while it
     rows.forEach((row, index) => {
       const { status, title, author, note, post } = shelf[index];
       assert.ok(row.startsWith(` data-status="${status}"`), `${path}: the state of book ${index + 1}`);
-      for (const text of [`<h3>${escapeHtml(title[locale])}</h3><p>${escapeHtml(author[locale])}</p>`, `<p>${escapeHtml(note[locale])}</p>`]) assert.ok(row.includes(text), `${path}: ${text}`);
       // A link only to an article published in this language, so taking one offline never stops a publish.
       const link = post && published.some(({ slug }) => slug === post) ? `${locale === 'en' ? '/en' : ''}/blog/${post}/` : undefined;
+      for (const text of [`<h3>${escapeHtml(title[locale])}</h3><p>${escapeHtml(author[locale])}</p>`, ...(note ? [`<p>${escapeHtml(note[locale])}</p>`] : [])]) assert.ok(row.includes(text), `${path}: ${text}`);
+      assert.equal(row.includes('class="shelf-note"'), Boolean(note || link), `${path}: no empty place where book ${index + 1} has no note`);
       assert.equal(row.split('</li>')[0].match(/href="([^"]+)"/)?.[1], link, `${path}: the article of book ${index + 1}`);
     });
   }

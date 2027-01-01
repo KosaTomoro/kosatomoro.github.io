@@ -163,7 +163,7 @@ try {
   // empty). One book links a translated article, one an article without a translation and one no article at all.
   const marked = (zh, en) => ({ zh: `${zh} </p><x-raw>`, en: `${en} </p><x-raw>"'&` });
   editJson(dataFile('built'), () => ['one', 'two'].map((name) => ({ title: marked('示例作品', `Work ${name}`), summary: marked('示例说明', 'A sample'), parts: name === 'one' ? [marked('示例', 'Sample')] : [], link: `https://example.com/${name}?a=1&b="2"` })));
-  const shelved = (status, name, post) => ({ status, title: marked(`示例书名 ${name}`, `Sample book ${name}`), author: marked('示例作者', 'Sample author'), note: marked('示例短评', 'A sample note'), ...(post ? { post } : {}) });
+  const shelved = (status, name, post) => ({ status, title: marked(`示例书名 ${name}`, `Sample book ${name}`), author: marked('示例作者', 'Sample author'), ...(name === 'D' ? {} : { note: marked('示例短评', 'A sample note') }), ...(post ? { post } : {}) });
   editJson(dataFile('now'), () => ({ updated: '2026-02', focus: [marked('示例近况', 'A sample focus'), marked('另一件', 'Another')],
     shelf: [shelved('finished', 'A', 'fixture-life'), shelved('reading', 'B', 'fixture-tech-11'), shelved('finished', 'C', 'no-such-post'), shelved('reading', 'D')] }));
 

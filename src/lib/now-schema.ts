@@ -7,7 +7,8 @@ export type Book = {
   status: ShelfStatus;
   title: Bilingual;
   author: Bilingual;
-  note: Bilingual;
+  /** What the owner says of it, in a line. Without one the page shows the book alone. */
+  note?: Bilingual;
   /** The slug of a published article about it. */
   post?: string;
 };
@@ -38,7 +39,7 @@ export function checkNow(value: unknown): Now {
       status,
       title: both(subject, 'a title', entry.title, nowLimits.title),
       author: both(subject, 'an author', entry.author, nowLimits.author),
-      note: both(subject, 'a note', entry.note, nowLimits.note),
+      ...(entry.note !== undefined ? { note: both(subject, 'a note', entry.note, nowLimits.note) } : {}),
       ...(post !== undefined ? { post } : {}),
     };
   });
