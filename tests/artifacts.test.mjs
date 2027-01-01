@@ -548,16 +548,18 @@ test('structured data, sitemap and feeds describe the content', () => {
     assert.match(xml, new RegExp(`<atom:link href="${self.replaceAll('.', '\\.')}" rel="self" type="application/rss\\+xml"/>`));
     assert.equal(count(xml, '<content:encoded>'), count(xml, '<item>'), `${feed} should carry the full text of every item`);
     // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
-    assert.doesNotMatch(xml, /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
+    // The instructions that style the feed in a browser only work from the same origin, so those stay root-relative.
+    assert.doesNotMatch(xml.replace(/<\?xml-stylesheet [^>]*\?>/g, ''), /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
   }
 });
 
-// The console edits the profile, so every place that uses it follows src/data/profile.json: each page's social card,
-// the structured data's picture, and the home pages' titles, descriptions and feeds, written as text, never as markup.
+// The console edits the profile, so every place that uses it follows src/data/profile.json: the social card of each page
+// without one of its own (tests/sharing.test.mjs checks those), the structured data's picture, and the home pages' titles, descriptions and feeds, written as text, never as markup.
 test('the profile reaches the social cards, structured data, titles, descriptions and feeds, as text', () => {
   const image = new URL(profile.avatar.jpg, site.url).href;
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
+    if (html.includes('<meta property="og:image" content="https://kosatomoro.space/og/')) continue;
     for (const tag of [`<meta property="og:image" content="${image}">`, '<meta property="og:image:type" content="image/jpeg">',
       `<meta property="og:image:width" content="${profile.avatar.size}">`, `<meta property="og:image:height" content="${profile.avatar.size}">`]) {
       assert.ok(html.includes(tag), `${file}: ${tag}`);

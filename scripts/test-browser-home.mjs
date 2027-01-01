@@ -4,7 +4,8 @@
 //
 // Checked: the latest ideas on the home pages (the page drawn before the answer, nothing moving when it comes, markup in
 // an idea shown as text, an idea without English labelled as the original, and the database without the English column),
-// the same room kept with one idea, none, an error, no network and a request that hangs.
+// the same room kept with one idea, none, an error, no network and a request that hangs; the browser bars' colour
+// following the theme switch and a reload; and a feed opened in the browser as a page, with XSLT or without.
 import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
 import assert from 'node:assert/strict';
@@ -128,8 +129,34 @@ try {
     }
   }
 
+  // 4. The browser's bars take the page's paper: dark at first, whatever the system prefers, then as the switch says.
+  await size(1280);
+  const bars = `document.querySelector('meta[name="theme-color"]').content`;
+  for (const scheme of ['dark', 'light']) {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+    await open(chrome, site.url, '/zh/');
+    assert.equal(await until(bars, 'the bars'), '#191815', `dark under a ${scheme} system`);
+  }
+  await until(`document.querySelector('.theme-toggle') && !document.querySelector('.theme-toggle').hidden`, 'the theme switch');
+  await evaluate(`document.querySelector('.theme-toggle').click()`);
+  await until(`${bars} === '#f5f0e6'`, 'light bars after the switch');
+  await open(chrome, site.url, '/blog/');
+  assert.equal(await until(bars, 'the bars'), '#f5f0e6', 'and on the next page, before its styles');
+  assert.equal(await evaluate(`getComputedStyle(document.body).backgroundColor`), 'rgb(245, 240, 230)', 'the colour of the paper itself');
+
+  // 5. A feed opened in the browser is a page in the site's colours, through XSLT where Chrome has it and CSS where not.
+  for (const [feed, address] of [['/rss.xml', 'https://kosatomoro.space/rss.xml'], ['/en/rss.xml', 'https://kosatomoro.space/en/rss.xml']]) {
+    await open(chrome, site.url, feed);
+    await until(`getComputedStyle(document.documentElement).backgroundColor === 'rgb(245, 240, 230)'`, `${feed} on the site's paper`);
+    const view = await evaluate(`(() => {
+      const page = document.querySelector('.address');
+      const own = document.querySelector('channel > link[rel="self"]');
+      return page ? page.textContent : own && getComputedStyle(own).display === 'block' && getComputedStyle(own, '::before').content.slice(1, -1);
+    })()`);
+    assert.equal(view, address, `${feed} shows the address to copy`);
+  }
   assert.deepEqual(chrome.pageErrors, [], 'no page error');
-  console.log('Browser test (home pages) passed: the latest ideas drawn without moving the page, as text, in both languages, and with one, none, an error, no network and no answer.');
+  console.log('Browser test (home pages) passed: the latest ideas drawn without moving the page, as text, in both languages, and with one, none, an error, no network and no answer; the browser bars following the theme; both feeds shown as pages.');
 } finally {
   await chrome?.close();
   site?.close();

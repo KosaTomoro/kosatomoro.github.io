@@ -18,7 +18,7 @@ const t = copy(locale);
 const recent = (await getPosts(locale)).slice(0, 3);
 const completed = lifeList.filter(({ status }) => status === 'done').length;
 ---
-<Base home>
+<Base home card={`/og/${locale}.png`}>
   <div class="shell about-page">
     <AboutHero locale={locale} name={site.name} motto={profile.motto} personalLine={profile.personalLine[locale]} welcome={profile.welcome[locale]}
       intro={profile.intro[locale]} avatar={profile.avatar} birth={birth} experience={experience} />
