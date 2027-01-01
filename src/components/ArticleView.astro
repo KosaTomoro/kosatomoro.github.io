@@ -63,6 +63,7 @@ const mark = (part: string) => (preview ? part : undefined);
           <a class="btn" href={localPath('/blog/',locale)}><Icon name="chevron-left" size={14} />{t.returnBlog}</a>
           {tags.length > 0 && <div class="post-tags">{tags.map((tag) => <a href={tag.href} data-preview={mark('tag')}><span class="tag-hash">#</span>{tag.name}</a>)}</div>}
         </div>
+        <slot name="after" />
       </div>
     </div>
   </article>

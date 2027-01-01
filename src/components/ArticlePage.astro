@@ -2,6 +2,7 @@
 import { render } from 'astro:content';
 import Base from '../layouts/Base.astro';
 import ArticleView from './ArticleView.astro';
+import ArticleComments from './ArticleComments.astro';
 import { contentEntry, postUrl, tagUrl, dateLabel, readingMinutes, type Post } from '../lib/posts';
 import { categoryName, tagName, otherLocaleOf, readingTime as readingLabel } from '../i18n';
 import '../styles/article.css';
@@ -19,9 +20,12 @@ const readingTime = readingLabel(minutes, locale);
   section={categoryName(post.data.category, locale)} minutes={minutes} card={`/og/${locale}/${post.id}.png`}>
   <ArticleView locale={locale} title={post.data.title} description={post.data.description} category={categoryName(post.data.category, locale)}
     date={post.data.date} dateLabel={dateLabel(post.data.date)} updated={post.data.updated ? { datetime: post.data.updated, label: dateLabel(post.data.updated) } : undefined}
-    readingTime={readingTime} toc={toc} tags={post.data.tags.map((tag) => ({ href: tagUrl(tag, locale), name: tagName(tag, locale) }))}><Content /></ArticleView>
+    readingTime={readingTime} toc={toc} tags={post.data.tags.map((tag) => ({ href: tagUrl(tag, locale), name: tagName(tag, locale) }))}><Content /><ArticleComments slot="after" slug={post.id} locale={locale} /></ArticleView>
 </Base>
 <script>
+  import { initArticleComments } from '../lib/article-comments';
+  const commentsRoot = document.querySelector<HTMLElement>('[data-article-comments]');
+  if (commentsRoot) initArticleComments(commentsRoot);
   const toc = document.querySelector<HTMLDetailsElement>('.article-toc');
   const prose = document.querySelector<HTMLElement>('.prose');
   const progress = document.querySelector<HTMLProgressElement>('.article-progress progress');

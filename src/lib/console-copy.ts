@@ -384,7 +384,15 @@ export const articleCopy = {
     missing: '这个版本里没有这个文件。',
     console: '控制台',
   },
-  preview: { title: '预览文章', note: '和网站用同一套组件与样式；代码块不显示语法颜色，最终以网站为准。', frame: '文章预览' },
+  preview: { title: '预览文章', note: '和网站用同一套组件与样式；代码块不显示语法颜色，最终以网站为准。', frame: '文章预览', liveZh: '实时预览 · 中文', liveEn: '实时预览 · English' },
+  saveToast: {
+    saved: '已保存草稿',
+    clean: '已是最新',
+    saving: '正在保存…',
+    failed: '保存失败，稍后自动重试',
+    conflict: '存在冲突，请先处理',
+    needSlug: '先填写有效地址后再保存',
+  },
 } as const;
 
 // Durations as the console writes them: 53秒, 1分57秒, 2小时3分.

@@ -96,6 +96,27 @@ test('ideas use public readback, observe revision conflicts and keep published o
   assert.equal((await run({ item: { body: row.body, body_en: 'Idea' }, version: 2 }, async () => row)).error, 'base_conflict');
 });
 
+test('get idea list includes a normalized 80-character preview and has_en flag', async () => {
+  const longBody = '第一行\n\n   ' + '字'.repeat(90) + '🌟';
+  const rows = [
+    { id, body: longBody, body_en: 'English version', revision: 2, published_at: '2026-12-20T00:00:00Z', updated_at: '2026-12-20T01:00:00Z' },
+    { id: randomUUID(), body: '  短灵感\n第二行  ', body_en: '   ', revision: 1, published_at: null, updated_at: '2026-12-19T00:00:00Z' },
+    { id: randomUUID(), body: '没有英文', body_en: null, revision: 1, published_at: '2026-12-18T00:00:00Z', updated_at: '2026-12-18T00:00:00Z' },
+  ];
+  const result = await execute(['get', 'idea'], null, async request => {
+    assert.deepEqual(request, { op: 'ideas' });
+    return rows;
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.items.length, 3);
+  assert.equal(result.items[0].has_en, true);
+  assert.equal(Array.from(result.items[0].preview).length, 81, '80 chars plus ellipsis');
+  assert.ok(result.items[0].preview.startsWith('第一行 字字字'));
+  assert.ok(result.items[0].preview.endsWith('…'));
+  assert.deepEqual([result.items[1].preview, result.items[1].has_en, result.items[1].published], ['短灵感 第二行', false, false]);
+  assert.deepEqual([result.items[2].preview, result.items[2].has_en, result.items[2].published], ['没有英文', false, true]);
+});
+
 test('the recovery command checks the requested idea translation even after a lost answer', async () => {
   const before = { id, body: '灵感', body_en: 'Old', revision: 1, published_at: '2026-12-20' };
   const edit = { version: 1, item: { body: before.body, body_en: 'New' } };

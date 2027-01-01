@@ -7,3 +7,8 @@
 html, body { overflow: hidden; }
 body { min-height: 0; }
 .article-sidebar { position: static; max-height: none; }
+/* The wide-screen split live preview pane scrolls on its own and focuses on the reading column. */
+html[data-live-preview], html[data-live-preview] body { overflow: auto; }
+html[data-live-preview] .article-page main { padding: var(--s-5) 0 var(--s-7); }
+html[data-live-preview] .article-content.has-toc { display: block; width: min(720px, 100% - 2 * var(--s-5)); }
+html[data-live-preview] .article-sidebar { display: none; }
