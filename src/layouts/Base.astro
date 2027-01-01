@@ -2,6 +2,7 @@
 import Header from '../components/Header.astro';
 import Icon from '../components/Icon.astro';
 import { site } from '../config';
+import { contact } from '../contact';
 import { profile } from '../data/profile';
 import { copy, getLocale, htmlLanguage, localPath, otherLocaleOf, otherPath, type Locale } from '../i18n';
 import { isoDateTime } from '../lib/dates';
@@ -32,7 +33,7 @@ const otherLocale = otherLocaleOf(locale);
 const defaultUrl = locale === 'en' ? canonical : alternate ? new URL(alternate, site.url).href : canonical;
 const year = new Intl.DateTimeFormat('en', { timeZone: site.timezone, year: 'numeric' }).format(new Date());
 const avatar = new URL(profile.avatar.jpg, site.url).href;
-const author = { '@type': 'Person', name: site.name, url: new URL(localPath('/', locale), site.url).href, image: avatar, sameAs: [site.github] };
+const author = { '@type': 'Person', name: site.name, url: new URL(localPath('/', locale), site.url).href, image: avatar, sameAs: [site.github, contact.x, contact.youtube] };
 // Structured data only repeats what the page shows: the site and its author on the home page, the post on an article.
 const structured = home
   ? { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: site.name, url: `${site.url}/`, inLanguage: htmlLanguage(locale) }, author] }
@@ -100,7 +101,8 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     {!bare && <footer class="site-footer shell">
       <div class="footer-identity"><a class="footer-name" href={localPath('/', locale)}>{site.name}</a><span>© {year} · {t.footer}</span></div>
       <div class="footer-links">
-        <a href={site.github} target="_blank" rel="noopener noreferrer">GitHub<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>
+        <a href={`mailto:${contact.email}`}>{t.email}</a>
+        {([['X', contact.x], ['YouTube', contact.youtube], ['GitHub', site.github]] as const).map(([label, href]) => <a href={href} target="_blank" rel="noopener noreferrer">{label}<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>)}
         <a href={localPath('/rss.xml', locale)}>RSS</a>
         <a href={localPath('/tags/', locale)}>{t.tags}</a>
         {/* Single-key shortcuts can be switched off (WCAG 2.1.4); the header script shows and runs this. */}

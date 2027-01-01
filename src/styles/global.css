@@ -159,10 +159,10 @@ a.language-switch:hover { color: var(--lg-text); }
 @keyframes lg-stretch { 40% { scale: 1.1 .92; } }
 
 /* ---------- Footer ---------- */
-.site-footer { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-5); padding: var(--s-5) 0 var(--s-6); border-top: .5px solid var(--line); font-size: var(--fs-xs); color: var(--muted); }
+.site-footer { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-5); padding: var(--s-5) 0 var(--s-6); border-top: .5px solid var(--line); font-size: var(--fs-sm); color: var(--muted); }
 .footer-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); }
 .footer-name { font: 700 var(--fs-md)/1.6 var(--serif); color: var(--secondary); }
-.footer-links { display: flex; align-items: baseline; gap: var(--s-5); }
+.footer-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-5); color: var(--secondary); }
 .footer-links a { display: inline-flex; align-items: center; gap: 2px; padding-block: 2px; }
 /* Single-key shortcuts: an iOS switch after its label. The button draws the track (::before) and the knob (::after);
    holding it stretches the knob towards the side it is about to move to. */
@@ -302,7 +302,6 @@ button.text-link { padding: var(--s-2) 0; border: 0; background: transparent; }
   .search-link { width: var(--lg-h); justify-content: center; padding: 0; }
   .search-link .w, .search-link .k { display: none; }
   .site-footer { flex-direction: column; gap: var(--s-3); }
-  .footer-links { flex-wrap: wrap; gap: var(--s-2) var(--s-5); }
   /* Cards meet the page edge and the text moves 16px in, as iOS insets a grouped list. */
   .group, .empty-state { margin-inline: 0; }
   .post-row { --chev-y: calc(var(--s-5) + 3px); grid-template-columns: minmax(0, 1fr); gap: var(--s-2); padding: var(--s-5) 16px; }

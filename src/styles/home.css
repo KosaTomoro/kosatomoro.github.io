@@ -2,7 +2,7 @@
 .home-kicker { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-5); margin-bottom: var(--s-7); }
 .home-kicker .eyebrow { margin: 0; }
 .home-motto { font: 400 var(--fs-xs)/1.6 var(--sans); color: var(--muted); }
-.about-hero { display: grid; grid-template-columns: minmax(0, 1fr) 296px; grid-template-areas: 'heading profile' 'body profile'; grid-template-rows: auto 1fr; column-gap: var(--s-9); }
+.about-hero { display: grid; grid-template-columns: minmax(0, 1fr) 296px; grid-template-areas: 'heading profile' 'body profile' 'contact profile'; grid-template-rows: auto auto 1fr; column-gap: var(--s-9); }
 .about-heading { grid-area: heading; }
 .about-heading h1 { margin: -12px 0 var(--s-5); font: 500 clamp(88px, 10vw, 128px)/.92 var(--serif); letter-spacing: -.055em; }
 .about-heading h1 > span { display: block; }
@@ -12,6 +12,9 @@
 .about-body p { margin-bottom: var(--s-3); font-size: var(--fs-md); line-height: 1.95; color: var(--secondary); }
 .about-body .about-welcome { margin-bottom: var(--s-3); color: var(--text); }
 .about-body p:last-child { margin-bottom: 0; }
+/* The contact links close the About text, as glass buttons standing on the paper. */
+.about-contact { grid-area: contact; align-self: start; display: flex; flex-wrap: wrap; gap: var(--s-3); margin-top: var(--s-6); }
+.about-contact .btn > svg:not(:first-child) { margin: 0 -2px 0 -1px; }
 
 /* The profile reads like an iOS contact card: the portrait on a card with concentric corners, the birth date as one
    row, and the work history under its own small heading, on a card with the timeline inside. */
@@ -95,8 +98,8 @@
   @keyframes appear { from { opacity: 0; } }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .about-heading, .about-body, .about-profile { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
-  .about-body { --i: 1; }
+  .about-heading, .about-body, .about-contact, .about-profile { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
+  .about-body, .about-contact { --i: 1; }
   .about-profile { --i: 2; }
 }
 @media (max-width: 940px) {
@@ -108,11 +111,12 @@
 @media (max-width: 620px) {
   .home-kicker { margin-bottom: var(--s-6); }
   .home-motto { max-width: 160px; text-align: right; }
-  .about-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'heading' 'body' 'profile'; }
+  .about-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'heading' 'body' 'contact' 'profile'; }
   .about-heading h1 { margin-top: -6px; font-size: clamp(76px, 23vw, 116px); }
   .intro-line { font-size: 23px; }
   .about-body { margin-top: var(--s-5); }
   .about-body p { font-size: 14px; }
+  .about-contact { margin-top: var(--s-5); gap: var(--s-2); }
   .about-profile { display: grid; grid-template-columns: 124px minmax(0, 1fr); gap: var(--s-5); margin-top: var(--s-6); padding-top: var(--s-5); border-top: .5px solid var(--line); }
   .profile-portrait { --r: var(--r-md); --pad: 5px; align-self: start; }
   .profile-details { padding: 0; }
