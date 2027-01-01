@@ -85,9 +85,14 @@
 .home-idea-meta::after { content: ''; width: 8px; height: 14px; margin-left: auto; background: var(--line-strong); mask: var(--chevron) center / contain no-repeat; transition: background-color var(--lg-dur) var(--lg-ease); }
 .home-idea-meta span { padding: 0 9px; border-radius: 999px; background: var(--fill); font: 500 var(--fs-xs)/22px var(--sans); }
 .home-idea:has(a:active) { box-shadow: inset 0 0 0 100vmax var(--fill-press), var(--card-edge); transition-duration: 0s; }
+/* While the answer is slow (data-loading), three lines of text and a date in the faintest ink, cut out of the card's own
+   padding box, so they take no room of their own. They breathe where motion is welcome. */
+[data-loading] .home-idea::before { content: ''; position: absolute; inset: 20px 16px 18px; background: var(--fill-press); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Crect y='9' width='100%25' height='11' rx='5.5'/%3E%3Crect y='38' width='94%25' height='11' rx='5.5'/%3E%3Crect y='67' width='58%25' height='11' rx='5.5'/%3E%3Crect y='100%25' width='88' height='11' rx='5.5' transform='translate(0 -16)'/%3E%3C/svg%3E"); }
 /* One idea, or the sentence that stands in for them, takes the whole room. */
 .home-idea:has(+ .home-idea[hidden]), .home-ideas-note, .home-ideas noscript { grid-area: 1 / 1 / -1 / -1; }
 .home-ideas noscript > p { height: 100%; }
+/* A browser reads the sentence as an element only without scripts; the cards then have nothing to wait for. */
+.home-idea:has(~ noscript > p) { display: none; }
 .home-ideas-note { display: grid; place-items: center; padding: var(--s-4); font-size: var(--fs-md); text-align: center; color: var(--secondary); }
 /* Built: a row per work, its name beside what it is. The row opens the work's own address, so it ends in an arrow. */
 .built-list, .built-parts { padding: 0; list-style: none; }
@@ -112,7 +117,9 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .home-idea-meta:not([hidden]), .home-idea p:not(:empty) { animation: appear .4s ease; }
+  [data-loading] .home-idea::before { animation: appear .4s ease, breathe 1.6s ease-in-out .4s infinite alternate; }
   @keyframes appear { from { opacity: 0; } }
+  @keyframes breathe { to { opacity: .5; } }
 }
 @media (prefers-reduced-motion: no-preference) {
   .about-heading, .about-body, .about-contact, .about-profile { animation: rise .7s var(--ease-out) calc(var(--i, 0) * 60ms) backwards; }
@@ -159,5 +166,6 @@
 }
 /* Forced colours drop the cards' fills and shadows, so they keep a rim. */
 @media (forced-colors: active) {
+  [data-loading] .home-idea::before { forced-color-adjust: none; background: GrayText; }
   .profile-portrait, .birth, .experience ol, .home-progress:not(:focus-visible) { outline: 1px solid; outline-offset: -1px; }
 }

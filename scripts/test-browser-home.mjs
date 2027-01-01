@@ -2,8 +2,8 @@
 // beside them (scripts/browser-tests.mjs), with its own built copy of the site and its own Chrome, and a stand-in for
 // Supabase that only serves published ideas.
 //
-// Checked: the latest ideas on the home pages (the page drawn before the answer, nothing moving when it comes, markup in
-// an idea shown as text, an idea without English labelled as the original, and the database without the English column),
+// Checked: the latest ideas on the home pages (the page drawn before the answer, faint lines while a slow one is on its
+// way and never for a quick one, still under reduced motion, nothing moving when they come or go, markup in an idea shown as text, an idea without English labelled as the original, and the database without the English column),
 // the same room kept with one idea, none, an error, no network and a request that hangs; the browser bars' colour
 // following the theme switch and a reload; and a feed opened in the browser as a page, with XSLT or without.
 import { createServer } from 'node:http';
@@ -54,10 +54,11 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await until(`innerWidth === ${width}`, `a ${width}px window`);
   };
-  // The ten seconds a request may hang pass in one, and every layout shift is added up.
+  // The ten seconds a request may hang pass in one, every layout shift is added up, and under the name `quick` the lines
+  // that stand for a slow answer wait four seconds, so a slow machine cannot make a quick answer look slow.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     const later = window.setTimeout;
-    window.setTimeout = (run, ms, ...rest) => later(run, ms === 10000 && window.name === 'hurry' ? 1000 : ms, ...rest);
+    window.setTimeout = (run, ms, ...rest) => later(run, ms === 10000 && window.name === 'hurry' ? 1000 : ms === 400 && window.name === 'quick' ? 4000 : ms, ...rest);
     window.shifted = 0;
     new PerformanceObserver((list) => { for (const entry of list.getEntries()) window.shifted += entry.value; }).observe({ type: 'layout-shift', buffered: true });` });
   // Everything the section's own height decides: the cards' box, what follows it and the page's height.
@@ -80,21 +81,30 @@ try {
   const moved = () => evaluate('new Promise((done) => setTimeout(() => done(window.shifted), 150))');
   const hold = () => { gate = new Promise((done) => { release = done; }); };
   let release;
+  // The lines in place of the text: which cards draw them, how they move, and which cards a screen reader passes over.
+  const lines = () => evaluate(`[...document.querySelectorAll('.home-idea')].map((card) => { const style = getComputedStyle(card, '::before'); return [style.content === '""' && style.maskImage.includes('rect'), style.animationName, card.getAttribute('aria-hidden')]; })`);
+  const loading = `document.querySelector('[data-loading]') !== null`;
   const note = `document.querySelector('div > .home-ideas-note:not([hidden])')?.textContent ?? ''`;
 
   // 1. The page is drawn, at its full height, while the answer is on its way, and nothing moves when it comes.
+  //    Meanwhile the cards hold faint lines, which breathe unless the reader prefers reduced motion (the second width here).
   for (const width of [1280, 390]) {
     await size(width);
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 390 ? 'reduce' : 'no-preference' }] });
     hold();
     const from = requests.length;
     await open(chrome, site.url, '/zh/');
     await settle();
     assert.ok((await cards()).every(({ text }) => text === ''), 'the cards start empty');
     const before = await place();
+    await until(loading, 'the lines of a slow answer');
+    assert.deepEqual(await lines(), Array(2).fill([true, width === 390 ? 'none' : 'appear, breathe', 'true']), `the lines at ${width}px`);
+    assert.deepEqual(await place(), before, `the lines take no room at ${width}px`);
     release();
     await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas');
     assert.deepEqual(await place(), before, `nothing moves at ${width}px`);
     assert.equal(await moved(), 0, `no layout shift at ${width}px`);
+    assert.deepEqual((await lines()).map(([drawn, , unread]) => [drawn, unread]), Array(2).fill([false, null]), 'the lines go with the answer, and the cards can be read');
     const [first, second] = await cards();
     assert.deepEqual([first.text, first.markup, first.date, first.datetime, first.link], ['<img src=x onerror="window.broken = 1">\n第二行', 0, '2026年2月12日', '2026-02-11T18:00:00Z', '/ideas/'], 'an idea is text, dated in Shanghai');
     assert.deepEqual([second.text, second.lines], [ideas[1].body, 3], 'a long one is cut at three lines');
@@ -104,13 +114,18 @@ try {
   const { method, path, query, headers } = requests.at(-1);
   assert.deepEqual([method, path, query.limit, query.published_at, headers.apikey, headers.authorization], ['GET', '/rest/v1/ideas', '2', 'not.is.null', 'sb_publishable_test', undefined], 'two published ideas, with the publishable key alone');
 
+  await send('Emulation.setEmulatedMedia', { features: [] });
+
   // 2. English: its own text where there is one, else the labelled original, also before the English migration.
+  //    A quick answer never shows the lines, now or later: the timer that would is gone.
+  await evaluate(`window.name = 'quick'`);
   for (const path of ['/en/', '/']) {
     await open(chrome, site.url, path);
     await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas in English');
     assert.deepEqual((await cards()).map(({ text, lang, date, link, mark }) => [text, lang, date, link, mark]),
       [['Plain <b>text</b>', '', 'Feb 12, 2026', '/en/ideas/', ''], [ideas[1].body, 'zh-CN', 'Feb 4, 2026', '/en/ideas/', 'Chinese original']], path);
   }
+  assert.equal(await evaluate(loading), false, 'no lines for a quick answer');
   answer = { rows: ideas, old: true };
   await open(chrome, site.url, '/en/');
   await until(`document.querySelectorAll('.home-idea-meta > span:not([hidden])').length === 2`, 'both labelled as originals without the English column');
@@ -134,11 +149,20 @@ try {
       await settle();
       release();
       await until(says ? `${note} === ${JSON.stringify(says)}` : `!!document.querySelector('.home-idea time').textContent`, label);
+      assert.equal(await evaluate(loading), false, `${label}: no lines are left`);
       assert.equal((await cards()).length, left, label);
       assert.deepEqual(await place(), whole, `${label}: the page is laid out the same at ${width}px`);
       assert.equal(await moved(), 0, `${label}: no layout shift at ${width}px`);
     }
   }
+
+  // Without scripts the sentence alone stands in the same room: no cards, and no lines.
+  await send('Emulation.setScriptExecutionDisabled', { value: true });
+  await open(chrome, site.url, '/zh/');
+  await until(`document.readyState === 'complete'`, 'the page without scripts');
+  assert.deepEqual(await evaluate(`(() => { const box = document.querySelector('.home-ideas'); const said = box.querySelector('noscript > p'); return [said.textContent, said.offsetHeight === box.offsetHeight, [...box.querySelectorAll('.home-idea')].filter((card) => card.offsetHeight).length, document.querySelector('[data-loading]')]; })()`),
+    ['灵感暂时没能载入，可以到灵感页看看。', true, 0, null], 'without scripts');
+  await send('Emulation.setScriptExecutionDisabled', { value: false });
 
   // 4. The browser's bars take the page's paper: dark at first, whatever the system prefers, then as the switch says.
   await size(1280);
@@ -167,7 +191,7 @@ try {
     assert.equal(view, address, `${feed} shows the address to copy`);
   }
   assert.deepEqual(chrome.pageErrors, [], 'no page error');
-  console.log('Browser test (home pages) passed: the latest ideas drawn without moving the page, as text, in both languages, and with one, none, an error, no network and no answer; the browser bars following the theme; both feeds shown as pages.');
+  console.log('Browser test (home pages) passed: the latest ideas drawn without moving the page, as text, in both languages, with faint lines only while a slow answer is on its way, and with one, none, an error, no network, no answer and no scripts; the browser bars following the theme; both feeds shown as pages.');
 } finally {
   await chrome?.close();
   site?.close();
