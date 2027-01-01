@@ -1,0 +1,44 @@
+---
+import Base from '../layouts/Base.astro';
+import Icon from './Icon.astro';
+import { hasNow, now, shelf } from '../data/now';
+import { copy, getLocale } from '../i18n';
+import { monthLabel } from '../lib/content-schema';
+import { getPosts, postUrl } from '../lib/posts';
+import '../styles/now.css';
+const locale = getLocale(Astro.url.pathname);
+const t = copy(locale);
+// A book links to its article only while that article is published in this language. Unlike a List100 link, one that
+// leads nowhere is dropped rather than stopping the build: the console can take an article offline, and does not know
+// this file.
+const articles = new Map((await getPosts(locale)).map((post) => [post.id, postUrl(post)]));
+if (locale === 'zh') for (const { title, post } of shelf) {
+  if (post && !articles.has(post)) console.warn(`src/data/now.json: "${title.zh}" links to "${post}", which is not a published post, so the page leaves the link out.`);
+}
+const statuses = { reading: t.reading, finished: t.finished };
+---
+<Base title={t.now} description={t.nowIntro} noindex={!hasNow}>
+  <div class="shell page-content now-page">
+    <header class="page-heading">
+      {now.updated && <p class="eyebrow">{t.updated} <time datetime={now.updated}>{monthLabel(now.updated)}</time></p>}
+      <h1>{t.now}</h1>
+      <p>{t.nowIntro}</p>
+    </header>
+    {!hasNow && <div class="empty-state"><Icon name="sunrise" size={28} /><p>{t.nowEmpty}</p></div>}
+    {now.focus.length > 0 && <section class="now-section" aria-labelledby="focus-title">
+      <h2 id="focus-title">{t.focus}</h2>
+      <ul class="focus-list group">{now.focus.map((item) => <li>{item[locale]}</li>)}</ul>
+    </section>}
+    {shelf.length > 0 && <section class="now-section" aria-labelledby="shelf-title">
+      <h2 id="shelf-title">{t.shelf}</h2>
+      <ul class="shelf-list group">{shelf.map((book) => <li class="shelf-item" data-status={book.status}>
+        <div class="shelf-book"><h3>{book.title[locale]}</h3><p>{book.author[locale]}</p></div>
+        <div class="shelf-note">
+          <p>{book.note[locale]}</p>
+          {book.post && articles.has(book.post) && <a class="text-link chev" href={articles.get(book.post)}>{t.listArticle}</a>}
+        </div>
+        <span class="shelf-status">{statuses[book.status]}</span>
+      </li>)}</ul>
+    </section>}
+  </div>
+</Base>

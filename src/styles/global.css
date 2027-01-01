@@ -127,6 +127,11 @@ a.language-switch:hover { color: var(--lg-text); }
   .primary-nav a { padding-inline: 10px; }
   .search-link .w { display: none; }
 }
+/* With the Now tab the English row is wider still, so it tightens earlier and closer. */
+@media (min-width: 1001px) and (max-width: 1160px) {
+  .primary-nav:has([data-key='n']) a { padding-inline: 8px; }
+  .primary-nav:has([data-key='n']) + .header-tools .search-link .w { display: none; }
+}
 @media (hover: hover) {
   .primary-nav a:not([aria-current]):hover { background: var(--lg-light, none), var(--lg-knob-ghost); color: var(--lg-text); }
   .search-link:hover, .icon-button:hover { background-color: var(--lg-fill-hover); color: var(--lg-text); }
@@ -151,6 +156,7 @@ a.language-switch:hover { color: var(--lg-text); }
   .primary-nav [data-key='r'] { view-transition-name: lg-nav-r; }
   .primary-nav [data-key='l'] { view-transition-name: lg-nav-l; }
   .primary-nav [data-key='c'] { view-transition-name: lg-nav-c; }
+  .primary-nav [data-key='n'] { view-transition-name: lg-nav-n; }
   .language-switch > :nth-child(2) { view-transition-name: lg-lang-zh; }
   .language-switch > :nth-child(4) { view-transition-name: lg-lang-en; }
 }

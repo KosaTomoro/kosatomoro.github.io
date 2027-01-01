@@ -8,7 +8,7 @@ import { inlineHashes } from '../scripts/csp.mjs';
 import { site } from '../src/config.ts';
 // What each page should show comes from the content itself (tests/content.mjs), so editing content never means
 // editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
-import { curiosities, englishTagSlug, escapeHtml, experience, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords, works } from './content.mjs';
+import { curiosities, englishTagSlug, escapeHtml, experience, hasNow, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords, works } from './content.mjs';
 import { escapeAttribute, normalizeUri, renderMarkdown } from '../src/lib/article-markdown.ts';
 
 const dist = resolve('dist');
@@ -85,7 +85,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
     const english = isEnglish(file);
     const prefix = english ? '/en' : '';
     const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
-    const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`];
+    const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`, ...(hasNow ? [`${prefix}/now/`] : [])];
     assert.deepEqual(hrefs.slice(0, -1), paths, file);
   }
 });

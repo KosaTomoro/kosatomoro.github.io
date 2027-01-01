@@ -159,9 +159,13 @@ try {
     experience: [job(0)],
   };
   editJson(dataFile('profile'), () => fixtureProfile);
-  // The same for the works on the home pages.
+  // The same for the works on the home pages and the Now pages, whose own content is the owner's (now.json may be
+  // empty). One book links a translated article, one an article without a translation and one no article at all.
   const marked = (zh, en) => ({ zh: `${zh} </p><x-raw>`, en: `${en} </p><x-raw>"'&` });
   editJson(dataFile('built'), () => ['one', 'two'].map((name) => ({ title: marked('示例作品', `Work ${name}`), summary: marked('示例说明', 'A sample'), parts: name === 'one' ? [marked('示例', 'Sample')] : [], link: `https://example.com/${name}?a=1&b="2"` })));
+  const shelved = (status, name, post) => ({ status, title: marked(`示例书名 ${name}`, `Sample book ${name}`), author: marked('示例作者', 'Sample author'), note: marked('示例短评', 'A sample note'), ...(post ? { post } : {}) });
+  editJson(dataFile('now'), () => ({ updated: '2026-02', focus: [marked('示例近况', 'A sample focus'), marked('另一件', 'Another')],
+    shelf: [shelved('finished', 'A', 'fixture-life'), shelved('reading', 'B', 'fixture-tech-11'), shelved('finished', 'C', 'no-such-post'), shelved('reading', 'D')] }));
 
   const build = siteBuild();
   assert.equal(build.status, 0, build.stdout + build.stderr);
@@ -382,15 +386,16 @@ try {
   }
   // Their List100 links go with them: a goal may only link a published article.
   editJson(dataFile('list100'), (items) => items.map(({ post: _link, ...item }) => item));
-  // With no work either: no section.
+  // With no work and an empty now.json either: no section, and no way to the Now pages.
   editJson(dataFile('built'), () => []);
+  editJson(dataFile('now'), () => ({ focus: [], shelf: [] }));
   const noArticles = siteBuild();
   assert.equal(noArticles.status, 0, noArticles.stdout + noArticles.stderr);
   assert.deepEqual(JSON.parse(read('pagefind/pagefind-entry.json')).languages, {}, 'with no article the search index is empty, not the whole site');
   assert.ok(existsSync(join(work, 'dist/pagefind/pagefind.js')), 'the search page still finds its script');
   assert.equal(rowCount(read('blog/index.html')), 0);
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
-  artifactTests('the fixture site with no published article and no work');
+  artifactTests('the fixture site with no published article, no work and nothing under Now');
 
   const resetArticles = () => {
     for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }

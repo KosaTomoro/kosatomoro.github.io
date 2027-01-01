@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { site } from '../config';
+import { hasNow } from '../data/now';
 import { copy, htmlLanguage, ideasCopy, localPath, otherLocaleOf, withoutLocale, type Locale } from '../i18n';
 import { ideasConfig } from '../lib/ideas-config';
 // The glass control layer: tokens and the press/hover opt-in, shared by every page through this header.
@@ -17,6 +18,7 @@ const navigation = [
   { href: '/archive/', label: t.archive, key: 'r' },
   { href: '/list-100/', label: 'List100', key: 'l' },
   { href: '/curiosities/', label: t.curiosities, key: 'c' },
+  ...(hasNow ? [{ href: '/now/', label: t.now, key: 'n' }] : []),
 ];
 const isActive = (href: string) => href === '/' ? current === '/' : current.startsWith(href);
 ---
