@@ -8,7 +8,7 @@ import { inlineHashes } from '../scripts/csp.mjs';
 import { site } from '../src/config.ts';
 // What each page should show comes from the content itself (tests/content.mjs), so editing content never means
 // editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
-import { curiosities, englishTagSlug, escapeHtml, experience, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords } from './content.mjs';
+import { curiosities, englishTagSlug, escapeHtml, experience, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords, works } from './content.mjs';
 import { escapeAttribute, normalizeUri, renderMarkdown } from '../src/lib/article-markdown.ts';
 
 const dist = resolve('dist');
@@ -475,13 +475,14 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     assert.ok(weight(file) <= ceiling, `${file} weighs ${weight(file)} B gzip, over its ${ceiling} B ceiling`);
   }
   // The home pages: the words the owner edits from the console are bounded by the content rules (content-schema.ts),
-  // so the template is held to its budget without them (the profile's, and the three recent articles'), and the whole
-  // page to a ceiling the largest profile and three of the longest articles fit under.
+  // so the template is held to its budget without them (the profile's, the three recent articles' and the works'), and the
+  // whole page to a ceiling the largest profile, three of the longest articles and five of the longest works fit under.
   // Otherwise a longer introduction would stop its own publish.
   for (const [page, locale] of [['index.html', 'en'], ['zh/index.html', 'zh']]) {
     const words = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
-      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords];
-    assert.ok(weight(page, words) <= 15_500, `${page} weighs ${weight(page, words)} B gzip without the profile's and the articles' words, over its 15500 B budget`);
+      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords,
+      ...works.flatMap((work) => [work.title[locale], work.summary[locale], ...(work.parts ?? []).map((part) => part[locale])])];
+    assert.ok(weight(page, words) <= 15_500, `${page} weighs ${weight(page, words)} B gzip without the profile's, the articles' and the works' words, over its 15500 B budget`);
     assert.ok(weight(page) <= 31_000, `${page} weighs ${weight(page)} B gzip, over its 31000 B ceiling`);
   }
   for (const file of pages) {

@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import AboutHero from './AboutHero.astro';
+import HomeBuilt from './HomeBuilt.astro';
 import HomeIdeas from './HomeIdeas.astro';
 import Icon from './Icon.astro';
 import ListProgress from './ListProgress.astro';
@@ -34,5 +35,6 @@ const completed = lifeList.filter(({ status }) => status === 'done').length;
       </a>
     </div>
     {ideasConfig && <HomeIdeas locale={locale} endpoint={ideasConfig} />}
+    <HomeBuilt locale={locale} />
   </div>
 </Base>

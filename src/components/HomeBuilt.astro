@@ -1,0 +1,23 @@
+---
+// Built, on the home page: what the owner has made, one row each on a card, opening its public address. The name stands
+// in a column of its own beside what it is, so one entry fills the card as well as five do. Without entries there is no
+// section.
+import Icon from './Icon.astro';
+import { copy, type Locale } from '../i18n';
+import { works } from '../data/built';
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = copy(locale);
+const host = (link: string) => new URL(link).hostname.replace(/^www\./, '');
+---
+{works.length > 0 && <section class="home-row" aria-labelledby="built-title">
+  <div class="section-heading"><h2 id="built-title">{t.built}</h2></div>
+  <ul class="built-list group">{works.map((work) => <li class="built-item">
+    <div class="built-name"><h3><a href={work.link} target="_blank" rel="noopener noreferrer">{work.title[locale]}<span class="sr-only">{t.newWindow}</span></a></h3><p>{host(work.link)}</p></div>
+    <div class="built-text">
+      <p>{work.summary[locale]}</p>
+      {work.parts.length > 0 && <ul class="built-parts">{work.parts.map((part) => <li>{part[locale]}</li>)}</ul>}
+    </div>
+    <Icon name="arrow-up-right" size={16} />
+  </li>)}</ul>
+</section>}

@@ -89,6 +89,23 @@
 .home-idea:has(+ .home-idea[hidden]), .home-ideas-note, .home-ideas noscript { grid-area: 1 / 1 / -1 / -1; }
 .home-ideas noscript > p { height: 100%; }
 .home-ideas-note { display: grid; place-items: center; padding: var(--s-4); font-size: var(--fs-md); text-align: center; color: var(--secondary); }
+/* Built: a row per work, its name beside what it is. The row opens the work's own address, so it ends in an arrow. */
+.built-list, .built-parts { padding: 0; list-style: none; }
+.built-item { display: grid; grid-template-columns: 232px minmax(0, 1fr) 16px; gap: var(--s-6); padding: var(--s-5) 16px; transition: background-color var(--lg-dur) var(--lg-ease); }
+.built-item h3 { font: 500 24px/1.4 var(--serif); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.built-item h3 a:hover { color: inherit; }
+.built-item h3 a::after { content: ''; position: absolute; inset: 0; }
+.built-name p { margin-top: 2px; font: var(--meta); color: var(--muted); overflow-wrap: anywhere; }
+.built-text > p { max-width: 42em; font-size: var(--fs-md); line-height: 1.8; margin-top: 4px; color: var(--secondary); }
+.built-parts { display: flex; flex-wrap: wrap; gap: 6px; margin: var(--s-3) 0 0; }
+.built-parts li { padding: 0 10px; border-radius: 999px; background: var(--fill); font: 400 var(--fs-sm)/24px var(--sans); color: var(--secondary); }
+.built-item > svg { margin-top: 9px; color: var(--line-strong); transition: color var(--lg-dur) var(--lg-ease); }
+.built-item:has(h3 a:active) { background-color: var(--fill-press); transition-duration: 0s; }
+@media (hover: hover) {
+  .built-item:hover { background-color: var(--fill); }
+  .built-item:hover > svg { color: var(--accent); }
+  .built-item:hover::before, .built-item:hover + .built-item::before { opacity: 0; }
+}
 @media (hover: hover) {
   .home-idea:has(a):hover { box-shadow: inset 0 0 0 100vmax var(--fill), var(--card-edge); }
   .home-idea:hover .home-idea-meta::after { background-color: var(--accent); }
@@ -107,6 +124,7 @@
   .about-heading h1 { font-size: 100px; }
   .home-journal { grid-template-columns: minmax(0, 1fr) 240px; gap: var(--s-6); }
   .home-progress { padding: var(--s-4); }
+  .built-item { grid-template-columns: 180px minmax(0, 1fr) 16px; gap: var(--s-5); }
 }
 @media (max-width: 620px) {
   .home-kicker { margin-bottom: var(--s-6); }
@@ -133,6 +151,11 @@
   .home-row { margin-top: var(--s-7); }
   .home-ideas { grid-template-columns: minmax(0, 1fr); grid-template-rows: repeat(2, minmax(166px, auto)); gap: var(--s-3); }
   .home-ideas, .home-row .group { margin-left: 0; }
+  /* The name, then the text across the row, with the arrow beside the name. */
+  .built-item { grid-template-columns: minmax(0, 1fr) 16px; gap: var(--s-3); }
+  .built-item h3 { font-size: 22px; }
+  .built-item > svg { grid-area: 1 / 2; margin-top: 7px; }
+  .built-text { grid-column: 1 / -1; }
 }
 /* Forced colours drop the cards' fills and shadows, so they keep a rim. */
 @media (forced-colors: active) {

@@ -7,6 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { builtLimits } from '../src/lib/built-schema.ts';
 import { checkLinks } from '../tests/links.mjs';
 import { avatarName, createConsoleDatabase, createGitHubStandIn, gif, jpeg, postImageName, webp } from '../tests/console-stand-ins.mjs';
 import { fixtureBody } from '../tests/article-fixture.mjs';
@@ -158,6 +159,9 @@ try {
     experience: [job(0)],
   };
   editJson(dataFile('profile'), () => fixtureProfile);
+  // The same for the works on the home pages.
+  const marked = (zh, en) => ({ zh: `${zh} </p><x-raw>`, en: `${en} </p><x-raw>"'&` });
+  editJson(dataFile('built'), () => ['one', 'two'].map((name) => ({ title: marked('示例作品', `Work ${name}`), summary: marked('示例说明', 'A sample'), parts: name === 'one' ? [marked('示例', 'Sample')] : [], link: `https://example.com/${name}?a=1&b="2"` })));
 
   const build = siteBuild();
   assert.equal(build.status, 0, build.stdout + build.stderr);
@@ -378,13 +382,15 @@ try {
   }
   // Their List100 links go with them: a goal may only link a published article.
   editJson(dataFile('list100'), (items) => items.map(({ post: _link, ...item }) => item));
+  // With no work either: no section.
+  editJson(dataFile('built'), () => []);
   const noArticles = siteBuild();
   assert.equal(noArticles.status, 0, noArticles.stdout + noArticles.stderr);
   assert.deepEqual(JSON.parse(read('pagefind/pagefind-entry.json')).languages, {}, 'with no article the search index is empty, not the whole site');
   assert.ok(existsSync(join(work, 'dist/pagefind/pagefind.js')), 'the search page still finds its script');
   assert.equal(rowCount(read('blog/index.html')), 0);
   assert.equal((read('rss.xml').match(/<item>/g) ?? []).length, 0);
-  artifactTests('the fixture site with no published article');
+  artifactTests('the fixture site with no published article and no work');
 
   const resetArticles = () => {
     for (const folder of ['src/content/blog', 'src/content/en', 'public/images/posts']) { rmSync(join(work, folder), { recursive: true, force: true }); mkdirSync(join(work, folder), { recursive: true }); }
@@ -488,6 +494,10 @@ try {
     intro: { zh: [random(240), random(240), random(240)], en: [random(600), random(600), random(600)] },
     experience: Array.from({ length: 6 }, (_, index) => ({ start: `20${10 + index}-01`, end: `20${10 + index}-12`, company: random(40), status: random(20), role: random(60) })),
   }));
+  const both = (limit) => ({ zh: random(limit.zh), en: random(limit.en) });
+  editJson(dataFile('built'), () => Array.from({ length: builtLimits.works }, (_, index) => ({
+    title: both(builtLimits.title), summary: both(builtLimits.summary), parts: Array.from({ length: builtLimits.parts }, () => both(builtLimits.part)), link: `https://example.com/${index}`,
+  })));
   const afterConsole = siteBuild();
   assert.equal(afterConsole.status, 0, afterConsole.stdout + afterConsole.stderr);
   artifactTests('the fixture site after a publish from the console, with the longest content the rules allow');
