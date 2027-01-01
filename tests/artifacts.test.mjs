@@ -8,7 +8,7 @@ import { inlineHashes } from '../scripts/csp.mjs';
 import { site } from '../src/config.ts';
 // What each page should show comes from the content itself (tests/content.mjs), so editing content never means
 // editing a test; scripts/test-content.mjs runs these same tests on its fixture site to keep it that way.
-import { curiosities, englishTagSlug, escapeHtml, experience, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords } from './content.mjs';
+import { curiosities, englishTagSlug, escapeHtml, experience, hasNow, hidden, lifeList, monthLabel, pageText, plainLines, posts, profile, proseOf, shanghaiMidnight, tagNames, translations, videos, withoutArticle, withoutWords, works } from './content.mjs';
 import { escapeAttribute, normalizeUri, renderMarkdown } from '../src/lib/article-markdown.ts';
 
 const dist = resolve('dist');
@@ -85,7 +85,7 @@ test('primary navigation keeps the same order across pages and languages', () =>
     const english = isEnglish(file);
     const prefix = english ? '/en' : '';
     const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
-    const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`];
+    const paths = [english ? '/en/' : '/zh/', ...(ideasEnabled ? [`${prefix}/ideas/`] : []), `${prefix}/blog/`, `${prefix}/archive/`, `${prefix}/list-100/`, `${prefix}/curiosities/`, ...(hasNow ? [`${prefix}/now/`] : [])];
     assert.deepEqual(hrefs.slice(0, -1), paths, file);
   }
 });
@@ -471,24 +471,26 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     const bare = withoutArticle(html, entry, (source.data.tags ?? []).flatMap((tag) => [tag, englishTagName(tag)]));
     const assets = [...html.matchAll(/<(?:link rel="stylesheet" href|script type="module" src)="(\/[^"]+)"/g)].map(([, href]) => href.slice(1));
     const template = gzipSync(bare).length + assets.reduce((sum, asset) => sum + gzip(asset), 0);
-    assert.ok(template <= 20_000, `${file} weighs ${template} B gzip without the article's words, over its 20000 B budget`);
+    assert.ok(template <= 23_000, `${file} weighs ${template} B gzip without the article's words, over its 23000 B budget`);
     const ceiling = prefix ? 400_000 : 200_000;
     assert.ok(weight(file) <= ceiling, `${file} weighs ${weight(file)} B gzip, over its ${ceiling} B ceiling`);
   }
   // The home pages: the words the owner edits from the console are bounded by the content rules (content-schema.ts),
-  // so the template is held to its budget without them (the profile's, and the three recent articles'), and the whole
-  // page to a ceiling the largest profile and three of the longest articles fit under.
+  // so the template is held to its budget without them (the profile's, the three recent articles' and the works'), and the
+  // whole page to a ceiling the largest profile, three of the longest articles and five of the longest works fit under.
   // Otherwise a longer introduction would stop its own publish.
   for (const [page, locale] of [['index.html', 'en'], ['zh/index.html', 'zh']]) {
     const words = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
-      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords];
-    assert.ok(weight(page, words) <= 13_500, `${page} weighs ${weight(page, words)} B gzip without the profile's and the articles' words, over its 13500 B budget`);
-    assert.ok(weight(page) <= 25_000, `${page} weighs ${weight(page)} B gzip, over its 25000 B ceiling`);
+      ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords,
+      ...works.flatMap((work) => [work.title[locale], work.summary[locale], ...(work.parts ?? []).map((part) => part[locale])])];
+    assert.ok(weight(page, words) <= 15_900, `${page} weighs ${weight(page, words)} B gzip without the profile's, the articles' and the works' words, over its 15900 B budget`);
+    assert.ok(weight(page) <= 31_000, `${page} weighs ${weight(page)} B gzip, over its 31000 B ceiling`);
   }
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
     const page = file.slice(dist.length);
-    if (!/\/(blog\/[^/]+|search|ideas(\/admin)?)\/index\.html$/.test(page) || page.includes('/category/')) {
+    // The home pages load one only with Ideas on, for the two latest ideas (tests/home.test.mjs).
+    if ((!/\/(blog\/[^/]+|search|ideas(\/admin)?)\/index\.html$/.test(page) || page.includes('/category/')) && !html.includes(' data-home-ideas')) {
       assert.doesNotMatch(html, /<script type="module" src=/, `${page} should not load a script file`);
     }
     // Quote-aware, so a '>' inside alt text neither ends the tag early nor hides a broken one.
@@ -547,16 +549,18 @@ test('structured data, sitemap and feeds describe the content', () => {
     assert.match(xml, new RegExp(`<atom:link href="${self.replaceAll('.', '\\.')}" rel="self" type="application/rss\\+xml"/>`));
     assert.equal(count(xml, '<content:encoded>'), count(xml, '<item>'), `${feed} should carry the full text of every item`);
     // The library escapes the post HTML, so an attribute reads href=&quot;… inside the feed.
-    assert.doesNotMatch(xml, /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
+    // The instructions that style the feed in a browser only work from the same origin, so those stay root-relative.
+    assert.doesNotMatch(xml.replace(/<\?xml-stylesheet [^>]*\?>/g, ''), /(?:href|src)=(?:"|'|&quot;|&apos;|&#39;)(?:\/(?!\/)|#)/, `${feed} should only use absolute links`);
   }
 });
 
-// The console edits the profile, so every place that uses it follows src/data/profile.json: each page's social card,
-// the structured data's picture, and the home pages' titles, descriptions and feeds, written as text, never as markup.
+// The console edits the profile, so every place that uses it follows src/data/profile.json: the social card of each page
+// without one of its own (tests/sharing.test.mjs checks those), the structured data's picture, and the home pages' titles, descriptions and feeds, written as text, never as markup.
 test('the profile reaches the social cards, structured data, titles, descriptions and feeds, as text', () => {
   const image = new URL(profile.avatar.jpg, site.url).href;
   for (const file of pages) {
     const html = readFileSync(file, 'utf8');
+    if (html.includes('<meta property="og:image" content="https://kosatomoro.space/og/')) continue;
     for (const tag of [`<meta property="og:image" content="${image}">`, '<meta property="og:image:type" content="image/jpeg">',
       `<meta property="og:image:width" content="${profile.avatar.size}">`, `<meta property="og:image:height" content="${profile.avatar.size}">`]) {
       assert.ok(html.includes(tag), `${file}: ${tag}`);

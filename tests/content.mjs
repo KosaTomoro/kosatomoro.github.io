@@ -26,6 +26,11 @@ export const lifeList = shown(all.list100).toSorted((a, b) => rank[a.status] - r
 
 export const profile = json('profile');
 export const tagNames = json('tags');
+/** What the home pages show under Built, in order. */
+export const works = json('built');
+/** What the Now pages show; they are linked from the navigation only once there is something. */
+export const now = json('now');
+export const hasNow = now.focus.length + now.shelf.length > 0;
 /** 2025-06 is written 2025.6 on the page. */
 export const monthLabel = (month) => `${month.slice(0, 4)}.${Number(month.slice(5, 7))}`;
 export const experience = profile.experience.toSorted((a, b) => b.start.localeCompare(a.start))

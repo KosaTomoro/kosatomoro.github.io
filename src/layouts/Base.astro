@@ -3,6 +3,7 @@ import CommandPalette from '../components/CommandPalette.astro';
 import Header from '../components/Header.astro';
 import Icon from '../components/Icon.astro';
 import { site } from '../config';
+import { contact } from '../contact';
 import { profile } from '../data/profile';
 import { copy, getLocale, htmlLanguage, localPath, otherLocaleOf, otherPath, type Locale } from '../i18n';
 import { isoDateTime } from '../lib/dates';
@@ -14,13 +15,17 @@ interface Props {
   home?: boolean;
   /** An article's tags in the page's language, for its structured data. */
   keywords?: string[];
+  /** An article's category and reading time in the page's language, for its structured data and its sharing card. */
+  section?: string; minutes?: number;
+  /** The page's own sharing card, drawn by scripts/build-cards.mjs after the build. Without one the avatar stands in. */
+  card?: string;
   /** The owner's console: it brings its own navigation and main element, so the site header and footer stay out. */
   bare?: boolean;
   /** A Content-Security-Policy for the page, written first in the head. The build adds the hashes of the page's
       inline scripts and styles (scripts/csp.mjs). */
   csp?: string;
 }
-const { title, article = false, published, updated, noindex = false, home = false, keywords = [], bare = false, csp, locale = getLocale(Astro.url.pathname), alternate = otherPath(Astro.url.pathname) } = Astro.props;
+const { title, article = false, published, updated, noindex = false, home = false, keywords = [], section, minutes, card, bare = false, csp, locale = getLocale(Astro.url.pathname), alternate = otherPath(Astro.url.pathname) } = Astro.props;
 const t = copy(locale);
 const description = Astro.props.description ?? profile.description[locale];
 // Pages lead with their own title; the home page leads with the name.
@@ -33,7 +38,11 @@ const otherLocale = otherLocaleOf(locale);
 const defaultUrl = locale === 'en' ? canonical : alternate ? new URL(alternate, site.url).href : canonical;
 const year = new Intl.DateTimeFormat('en', { timeZone: site.timezone, year: 'numeric' }).format(new Date());
 const avatar = new URL(profile.avatar.jpg, site.url).href;
-const author = { '@type': 'Person', name: site.name, url: new URL(localPath('/', locale), site.url).href, image: avatar, sameAs: [site.github] };
+// What a link to the page looks like where it is shared: its card, or the square avatar.
+const share = card
+  ? { image: new URL(card, site.url).href, type: 'image/png', width: 1200, height: 630, alt: pageTitle, twitter: 'summary_large_image' }
+  : { image: avatar, type: 'image/jpeg', width: profile.avatar.size, height: profile.avatar.size, alt: t.avatar, twitter: 'summary' };
+const author = { '@type': 'Person', name: site.name, url: new URL(localPath('/', locale), site.url).href, image: avatar, sameAs: [site.github, contact.x, contact.youtube] };
 // Structured data only repeats what the page shows: the site and its author on the home page, the post on an article.
 const structured = home
   ? { '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: site.name, url: `${site.url}/`, inLanguage: htmlLanguage(locale) }, author] }
@@ -41,7 +50,7 @@ const structured = home
     ? {
       '@context': 'https://schema.org', '@type': 'BlogPosting', headline: title, description, url: canonical, mainEntityOfPage: canonical,
       inLanguage: htmlLanguage(locale), datePublished: isoDateTime(published), ...(updated ? { dateModified: isoDateTime(updated) } : {}),
-      author, image: avatar, ...(keywords.length ? { keywords: keywords.join(', ') } : {}),
+      author, image: share.image, ...(section ? { articleSection: section } : {}), ...(minutes ? { timeRequired: `PT${minutes}M` } : {}), ...(keywords.length ? { keywords: keywords.join(', ') } : {}),
     }
     : null;
 // '<' is escaped so text from frontmatter can never close the script element.
@@ -54,12 +63,16 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     {csp && <meta http-equiv="Content-Security-Policy" content={csp} />}
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    {/* Match the browser canvas and the page to a saved light theme before styles load. */}
+    {/* The browser's own bars take the page's paper, which the theme switch in Header.astro keeps up with. The console
+        has colours and a switch of its own. */}
+    {!bare && <meta name="theme-color" content="#191815" />}
+    {/* Match the browser canvas, its bars and the page to a saved light theme before styles load. */}
     <script is:inline>
       try {
         if (localStorage.getItem('theme') === 'light') {
           document.documentElement.dataset.theme = 'light';
           document.querySelector('meta[name="color-scheme"]').content = 'light';
+          document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#f5f0e6');
         }
       } catch {}
     </script>
@@ -71,6 +84,7 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     {alternate && <link rel="alternate" hreflang={htmlLanguage(otherLocale)} href={new URL(alternate, site.url).href} />}
     <link rel="alternate" hreflang="x-default" href={defaultUrl} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="alternate" type="application/rss+xml" title={`${site.name} · ${t.blog}`} href={localPath('/rss.xml', locale)} />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
@@ -79,12 +93,12 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     <meta property="og:site_name" content={site.name} />
     <meta property="og:locale" content={locale === 'zh' ? 'zh_CN' : 'en_US'} />
     {alternate && <meta property="og:locale:alternate" content={locale === 'zh' ? 'en_US' : 'zh_CN'} />}
-    <meta property="og:image" content={avatar} />
-    <meta property="og:image:type" content="image/jpeg" />
-    <meta property="og:image:width" content={String(profile.avatar.size)} />
-    <meta property="og:image:height" content={String(profile.avatar.size)} />
-    <meta property="og:image:alt" content={t.avatar} />
-    <meta name="twitter:card" content="summary" />
+    <meta property="og:image" content={share.image} />
+    <meta property="og:image:type" content={share.type} />
+    <meta property="og:image:width" content={String(share.width)} />
+    <meta property="og:image:height" content={String(share.height)} />
+    <meta property="og:image:alt" content={share.alt} />
+    <meta name="twitter:card" content={share.twitter} />
     {published && <meta property="article:published_time" content={isoDateTime(published)} />}
     {updated && <meta property="article:modified_time" content={isoDateTime(updated)} />}
     {noindex && <meta name="robots" content="noindex, follow" />}
@@ -101,7 +115,8 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
     {!bare && <footer class="site-footer shell">
       <div class="footer-identity"><a class="footer-name" href={localPath('/', locale)}>{site.name}</a><span>© {year} · {t.footer}</span></div>
       <div class="footer-links">
-        <a href={site.github} target="_blank" rel="noopener noreferrer">GitHub<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>
+        <a href={`mailto:${contact.email}`}>{t.email}</a>
+        {([['X', contact.x], ['YouTube', contact.youtube], ['GitHub', site.github]] as const).map(([label, href]) => <a href={href} target="_blank" rel="noopener noreferrer">{label}<Icon name="arrow-up-right" size={10} /><span class="sr-only">{t.newWindow}</span></a>)}
         <a href={localPath('/rss.xml', locale)}>RSS</a>
         <a href={localPath('/tags/', locale)}>{t.tags}</a>
         {/* Single-key shortcuts can be switched off (WCAG 2.1.4); the header script shows and runs this. */}

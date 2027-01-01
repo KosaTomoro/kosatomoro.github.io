@@ -1,0 +1,4 @@
+/* The English feed's own sentence, where the browser has no XSLT (see /rss.css). */
+@import '/rss.css';
+channel > description::before { content: 'Subscribe by RSS'; }
+channel > description::after { content: 'Copy the address below into a feed reader, and new posts will come to you.'; }

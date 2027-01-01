@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import { site } from '../config';
+import { hasNow } from '../data/now';
 import { copy, htmlLanguage, ideasCopy, localPath, otherLocaleOf, withoutLocale, type Locale } from '../i18n';
 import { ideasConfig } from '../lib/ideas-config';
 // The glass control layer: tokens and the press/hover opt-in, shared by every page through this header.
@@ -17,6 +18,7 @@ const navigation = [
   { href: '/archive/', label: t.archive, key: 'r' },
   { href: '/list-100/', label: 'List100', key: 'l' },
   { href: '/curiosities/', label: t.curiosities, key: 'c' },
+  ...(hasNow ? [{ href: '/now/', label: t.now, key: 'n' }] : []),
 ];
 const isActive = (href: string) => href === '/' ? current === '/' : current.startsWith(href);
 ---
@@ -49,6 +51,9 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   const setTheme = (value: string) => {
     document.documentElement.dataset.theme = value;
     document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!.content = value;
+    // The browser's bars follow the page's paper, whatever the system's theme is: the site does not follow that either.
+    const paper = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!.content = paper;
     updateLabel();
   };
   if (toggle) { toggle.hidden = false; updateLabel(); }
@@ -79,48 +84,46 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   // Single-key navigation: each header link carries data-key; "/" focuses search. The footer switch turns
   // the keys off (stored locally), and Shift is ignored so a stray capital letter never navigates. Keys
   // meant for an embedded player, such as a video still loading in a focused frame, are left alone.
-  const shortcutToggle = document.querySelector<HTMLButtonElement>('.shortcut-toggle');
-  let shortcutsOn = true;
-  try { shortcutsOn = localStorage.getItem('shortcuts') !== 'off'; } catch {}
-  if (shortcutToggle) {
-    shortcutToggle.hidden = false;
-    shortcutToggle.setAttribute('aria-pressed', String(shortcutsOn));
-    shortcutToggle.addEventListener('click', () => {
-      shortcutsOn = !shortcutsOn;
-      shortcutToggle.setAttribute('aria-pressed', String(shortcutsOn));
-      try { localStorage.setItem('shortcuts', shortcutsOn ? 'on' : 'off'); } catch {}
-    });
-  }
-  const commands = document.querySelector<HTMLButtonElement>('#commands');
-  if (commands) {
-    commands.hidden = false;
-    commands.addEventListener('click', async () => {
-      try {
-        const url = '/command-palette.js';
-        const palette = await import(/* @vite-ignore */ url);
-        await palette.openPalette(commands);
-      } catch {
-        document.querySelector<HTMLAnchorElement>('.search-link')?.click();
-      }
-    });
-  }
+  // Base renders both footer controls whenever it renders this header.
+  const shortcutToggle = document.querySelector<HTMLButtonElement>('.shortcut-toggle')!;
+  const commands = document.querySelector<HTMLButtonElement>('#commands')!;
+  const restoreShortcuts = () => {
+    try { shortcutToggle.ariaPressed = String(localStorage.getItem('shortcuts') !== 'off'); } catch {}
+  };
+  restoreShortcuts();
+  shortcutToggle.hidden = commands.hidden = false;
+  shortcutToggle.addEventListener('click', () => {
+    const enable = shortcutToggle.ariaPressed !== 'true';
+    shortcutToggle.ariaPressed = String(enable);
+    try { localStorage.setItem('shortcuts', enable ? 'on' : 'off'); } catch {}
+  });
+  commands.addEventListener('click', async () => {
+    try {
+      const url = '/command-palette.js';
+      const palette = await import(/* @vite-ignore */ url);
+      await palette.openPalette(commands);
+    } catch {
+      document.querySelector<HTMLAnchorElement>('.search-link')!.click();
+    }
+  });
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.altKey || event.isComposing || event.repeat) return;
+    const key = event.key.toLowerCase();
+    if (event.shiftKey && key !== '/') return;
     if (event.metaKey || event.ctrlKey) {
-      if (commands && !event.shiftKey && event.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+      if (key === 'k' && !document.querySelector('dialog[open]')) {
         event.preventDefault();
         commands.click();
       }
       return;
     }
-    if (!shortcutsOn) return;
-    if (event.shiftKey && event.key !== '/') return;
+    if (shortcutToggle.ariaPressed !== 'true') return;
     if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable], dialog, iframe')) return;
-    const link = [...document.querySelectorAll<HTMLAnchorElement>('.site-header [data-key]')].find(item => item.dataset.key === event.key.toLowerCase());
+    const link = document.querySelector<HTMLAnchorElement>(`.site-header [data-key="${CSS.escape(key)}"]`);
     if (!link) return;
     event.preventDefault();
     const input = document.querySelector<HTMLInputElement>('#search-input');
-    if (link.dataset.key === '/') { if (input) input.focus(); else location.href = `${link.href}#search-input`; }
+    if (key === '/') { if (input) input.focus(); else location.href = `${link.href}#search-input`; }
     else link.click();
   });
   // A page restored from the back/forward cache keeps the theme and shortcut setting it was left with;
@@ -128,8 +131,8 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
   addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
     let saved: string | null = null;
-    try { saved = localStorage.getItem('theme'); shortcutsOn = localStorage.getItem('shortcuts') !== 'off'; } catch {}
-    shortcutToggle?.setAttribute('aria-pressed', String(shortcutsOn));
+    restoreShortcuts();
+    try { saved = localStorage.getItem('theme'); } catch {}
     if ((saved !== 'light' && saved !== 'dark') || saved === theme) return;
     theme = saved;
     setTheme(saved);
@@ -156,11 +159,7 @@ const isActive = (href: string) => href === '/' ? current === '/' : current.star
     addEventListener(type, () => document.querySelectorAll<HTMLElement>('[data-lg-down]').forEach((control) => delete control.dataset.lgDown));
   }
   const language = document.querySelector<HTMLAnchorElement>('a.language-switch');
-  // On the search page the switch carries the query, including one typed after the page loaded.
-  const keepQuery = () => { if (language && location.pathname.endsWith('/search/')) language.search = location.search; };
-  keepQuery();
   language?.addEventListener('click', () => {
-    keepQuery();
     try { localStorage.setItem('language', language.dataset.locale!); } catch {}
   });
 </script>

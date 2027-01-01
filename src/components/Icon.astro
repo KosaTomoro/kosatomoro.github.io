@@ -6,7 +6,7 @@
 // Only the header, the 404 page and the owner's console use it; content, such as the article ornament, keeps the flat glyph.
 interface Props {
   name: 'search' | 'sun' | 'moon' | 'sunrise' | 'link' | 'checkmark' | 'arrow-up-right' | 'chevron-right' | 'chevron-left'
-    | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash'
+    | 'envelope' | 'xmark-circle' | 'copy' | 'calendar' | 'tag' | 'arrow-clockwise' | 'trash'
     // The console's sections and states.
     | 'square-grid' | 'doc' | 'lightbulb' | 'sparkles' | 'checklist' | 'person-circle' | 'ellipsis' | 'checkmark-circle'
     | 'clock' | 'exclamation-triangle' | 'cylinder' | 'plus';
@@ -26,6 +26,7 @@ const paths = {
   'arrow-up-right': 'M7 17 17 7M9 7h8v8',
   'chevron-right': 'M9 5.25 15.75 12 9 18.75',
   'chevron-left': 'M15 5.25 8.25 12 15 18.75',
+  envelope: 'M5.75 5.75h12.5a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5H5.75a2.5 2.5 0 0 1-2.5-2.5v-7.5a2.5 2.5 0 0 1 2.5-2.5ZM3.9 7.25l6.6 5.4a2.4 2.4 0 0 0 3 0l6.6-5.4',
   'xmark-circle': 'M20.75 12a8.75 8.75 0 1 1-17.5 0 8.75 8.75 0 0 1 17.5 0ZM9.25 9.25l5.5 5.5M14.75 9.25l-5.5 5.5',
   // doc.on.doc: the copy in front, the original peeking out behind its top left.
   copy: 'M14.75 8.25V5.25a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v8.5a2 2 0 0 0 2 2h3.5M11.25 8.25h7a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-8.5a2 2 0 0 1 2-2Z',

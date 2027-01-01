@@ -27,6 +27,9 @@ const t = copy(locale);
   const form = document.querySelector<HTMLFormElement>('#search-form')!;
   const status = document.querySelector<HTMLElement>('#search-status')!;
   const results = document.querySelector<HTMLElement>('#search-results')!;
+  // Carry the query across languages, including when opening the link in another tab.
+  const language = document.querySelector<HTMLAnchorElement>('a.language-switch')!;
+  language.search = location.search;
   // Strings come from data attributes rendered in the page's own language, so no dictionary is downloaded.
   const t = results.dataset;
   const message = (count: number, query: string) => !count ? t.none!.replace('{query}', () => query)
@@ -43,6 +46,7 @@ const t = copy(locale);
     const url = new URL(window.location.href);
     if (query) url.searchParams.set('q', query); else url.searchParams.delete('q');
     history.replaceState(null, '', url);
+    language.search = url.search;
     if (!query) { delete status.dataset.busy; status.textContent = t.start!; return; }
     // An activity indicator shows beside the status until this search settles.
     status.textContent = t.searching!; status.dataset.busy = '';

@@ -1,0 +1,70 @@
+---
+// The latest two ideas on the home page. The page is static and ideas live in Supabase, so the cards are built empty at
+// their full height and the script fills them in once the page has been drawn: nothing waits for the answer, and nothing
+// moves when it comes, whether it brings two ideas, one or none, or never arrives. An answer that takes a while leaves
+// faint lines in the cards meanwhile (home.css), and the empty cards stay out of a screen reader's way until they hold an
+// idea. Rendered only when Ideas is configured.
+import { copy, htmlLanguage, ideasCopy, localPath, type Locale } from '../i18n';
+import type { IdeasEndpoint } from '../lib/ideas-read';
+interface Props { locale: Locale; endpoint: IdeasEndpoint }
+const { locale, endpoint } = Astro.props;
+const t = copy(locale);
+const ideas = ideasCopy(locale);
+const all = localPath('/ideas/', locale);
+---
+<section class="home-row" aria-labelledby="ideas-title" data-home-ideas data-url={endpoint.url} data-key={endpoint.key} data-locale={locale} data-language={htmlLanguage(locale)} data-away={t.ideasAway} data-empty={ideas.empty}>
+  <div class="section-heading"><h2 id="ideas-title">{t.recentIdeas}</h2><a class="text-link chev" href={all}>{t.allIdeas}</a></div>
+  <div class="home-ideas">
+    {[0, 1].map(() => <article class="home-idea" aria-hidden="true">
+      <p dir="auto"></p>
+      <div class="home-idea-meta" hidden><a href={all}><time></time></a>{locale === 'en' && <span hidden>{ideas.original}</span>}</div>
+    </article>)}
+    <p class="home-ideas-note" hidden></p>
+    <noscript><p class="home-ideas-note">{t.ideasAway}</p></noscript>
+  </div>
+</section>
+<script>
+  import { fetchPublishedIdeas, ideaDate, ideasEndpoint, ideaText } from '../lib/ideas-read';
+
+  const root = document.querySelector<HTMLElement>('[data-home-ideas]');
+  const endpoint = root && ideasEndpoint(root);
+  if (root && endpoint) {
+    const { locale, language, away, empty } = root.dataset;
+    const cards = [...root.querySelectorAll<HTMLElement>('.home-idea')];
+    const note = root.querySelector<HTMLElement>('div > .home-ideas-note')!;
+    // The lines that stand for the text show only once the answer is slow, so a quick one never flashes them.
+    const slow = setTimeout(() => { root.dataset.loading = ''; }, 400);
+    const answered = () => { clearTimeout(slow); clearTimeout(late); delete root.dataset.loading; };
+    // A sentence in place of the cards, in the room they keep.
+    const say = (text: string) => {
+      note.textContent = text;
+      note.hidden = false;
+      cards.forEach((card) => { card.hidden = true; });
+    };
+    // A request that hangs says so too; an answer that still comes takes the sentence's place.
+    const late = setTimeout(() => { answered(); say(away!); }, 10_000);
+    fetchPublishedIdeas(endpoint, { limit: cards.length }).then((ideas) => {
+      answered();
+      if (!ideas.length) return say(empty!);
+      note.hidden = true;
+      cards.forEach((card, index) => {
+        const idea = ideas[index];
+        card.hidden = !idea;
+        if (!idea) return;
+        card.removeAttribute('aria-hidden');
+        const { text, original } = ideaText(idea, locale as 'zh' | 'en');
+        const { datetime, label } = ideaDate(idea, language!);
+        const body = card.querySelector('p')!;
+        // As text, never as HTML; an empty line would only waste one of the three.
+        body.textContent = text.trim().replace(/\s*\n\s*/g, '\n');
+        if (original) body.lang = 'zh-CN';
+        const date = card.querySelector('time')!;
+        date.dateTime = datetime;
+        date.textContent = label;
+        card.querySelector<HTMLElement>('.home-idea-meta')!.hidden = false;
+        const mark = card.querySelector<HTMLElement>('.home-idea-meta > span');
+        if (mark) mark.hidden = !original;
+      });
+    }).catch(() => { answered(); say(away!); });
+  }
+</script>
