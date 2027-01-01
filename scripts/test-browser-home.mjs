@@ -33,9 +33,10 @@ const supabase = createServer(async (request, response) => {
   if (request.method === 'OPTIONS') return response.writeHead(204).end();
   const url = new URL(request.url, 'http://127.0.0.1');
   requests.push({ method: request.method, path: url.pathname, query: Object.fromEntries(url.searchParams), headers: request.headers });
-  const { rows, status = 200, old = false, hang = false } = answer;
+  const { rows, status = 200, old = false, hang = false, drop = false } = answer;
   await gate;
   if (hang) return;
+  if (drop) return request.socket.destroy();
   const json = (code, body) => response.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
   if (status !== 200) return json(status, { message: 'stand-in error' });
   if (old && url.searchParams.get('select').includes('body_en')) return json(400, { code: '42703', message: 'column ideas.body_en does not exist' });
@@ -53,14 +54,12 @@ try {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await until(`innerWidth === ${width}`, `a ${width}px window`);
   };
-  // The ten seconds a request may hang pass at once, and every layout shift outside the header is added up. The header's
-  // own is another matter: on a slow machine its theme button, which only a script can show, appears after the first paint
-  // and moves what stands before it.
+  // The ten seconds a request may hang pass in one, and every layout shift is added up.
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     const later = window.setTimeout;
-    window.setTimeout = (run, ms, ...rest) => later(run, ms === 10000 && window.name === 'hurry' ? 50 : ms, ...rest);
+    window.setTimeout = (run, ms, ...rest) => later(run, ms === 10000 && window.name === 'hurry' ? 1000 : ms, ...rest);
     window.shifted = 0;
-    new PerformanceObserver((list) => { for (const entry of list.getEntries()) if (entry.sources.some(({ node }) => !(node?.nodeType === 1 ? node : node?.parentElement)?.closest('.site-header'))) window.shifted += entry.value; }).observe({ type: 'layout-shift', buffered: true });` });
+    new PerformanceObserver((list) => { for (const entry of list.getEntries()) window.shifted += entry.value; }).observe({ type: 'layout-shift', buffered: true });` });
   // Everything the section's own height decides: the cards' box, what follows it and the page's height.
   const place = () => evaluate(`(() => { const box = document.querySelector('.home-ideas').getBoundingClientRect(); return [box.top + scrollY, box.height, document.querySelector('.site-footer').getBoundingClientRect().top + scrollY, document.documentElement.scrollHeight].map(Math.round); })()`);
   const cards = () => evaluate(`[...document.querySelectorAll('.home-idea:not([hidden])')].map((card) => ({
@@ -69,22 +68,33 @@ try {
     mark: [...card.querySelectorAll('.home-idea-meta > span:not([hidden])')].map((span) => span.textContent).join(),
     lines: Math.round(card.querySelector('p').getBoundingClientRect().height / parseFloat(getComputedStyle(card.querySelector('p')).lineHeight)),
   }))`);
+  // The page drawn and at rest, with no idea on it yet, and the section in view: a browser counts only the shifts inside
+  // the window. What moves while any page of the site loads is not counted: its header filling in, the theme button a
+  // script shows and, on Linux, the scrollbar that takes its room once the page is longer than the window.
+  const settle = async () => {
+    await until(`document.readyState === 'complete' && performance.getEntriesByName('first-contentful-paint').length === 1`, 'the first paint without the ideas');
+    await evaluate(`document.querySelector('.home-ideas').scrollIntoView({ block: 'center' })`);
+    await evaluate(`new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => { window.shifted = 0; done(); })), 200))`);
+  };
+  // What has moved since. The browser reports a shift a moment after it happens.
+  const moved = () => evaluate('new Promise((done) => setTimeout(() => done(window.shifted), 150))');
+  const hold = () => { gate = new Promise((done) => { release = done; }); };
+  let release;
   const note = `document.querySelector('div > .home-ideas-note:not([hidden])')?.textContent ?? ''`;
 
   // 1. The page is drawn, at its full height, while the answer is on its way, and nothing moves when it comes.
-  let release;
   for (const width of [1280, 390]) {
     await size(width);
-    gate = new Promise((done) => { release = done; });
+    hold();
     const from = requests.length;
     await open(chrome, site.url, '/zh/');
-    await until(`document.readyState === 'complete' && performance.getEntriesByName('first-contentful-paint').length === 1`, 'the first paint without the ideas');
+    await settle();
     assert.ok((await cards()).every(({ text }) => text === ''), 'the cards start empty');
     const before = await place();
     release();
     await until(`!!document.querySelector('.home-idea time').textContent`, 'the ideas');
     assert.deepEqual(await place(), before, `nothing moves at ${width}px`);
-    assert.equal(await evaluate('window.shifted'), 0, `no layout shift at ${width}px`);
+    assert.equal(await moved(), 0, `no layout shift at ${width}px`);
     const [first, second] = await cards();
     assert.deepEqual([first.text, first.markup, first.date, first.datetime, first.link], ['<img src=x onerror="window.broken = 1">\n第二行', 0, '2026年2月12日', '2026-02-11T18:00:00Z', '/ideas/'], 'an idea is text, dated in Shanghai');
     assert.deepEqual([second.text, second.lines], [ideas[1].body, 3], 'a long one is cut at three lines');
@@ -115,17 +125,18 @@ try {
     const away = '灵感暂时没能载入，可以到灵感页看看。';
     for (const [label, next, says, left] of [
       ['one idea', { rows: ideas.slice(0, 1) }, '', 1], ['no idea', { rows: [] }, '还没有公开的灵感。', 0],
-      ['an error', { status: 503 }, away, 0], ['a request that hangs', { hang: true }, away, 0], ['no network', null, away, 0],
+      ['an error', { status: 503 }, away, 0], ['a request that hangs', { hang: true }, away, 0], ['a lost connection', { drop: true }, away, 0],
     ]) {
-      answer = next ?? answer;
-      await evaluate(`window.name = ${JSON.stringify(next?.hang ? 'hurry' : '')}`);
-      if (!next) await send('Network.setBlockedURLs', { urls: ['*/rest/v1/*'] });
+      answer = next;
+      await evaluate(`window.name = ${JSON.stringify(next.hang ? 'hurry' : '')}`);
+      hold();
       await open(chrome, site.url, '/zh/');
+      await settle();
+      release();
       await until(says ? `${note} === ${JSON.stringify(says)}` : `!!document.querySelector('.home-idea time').textContent`, label);
       assert.equal((await cards()).length, left, label);
       assert.deepEqual(await place(), whole, `${label}: the page is laid out the same at ${width}px`);
-      assert.equal(await evaluate('window.shifted'), 0, `${label}: no layout shift at ${width}px`);
-      if (!next) await send('Network.setBlockedURLs', { urls: [] });
+      assert.equal(await moved(), 0, `${label}: no layout shift at ${width}px`);
     }
   }
 
