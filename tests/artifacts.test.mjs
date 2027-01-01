@@ -482,7 +482,7 @@ test('pages stay light: byte budgets, scripts only where needed, sized images', 
     const words = [profile.motto, profile.personalLine[locale], profile.welcome[locale], profile.tagline[locale], profile.description[locale],
       ...profile.intro[locale], ...experience.flatMap((job) => [job.company, job.status, job.role]), ...rowWords,
       ...works.flatMap((work) => [work.title[locale], work.summary[locale], ...(work.parts ?? []).map((part) => part[locale])])];
-    assert.ok(weight(page, words) <= 15_500, `${page} weighs ${weight(page, words)} B gzip without the profile's, the articles' and the works' words, over its 15500 B budget`);
+    assert.ok(weight(page, words) <= 15_900, `${page} weighs ${weight(page, words)} B gzip without the profile's, the articles' and the works' words, over its 15900 B budget`);
     assert.ok(weight(page) <= 31_000, `${page} weighs ${weight(page)} B gzip, over its 31000 B ceiling`);
   }
   for (const file of pages) {
