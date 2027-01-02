@@ -1,0 +1,12 @@
+---
+import { copy, type Locale } from '../i18n';
+import { curiosities } from '../data/curiosities';
+import { getPosts } from '../lib/posts';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const t = copy(locale);
+const empty = !curiosities.length && !(await getPosts(locale)).length;
+---
+<button type="button" class="text-link" id="commands" hidden aria-haspopup="dialog" aria-keyshortcuts="Meta+k Control+k"
+  aria-label={t.commands} data-empty={empty || undefined}>⌘K / Ctrl K</button>

@@ -47,10 +47,10 @@ const embed = (id: string) => `https://www.youtube-nocookie.com/embed/${id}?auto
       {entries.length
         ? <ol class="curiosity-list group">{entries.map((entry, index) => {
           const text = entry[locale];
-          return <li class="curiosity-item">
+          return <li class="curiosity-item" id={`fact-${entry.id}`} tabindex="-1">
             <span class="curiosity-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
-            <div class="curiosity-body">
-              <p class="curiosity-meta"><span class="curiosity-topic">{text.topic}</span><time datetime={entry.date}>{dateLabel(entry.date)}</time></p>
+            <div class="curiosity-body" data-pagefind-body data-pagefind-meta="kind:fact">
+              <p class="curiosity-meta" data-pagefind-meta="title[data-title]" data-title={text.title}><span class="curiosity-topic">{text.topic}</span><time data-pagefind-ignore datetime={entry.date}>{dateLabel(entry.date)}</time></p>
               <h3>{text.title}</h3>
               {text.body.split(/\n{2,}/).map((paragraph) => <p>{paragraph}</p>)}
             </div>

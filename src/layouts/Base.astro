@@ -1,4 +1,5 @@
 ---
+import CommandPalette from '../components/CommandPalette.astro';
 import Header from '../components/Header.astro';
 import Icon from '../components/Icon.astro';
 import { site } from '../config';
@@ -120,6 +121,7 @@ const structuredJson = structured && JSON.stringify(structured).replaceAll('<', 
         <a href={localPath('/tags/', locale)}>{t.tags}</a>
         {/* Single-key shortcuts can be switched off (WCAG 2.1.4); the header script shows and runs this. */}
         <button class="shortcut-toggle" type="button" aria-pressed="true" hidden>{t.shortcuts}</button>
+        <CommandPalette locale={locale} />
       </div>
     </footer>}
   </body>

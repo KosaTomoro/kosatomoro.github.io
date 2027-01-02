@@ -5,6 +5,7 @@
 .curiosities-section-heading h2 { font: 600 var(--fs-2xl)/1.3 var(--serif); letter-spacing: -.01em; }
 .curiosities-section-heading p { font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.curiosity-item:target { background: var(--fill); box-shadow: inset 3px 0 var(--accent); }
 /* Videos: each on a card of its own, two to a row and one on phones. The row keeps to the column, on the same edges
    as the facts card below, the section headings and the header. */
 .video-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-5); margin: 0; padding: 0; list-style: none; }
@@ -37,7 +38,7 @@
 
 .curiosity-list { list-style: none; margin: 0; padding: 0; }
 /* Read-only rows on a grouped card: no chevron and no press. The hairline starts at the text after the number. */
-.curiosity-item { --sep: calc(16px + 64px + var(--s-5)); display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-6) 16px; }
+.curiosity-item { scroll-margin-top: var(--header-h); --sep: calc(16px + 64px + var(--s-5)); display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s-5); padding: var(--s-6) 16px; }
 .curiosity-number { padding-top: 1px; font: var(--meta); color: var(--muted); font-variant-numeric: tabular-nums; }
 .curiosity-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-2); }
 /* The topic is a tinted capsule: accent text on 14% of the accent over the card (5.1:1 light, 6.6:1 dark). */

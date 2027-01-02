@@ -62,8 +62,10 @@ const zh = {
   copy: '复制', copyLabel: '复制此代码块', codeScroll: '代码，可横向滚动',
   copied: '已复制 ✓', copiedStatus: '代码已复制到剪贴板',
   manualCopy: '请按 Ctrl / ⌘ + C', manualCopyStatus: '已选中代码，请使用系统复制快捷键',
-  searchEyebrow: '寻找一个想法', searchIntro: '输入关键词，搜索文章标题与正文。',
-  searchLabel: '搜索文章', searchPlaceholder: '例如：AI、阅读、压力…',
+  searchEyebrow: '寻找一个想法', searchIntro: '搜索文章和小知识的标题与正文。',
+  postResult: '文章', factResult: '小知识', commands: '命令面板', commandPrompt: '搜索文章、小知识或命令', closeCommands: '关闭命令面板',
+  commandHelp: '↑ ↓ 选择　↵ 执行', commandLanguage: '切换到英文', commandFailure: '搜索加载失败，按回车重试',
+  searchLabel: '搜索文章和小知识', searchPlaceholder: '例如：AI、阅读、压力…',
   searchStart: '从一个关键词开始。', searching: '正在寻找相关文字…',
   searchFailure: '搜索暂时无法加载，请稍后重试，也可以先浏览归档。',
   searchDev: '本地开发模式未生成索引，请使用生产预览验证搜索。',
@@ -80,7 +82,7 @@ const zh = {
   lost: '这页文字，好像走丢了。', lostIntro: '链接可能已经改变，或这段故事还没有写下。',
   home: '回到首页', viewBlog: '浏览文章',
   blogIntro: '所有文章，按发布时间排列。', archiveIntro: '按年份浏览全部文章。',
-  searchNone: '没有找到与「{query}」相关的文章，试试其他关键词。', searchOne: '找到 1 篇文章', searchMany: '找到 {count} 篇文章', searchCapped: '找到 {count} 篇文章，显示前 30 篇',
+  searchNone: '没有找到与「{query}」相关的结果，试试其他关键词。', searchOne: '找到 1 条结果', searchMany: '找到 {count} 条结果', searchCapped: '找到 {count} 条结果，显示前 30 条',
 };
 const en: Record<keyof typeof zh, string> = {
   about: 'About', blog: 'Blog', archive: 'Archive', tags: 'Tags', search: 'Search',
@@ -108,8 +110,10 @@ const en: Record<keyof typeof zh, string> = {
   copy: 'Copy', copyLabel: 'Copy this code block', codeScroll: 'Code block, scrolls horizontally',
   copied: 'Copied ✓', copiedStatus: 'Code copied to the clipboard',
   manualCopy: 'Press Ctrl / ⌘ + C', manualCopyStatus: 'Code selected. Use your system copy shortcut.',
-  searchEyebrow: 'Find a thought', searchIntro: 'Search post titles and full text.',
-  searchLabel: 'Search the blog', searchPlaceholder: 'Try AI, reading, or pressure…',
+  searchEyebrow: 'Find a thought', searchIntro: 'Search titles and full text across posts and facts.',
+  postResult: 'Post', factResult: 'Fact', commands: 'Command palette', commandPrompt: 'Search posts, facts or commands', closeCommands: 'Close command palette',
+  commandHelp: '↑ ↓ Select　↵ Run', commandLanguage: 'Switch to Chinese', commandFailure: 'Search failed. Press Enter to retry.',
+  searchLabel: 'Search posts and facts', searchPlaceholder: 'Try AI, reading, or pressure…',
   searchStart: 'Start with a keyword.', searching: 'Looking for related writing…',
   searchFailure: 'Search could not load. Please try again, or browse the archive.',
   searchDev: 'The search index is not available in development mode. Use the production preview.',
@@ -126,7 +130,7 @@ const en: Record<keyof typeof zh, string> = {
   lost: 'This page seems to have wandered off.', lostIntro: 'The link may have changed, or this story has not been written yet.',
   home: 'Back to the home page', viewBlog: 'Browse posts',
   blogIntro: 'Every post, newest first.', archiveIntro: 'Every post, by year.',
-  searchNone: 'No posts found for “{query}”. Try another keyword.', searchOne: 'Found 1 post.', searchMany: 'Found {count} posts.', searchCapped: 'Found {count} posts (showing the first 30).',
+  searchNone: 'No results found for “{query}”. Try another keyword.', searchOne: 'Found 1 result.', searchMany: 'Found {count} results.', searchCapped: 'Found {count} results (showing the first 30).',
 };
 export const copy = (locale: Locale) => locale === 'zh' ? zh : en;
 
